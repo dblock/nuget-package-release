@@ -4,4 +4,5 @@
 
 - [#2](https://github.com/dblock/nuget-package-release/pull/2): Add stable versions, Intridea and Keep a Changelog editing, `<Version>` file discovery, and strict `npr.json` settings - [@dblock](https://github.com/dblock).
 - [#4](https://github.com/dblock/nuget-package-release/pull/4): Add the Git operations a release needs, including atomic branch and tag pushes and recovery bundles - [@dblock](https://github.com/dblock).
+- [#5](https://github.com/dblock/nuget-package-release/pull/5): Pack once, read package metadata and content digests, and verify packages in a temporary consumer - [@dblock](https://github.com/dblock).
 - Your contribution here.

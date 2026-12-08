@@ -1,0 +1,332 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace NuGetPackageRelease;
+
+/// <summary>
+/// A file attached to a GitHub Release.
+/// </summary>
+/// <param name="Id">The asset ID.</param>
+/// <param name="Name">The file name.</param>
+/// <param name="Digest">The digest GitHub computed, such as <c>sha256:…</c>, when it has one.</param>
+public sealed record GitHubAsset(long Id, string Name, string? Digest);
+
+/// <summary>
+/// A published GitHub Release.
+/// </summary>
+/// <param name="Id">The release ID.</param>
+/// <param name="TagName">The tag.</param>
+/// <param name="Name">The title.</param>
+/// <param name="Body">The notes.</param>
+/// <param name="Assets">The attached files.</param>
+public sealed record GitHubRelease(long Id, string TagName, string Name, string Body, IReadOnlyList<GitHubAsset> Assets);
+
+/// <summary>
+/// What publishing a GitHub Release did to an existing or new release.
+/// </summary>
+/// <param name="Release">The release.</param>
+/// <param name="Created">Whether npr created the release.</param>
+/// <param name="Updated">Whether npr changed the title or notes of an existing release.</param>
+/// <param name="Uploaded">The files npr uploaded, including replacements.</param>
+/// <param name="Reused">The files that were already attached with the same contents.</param>
+public sealed record GitHubReleaseResult(GitHubRelease Release, bool Created, bool Updated, IReadOnlyList<string> Uploaded, IReadOnlyList<string> Reused);
+
+/// <summary>
+/// Creates and reconciles GitHub Releases with the REST API.
+/// </summary>
+public sealed partial class GitHubClient
+{
+    /// <summary>
+    /// The GitHub REST API.
+    /// </summary>
+    public static Uri GitHubApi { get; } = new("https://api.github.com/");
+
+    /// <summary>
+    /// The GitHub release asset uploads API.
+    /// </summary>
+    public static Uri GitHubUploads { get; } = new("https://uploads.github.com/");
+
+    /// <summary>
+    /// The command that prints the token of a signed-in <c>gh</c>.
+    /// </summary>
+    public static IReadOnlyList<string> GhAuthToken { get; } = ["gh", "auth", "token", "--hostname", "github.com"];
+
+    private const string UserAgent = "nuget-package-release";
+
+    private readonly HttpClient http;
+    private readonly string token;
+
+    /// <summary>
+    /// Creates a client for one repository.
+    /// </summary>
+    /// <param name="http">The HTTP client.</param>
+    /// <param name="repository">The repository, as <c>owner/name</c>.</param>
+    /// <param name="token">A token that can write the repository's contents.</param>
+    /// <param name="api">The REST API, <see cref="GitHubApi"/> by default.</param>
+    /// <param name="uploads">The uploads API, <see cref="GitHubUploads"/> by default.</param>
+    /// <exception cref="ReleaseException">The repository is not <c>owner/name</c>.</exception>
+    public GitHubClient(HttpClient http, string repository, string token, Uri? api = null, Uri? uploads = null)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(repository);
+        ArgumentNullException.ThrowIfNull(token);
+        if (!RepositoryPattern().IsMatch(repository))
+        {
+            throw new ReleaseException($"The GitHub repository \"{repository}\" must look like owner/name.");
+        }
+
+        this.http = http;
+        this.token = token;
+        Repository = repository;
+        Api = WithSlash(api ?? GitHubApi);
+        Uploads = WithSlash(uploads ?? GitHubUploads);
+    }
+
+    /// <summary>
+    /// The repository, as <c>owner/name</c>.
+    /// </summary>
+    public string Repository { get; }
+
+    /// <summary>
+    /// The REST API.
+    /// </summary>
+    public Uri Api { get; }
+
+    /// <summary>
+    /// The uploads API.
+    /// </summary>
+    public Uri Uploads { get; }
+
+    /// <summary>
+    /// Finds a GitHub token: <c>GH_TOKEN</c>, then <c>GITHUB_TOKEN</c>, then a signed-in <c>gh</c>.
+    /// </summary>
+    /// <param name="environment">Reads an environment variable.</param>
+    /// <param name="runner">Runs <c>gh</c>.</param>
+    /// <param name="directory">Where to run <c>gh</c>.</param>
+    /// <param name="command">The command that prints a token, <see cref="GhAuthToken"/> in a release.</param>
+    /// <returns>The token.</returns>
+    /// <exception cref="ReleaseException">No token is available.</exception>
+    public static string ResolveToken(Func<string, string?> environment, ProcessRunner runner, string directory, IReadOnlyList<string> command)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(runner);
+        foreach (var name in new[] { "GH_TOKEN", "GITHUB_TOKEN" })
+        {
+            var value = environment(name);
+            if (!string.IsNullOrEmpty(value))
+            {
+                return value;
+            }
+        }
+
+        try
+        {
+            var result = runner.Run(command, directory);
+            var output = result.Output.Trim();
+            if (result.Succeeded && output.Length > 0)
+            {
+                return output;
+            }
+        }
+        catch (ReleaseException)
+        {
+            // gh is not installed.
+        }
+
+        throw new ReleaseException("GitHub authentication needs GH_TOKEN, GITHUB_TOKEN, or gh auth login.");
+    }
+
+    /// <summary>
+    /// Reads <c>owner/name</c> from a GitHub remote URL.
+    /// </summary>
+    /// <param name="url">An HTTPS or SSH remote URL.</param>
+    /// <returns>The repository, or <see langword="null"/> for a remote that is not on github.com.</returns>
+    public static string? RepositoryFromUrl(string url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        var match = RemotePattern().Match(url.Trim());
+        return match.Success ? $"{match.Groups["owner"].Value}/{match.Groups["name"].Value}" : null;
+    }
+
+    /// <summary>
+    /// Finds the published release for a tag.
+    /// </summary>
+    /// <param name="tag">The tag.</param>
+    /// <returns>The release, or <see langword="null"/> when there is none.</returns>
+    /// <exception cref="ReleaseException">GitHub failed.</exception>
+    public GitHubRelease? FindRelease(string tag)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        var url = new Uri(Api, $"repos/{Repository}/releases/tags/{Uri.EscapeDataString(tag)}");
+        using var response = Send(HttpMethod.Get, url);
+        return response.StatusCode == HttpStatusCode.NotFound ? null : ReadRelease(Check(response, url), url);
+    }
+
+    /// <summary>
+    /// Creates a published release for an existing tag.
+    /// </summary>
+    /// <param name="tag">The tag, which must already be on GitHub.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="notes">The notes.</param>
+    /// <returns>The release.</returns>
+    /// <exception cref="ReleaseException">GitHub refused the release.</exception>
+    public GitHubRelease CreateRelease(string tag, string title, string notes)
+    {
+        var url = new Uri(Api, $"repos/{Repository}/releases");
+        using var response = Send(HttpMethod.Post, url, Payload(new Dictionary<string, object> { ["tag_name"] = tag, ["name"] = title, ["body"] = notes, ["draft"] = false, ["prerelease"] = false }));
+        return ReadRelease(Check(response, url), url);
+    }
+
+    /// <summary>
+    /// Changes the title and notes of a release.
+    /// </summary>
+    /// <param name="id">The release ID.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="notes">The notes.</param>
+    /// <returns>The release.</returns>
+    /// <exception cref="ReleaseException">GitHub refused the change.</exception>
+    public GitHubRelease UpdateRelease(long id, string title, string notes)
+    {
+        var url = new Uri(Api, $"repos/{Repository}/releases/{id}");
+        using var response = Send(HttpMethod.Patch, url, Payload(new Dictionary<string, object> { ["name"] = title, ["body"] = notes }));
+        return ReadRelease(Check(response, url), url);
+    }
+
+    /// <summary>
+    /// Attaches a file to a release.
+    /// </summary>
+    /// <param name="id">The release ID.</param>
+    /// <param name="path">The file.</param>
+    /// <exception cref="ReleaseException">GitHub refused the file.</exception>
+    public void UploadAsset(long id, string path)
+    {
+        var url = new Uri(Uploads, $"repos/{Repository}/releases/{id}/assets?name={Uri.EscapeDataString(Path.GetFileName(path))}");
+        var content = new StreamContent(File.OpenRead(path));
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        using var response = Send(HttpMethod.Post, url, content);
+        Check(response, url);
+    }
+
+    /// <summary>
+    /// Removes a file from a release.
+    /// </summary>
+    /// <param name="id">The asset ID.</param>
+    /// <exception cref="ReleaseException">GitHub refused the change.</exception>
+    public void DeleteAsset(long id)
+    {
+        var url = new Uri(Api, $"repos/{Repository}/releases/assets/{id}");
+        using var response = Send(HttpMethod.Delete, url);
+        Check(response, url);
+    }
+
+    /// <summary>
+    /// Creates the release for a tag, or brings an existing one up to date: the title, the notes, and the attached files.
+    /// Files with other names stay, and attached files with the same contents are reused. Nothing is retried.
+    /// </summary>
+    /// <param name="tag">The tag, which must already be on GitHub.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="notes">The notes.</param>
+    /// <param name="files">The files to attach.</param>
+    /// <returns>What changed.</returns>
+    /// <exception cref="ReleaseException">GitHub failed or refused a change.</exception>
+    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        var release = FindRelease(tag);
+        var created = release is null;
+        release ??= CreateRelease(tag, title, notes);
+        var updated = !created && (release.Name != title || release.Body != notes);
+        if (updated)
+        {
+            release = UpdateRelease(release.Id, title, notes);
+        }
+
+        var uploaded = new List<string>();
+        var reused = new List<string>();
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file);
+            var existing = release.Assets.FirstOrDefault(asset => asset.Name == name);
+            if (existing is not null && existing.Digest == Sha256(file))
+            {
+                reused.Add(name);
+                continue;
+            }
+
+            if (existing is not null)
+            {
+                DeleteAsset(existing.Id);
+            }
+
+            UploadAsset(release.Id, file);
+            uploaded.Add(name);
+        }
+
+        return new GitHubReleaseResult(release, created, updated, uploaded, reused);
+    }
+
+    private static string Sha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return $"sha256:{Convert.ToHexStringLower(SHA256.HashData(stream))}";
+    }
+
+    private static StringContent Payload(Dictionary<string, object> values) => new(JsonSerializer.Serialize(values), Encoding.UTF8, "application/json");
+
+    private HttpResponseMessage Send(HttpMethod method, Uri url, HttpContent? content = null)
+    {
+        using var request = new HttpRequestMessage(method, url) { Content = content };
+        request.Headers.UserAgent.ParseAdd(UserAgent);
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        try
+        {
+            return http.Send(request);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new ReleaseException($"{method} {url} failed: {exception.Message}", exception);
+        }
+    }
+
+    private static HttpResponseMessage Check(HttpResponseMessage response, Uri url)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return response;
+        }
+
+        var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult().Trim();
+        throw new ReleaseException($"{response.RequestMessage!.Method} {url} failed with {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd() + "." + (body.Length > 0 ? $"\n{body}" : string.Empty));
+    }
+
+    private static GitHubRelease ReadRelease(HttpResponseMessage response, Uri url)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            var root = document.RootElement;
+            var assets = root.GetProperty("assets").EnumerateArray()
+                .Select(asset => new GitHubAsset(asset.GetProperty("id").GetInt64(), asset.GetProperty("name").GetString()!, asset.TryGetProperty("digest", out var digest) ? digest.GetString() : null))
+                .ToList();
+            return new GitHubRelease(root.GetProperty("id").GetInt64(), root.GetProperty("tag_name").GetString()!, root.GetProperty("name").GetString() ?? string.Empty, root.GetProperty("body").GetString() ?? string.Empty, assets);
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            throw new ReleaseException($"{url} did not return a release.", exception);
+        }
+    }
+
+    private static Uri WithSlash(Uri uri) => uri.AbsoluteUri.EndsWith('/') ? uri : new Uri($"{uri.AbsoluteUri}/");
+
+    [GeneratedRegex("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")]
+    private static partial Regex RepositoryPattern();
+
+    [GeneratedRegex(@"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)(?<owner>[A-Za-z0-9-]+)/(?<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$")]
+    private static partial Regex RemotePattern();
+}

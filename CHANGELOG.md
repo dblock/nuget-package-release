@@ -6,4 +6,5 @@
 - [#4](https://github.com/dblock/nuget-package-release/pull/4): Add the Git operations a release needs, including atomic branch and tag pushes and recovery bundles - [@dblock](https://github.com/dblock).
 - [#5](https://github.com/dblock/nuget-package-release/pull/5): Pack once, read package metadata and content digests, and verify packages in a temporary consumer - [@dblock](https://github.com/dblock).
 - [#6](https://github.com/dblock/nuget-package-release/pull/6): Add a nuget.org client that pushes packages, exchanges trusted publishing tokens, and waits for published versions - [@dblock](https://github.com/dblock).
+- [#7](https://github.com/dblock/nuget-package-release/pull/7): Add a GitHub client that creates or reconciles the GitHub Release and its assets - [@dblock](https://github.com/dblock).
 - Your contribution here.

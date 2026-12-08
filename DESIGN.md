@@ -11,7 +11,7 @@ The scaffold only provides the `npr` command with `--help` and `--version`. The 
 - Changelogs use the Intridea format (`## 1.2.3 (Next)`) or Keep a Changelog (`## [Unreleased]`), detected from the file.
 - Publication uses nuget.org trusted publishing, exchanging the workflow's OpenID Connect token in `npr` itself. A `NUGET_API_KEY` secret is an optional fallback, for example for the first push of a new package ID.
 - Consumers call a reusable `release.yml` workflow, or a composite `action.yml` that runs the same engine, at the tag that matches the tool version in their `.config/dotnet-tools.json`.
-- A public `NuGetPackageRelease.Testing` API lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a fake `gh`.
+- A public `NuGetPackageRelease.Testing` API lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a simulated GitHub API.
 
 Non-goals are author signing, independent versions per package, private or alternative feeds, reserving package IDs with placeholder versions, and managing nuget.org trusted publishing policies, which nuget.org only allows on its website.
 
@@ -59,6 +59,12 @@ For trusted publishing, npr requests a GitHub OpenID Connect token for the `http
 
 Visibility is read from the flat container, `https://api.nuget.org/v3-flatcontainer/<id>/index.json`, where an unknown package is a 404 and versions are lowercase. Waiting for a version looks a fixed number of times with a fixed delay between looks, and reports a version that never appears instead of failing.
 
+## GitHub
+
+npr creates GitHub Releases with the REST API, as rust-crate-release does, rather than with `gh release` commands, so responses are structured and tests can answer them in process. The token comes from `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. The repository comes from `GITHUB_REPOSITORY` in Actions, or from a remote URL on GitHub.
+
+The release is created after the tag is on GitHub, with the tag as its title and the changelog section as its notes, and the packages and symbol packages as assets. A rerun finds the release by tag and only a 404 creates a new one. A changed title or notes is updated, an asset whose GitHub SHA-256 digest matches the file is reused, and any other asset with the same name is deleted and uploaded again. Other assets stay. Changes are never retried, and the first failure stops the release so that a rerun reconciles it.
+
 ## Dependencies
 
-`npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org and the token exchange. It runs `dotnet`, `git`, and `gh` as subprocesses.
+`npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org, the token exchange, and the GitHub API. It runs `dotnet` and `git` as subprocesses, and `gh` only to read the token of a signed-in user.

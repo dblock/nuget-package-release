@@ -20,7 +20,7 @@ Non-goals are author signing, independent versions per package, private or alter
 1. Guard: a clean working tree on the default branch at the remote tip, and a version and tag that are not taken.
 2. Validate and test with the configured commands.
 3. Prepare the version, changelog, and version references, and commit.
-4. Pack once, with timestamps pinned so packing is reproducible, and verify those exact packages by installing them into a temporary consumer.
+4. Pack once and verify those exact packages by installing them into a temporary consumer.
 5. Create the tag locally and keep the packages and a Git bundle as a workflow artifact for recovery.
 6. Publish the exact packages to nuget.org before pushing anything, so a rejected version is never tagged.
 7. Push the release commit and tag together, then create the GitHub Release with the changelog notes and packages.
@@ -44,6 +44,12 @@ Changelog editing ignores headings inside fenced code and keeps the file's line 
 ## Git
 
 npr runs the `git` command line with argument lists, never a shell, and turns off credential prompts. In GitHub Actions it commits and tags as `github-actions[bot]`. The release commit and its annotated `vX.Y.Z` tag are pushed in one atomic push, so if another commit reached the branch first the remote rejects both and nothing moves. Before publishing, npr writes a Git bundle with the branch and tag as a recovery artifact, so a failed push never loses the release commit.
+
+## Packages
+
+npr packs once into an empty directory by adding `--output` to the pack command, and later steps use only those files. Every `.nupkg` and `.snupkg` must have the release version, package IDs must be unique, and each symbol package needs a matching package. `dotnet pack` writes the build time into zip entries, so two packs of the same commit differ in bytes but not in entry contents, and nuget.org adds a `.signature.p7s` entry to every package it accepts. npr therefore compares packages by a content digest: the SHA-256 of every entry name and its contents' SHA-256, sorted by name, without the signature.
+
+The consumer check copies the packages into a local feed in a temporary directory outside the repository, with its own NuGet packages folder and empty MSBuild files that stop settings from the parent directories. A console project for the framework of the installed SDK references every library at its exact version and builds, and a tool manifest installs every tool. Packages of other types, such as templates, are reported as skipped. In a release, nuget.org stays available as a second source for dependencies outside the release, and tests use the local feed alone.
 
 ## Dependencies
 

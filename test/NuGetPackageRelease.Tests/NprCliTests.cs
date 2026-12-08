@@ -27,28 +27,79 @@ public class NprCliTests
         Assert.Empty(error);
     }
 
-    [Fact]
-    public void RejectsUnknownArguments()
+    [Theory]
+    [InlineData("Unknown command: publish.", "publish")]
+    [InlineData("Unknown option: --now.", "release", "--now")]
+    [InlineData("--root needs a value.", "prepare", "--root")]
+    [InlineData("--config is given more than once.", "release", "--config", "a.json", "--config", "b.json")]
+    [InlineData("\"1.2\" is not a stable MAJOR.MINOR.PATCH version.", "release", "--release-version", "1.2")]
+    public void RejectsInvalidArguments(string message, params string[] args)
     {
-        var (code, output, error) = Run("release", "--now");
-        Assert.Equal(1, code);
+        var (code, output, error) = Run(args);
+        Assert.Equal(NprCli.UsageError, code);
         Assert.Empty(output);
-        Assert.Equal($"Unknown arguments: release --now.\n{NprCli.Usage}\n", error);
+        Assert.Equal($"{message}\n{NprCli.Usage}\n", error);
+    }
+
+    [Fact]
+    public void PrintsUsageForACommand()
+    {
+        var (code, output, error) = Run("release", "--root", ".", "--help");
+        Assert.Equal(0, code);
+        Assert.Equal($"{NprCli.Usage}\n", output);
+        Assert.Empty(error);
+    }
+
+    [Fact]
+    public void RequiresArguments()
+    {
+        using var writer = new StringWriter();
+        Assert.Throws<ArgumentNullException>(() => NprCli.Run(null!, writer, writer));
+        Assert.Throws<ArgumentNullException>(() => NprCli.Run([], null!, writer));
+        Assert.Throws<ArgumentNullException>(() => NprCli.Run([], writer, null!));
+        Assert.Throws<ArgumentNullException>(() => NprCli.Run([], writer, writer, null!));
     }
 
     [Fact]
     public void RunsAsAProcess()
     {
-        var start = new ProcessStartInfo("dotnet", [typeof(NprCli).Assembly.Location, "--version"])
+        var (code, output, error) = Process("--version");
+        Assert.Equal(0, code);
+        Assert.Equal(ExpectedVersion, output.Trim());
+        Assert.Empty(error);
+    }
+
+    [Fact]
+    public void ExitsWithAUsageErrorAsAProcess()
+    {
+        var (code, output, error) = Process("publish");
+        Assert.Equal(NprCli.UsageError, code);
+        Assert.Empty(output);
+        Assert.StartsWith("Unknown command: publish.", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ExitsWithAnErrorAsAProcess()
+    {
+        using var directory = new TemporaryDirectory();
+        var (code, output, error) = Process("prepare", "--root", directory.Path, "--artifact-directory", Path.Combine(directory.Path, "..", Path.GetFileName(directory.Path) + "-artifacts"));
+        Assert.Equal(1, code);
+        Assert.Empty(output);
+        Assert.NotEmpty(error);
+    }
+
+    private static (int Code, string Output, string Error) Process(params string[] args)
+    {
+        var start = new ProcessStartInfo("dotnet", [typeof(NprCli).Assembly.Location, .. args])
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        using var process = Process.Start(start)!;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        Assert.Equal(0, process.ExitCode);
-        Assert.Equal(ExpectedVersion, output.Trim());
+        return (process.ExitCode, output, error.Result);
     }
 
     private static (int Code, string Output, string Error) Run(params string[] args)

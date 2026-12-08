@@ -15,11 +15,20 @@ dotnet tool install nuget-package-release
 
 ## Usage
 
-Releasing is not implemented yet. The `npr` command prints its version and usage.
+`npr prepare` validates, packs, and creates the release commit and tag locally. `npr release` also publishes the packages to nuget.org, pushes the commit and tag, creates the GitHub Release, and advances to the next development version. The workflows that run it are not written yet.
 
 ```sh
-dotnet npr --version
+dotnet npr prepare
+dotnet npr release --release-version 1.2.0
 ```
+
+Each command writes one JSON object with the result to standard output, and progress to standard error.
+
+```json
+{"operation":"release","version":"1.2.0","tag":"v1.2.0","packages":[{"id":"Example.Widget","file-name":"Example.Widget.1.2.0.nupkg","outcome":"published"}],"next-version":"1.2.1","verification":"verified"}
+```
+
+The JSON above leaves out some fields. Run `dotnet npr --help` for every option.
 
 ## Contributing
 

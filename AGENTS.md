@@ -10,6 +10,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - Pack once, validate those exact files, and publish the same files. Never re-pack in a later step.
 - Publish before pushing the tag, so a rejected version is never tagged. Never move or delete a tag, and never retry publication automatically.
 - nuget.org signs every package it accepts. Compare package contents, not raw bytes, when reusing a published version or verifying visibility, and fail when contents differ.
+- `npr` writes only its JSON result to standard output, and progress and errors to standard error. It exits with 0 on success, 1 when the release fails, and 2 for a usage error.
 - Verify registry visibility against the released version and the retained packages, never against the advanced development version.
 - Tests never contact nuget.org or GitHub. Use real `git` with isolated bare remotes and real `dotnet pack`, and simulate nuget.org and the GitHub API. Never run the real `gh auth token` in a test.
 - Aim for close to full line and branch coverage of runtime code, including subprocess runs of `npr`, and report gaps with reasons.

@@ -9,7 +9,7 @@ internal sealed class GitFixture : IDisposable
 
     public GitFixture()
     {
-        var global = directory.Write("gitconfig", string.Empty);
+        var global = directory.Write("gitconfig", $"[user]\n\tname = {Identity.Name}\n\temail = {Identity.Email}\n");
         Runner = new ProcessRunner(new Dictionary<string, string?>
         {
             ["GIT_CONFIG_GLOBAL"] = global,

@@ -2,7 +2,7 @@
 
 `npr` releases every NuGet package of a .NET repository from a manually dispatched GitHub workflow. It follows the design of its siblings, [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release), and keeps their command names, inputs, and release order where .NET allows.
 
-The library implements the whole release in `ReleaseEngine`. The `npr` command still only provides `--help` and `--version`, and the workflows are not written yet.
+The library implements the whole release in `ReleaseEngine`, and the `npr prepare` and `npr release` commands run it. The workflows are not written yet.
 
 ## Scope
 
@@ -38,6 +38,16 @@ Hooks run before and after each step, in the order they were added. Only hooks b
 A rerun reads state from Git and nuget.org, not from saved progress. Published packages with the same contents are reused, a tag that is already on the remote at the release commit is pushed only with its branch, a branch that is gone from the remote is pushed again, and the GitHub Release is reconciled.
 
 The artifact directory holds the packages, the consumer project, the recovery bundle, and downloaded packages. It must be empty and outside the repository. npr compares the paths and also asks Git for the repository of the closest existing parent, because Git reports real paths and so catches a path that reaches the repository through a symbolic link.
+
+## Command Line
+
+`npr prepare` and `npr release` run the engine in Prepare or Release mode. `--root` is relative to the working directory, and `--config` and `--artifact-directory` are relative to the root. Without `--artifact-directory`, npr creates a fresh `npr-<guid>` directory in `RUNNER_TEMP`, or in the system temporary directory outside Actions, because the engine needs an empty directory outside the repository.
+
+A successful command writes one JSON object to standard output with the version, tag, release commit, packages with their content digests and outcomes (`pending`, `published`, or `reused`), next version, development commit, verification status, number of visibility checks, and artifact directory. Progress and errors go to standard error. The exit code is 0 on success, including a version that nuget.org did not show in time, 1 when the release fails, and 2 for a usage error.
+
+In GitHub Actions, where `GITHUB_ACTIONS` is `true`, npr commits and tags as `github-actions[bot]` and reads the repository from `GITHUB_REPOSITORY`. Prepare needs no credentials. Release reads `NUGET_API_KEY` when it is set and not empty, and otherwise exchanges a GitHub OpenID Connect token for the `NUGET_USER` account, only when it first publishes. A remote that is not on GitHub releases without a GitHub Release, with a message on standard error.
+
+`NprCli.Run` takes an `NprHost` with the environment, working directory, process runner, HTTP client, service addresses, clock, and hooks, so a consumer's runner can add hooks and tests can run the whole command against the simulated services.
 
 ## Configuration
 

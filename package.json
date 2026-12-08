@@ -3,9 +3,10 @@
   "private": true,
   "description": "Documentation and lint tooling for nuget-package-release. Not a published package.",
   "scripts": {
-    "lint": "npm run lint:code && npm run lint:markdown",
+    "lint": "npm run lint:code && npm run lint:markdown && npm run lint:examples",
     "lint:code": "dotnet format NuGetPackageRelease.slnx --verify-no-changes",
-    "lint:markdown": "eslint --config eslint.config-markdown.mjs \"**/*.md\""
+    "lint:markdown": "eslint --config eslint.config-markdown.mjs \"**/*.md\"",
+    "lint:examples": "dotnet run scripts/check-docs.cs"
   },
   "devDependencies": {
     "@cspell/dict-en_us": "^4.4.43",

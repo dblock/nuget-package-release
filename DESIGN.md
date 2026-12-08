@@ -41,6 +41,10 @@ Releases use stable `MAJOR.MINOR.PATCH` versions only. One MSBuild file sets the
 
 Changelog editing ignores headings inside fenced code and keeps the file's line endings. Intridea and Keep a Changelog are detected from release headings, and a file with both or neither is an error. Releasing a section already dated as that version returns it unchanged, so a release that stops after the changelog commit can run again.
 
+## Git
+
+npr runs the `git` command line with argument lists, never a shell, and turns off credential prompts. In GitHub Actions it commits and tags as `github-actions[bot]`. The release commit and its annotated `vX.Y.Z` tag are pushed in one atomic push, so if another commit reached the branch first the remote rejects both and nothing moves. Before publishing, npr writes a Git bundle with the branch and tag as a recovery artifact, so a failed push never loses the release commit.
+
 ## Dependencies
 
 `npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org and the token exchange. It runs `dotnet`, `git`, and `gh` as subprocesses.

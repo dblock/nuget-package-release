@@ -104,3 +104,7 @@ The release is created after the tag is on GitHub, with the tag as its title and
 ## Dependencies
 
 `npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org, the token exchange, and the GitHub API. It runs `dotnet` and `git` as subprocesses, and `gh` only to read the token of a signed-in user.
+
+## Logo
+
+The logo in `assets/logo.svg` is an original drawing of a package with an arrow rising above it, for a release. The SVG is its editable source and the README shows it directly, so there is nothing to render. Edit the SVG by hand and check it at 107 pixels wide, the size the README uses.

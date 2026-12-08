@@ -4,8 +4,9 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 
 ## Rules to Keep
 
-- The library is in `src/NuGetPackageRelease`, the `npr` command in `src/NuGetPackageRelease.Tool`, tests in `test/NuGetPackageRelease.Tests`, and scripts in `scripts/`. The solution is `NuGetPackageRelease.slnx`, the version lives in `Directory.Build.props`, and package versions in `Directory.Packages.props`.
-- The tool package is `nuget-package-release` with the command `npr`, and the library package is `NuGetPackageRelease`. Both share one version. Keep the tool project to `Program.cs` and all behavior in the library. Target `net10.0`, with `RollForward=Major` for the tool, and use only the .NET base class library at run time unless DESIGN records a reason.
+- The library is in `src/NuGetPackageRelease`, the testing package in `src/NuGetPackageRelease.Testing`, the `npr` command in `src/NuGetPackageRelease.Tool`, tests in `test/NuGetPackageRelease.Tests`, and scripts in `scripts/`. The solution is `NuGetPackageRelease.slnx`, the version lives in `Directory.Build.props`, and package versions in `Directory.Packages.props`.
+- The tool package is `nuget-package-release` with the command `npr`, the library package is `NuGetPackageRelease`, and the testing package is `NuGetPackageRelease.Testing`. All three share one version. Keep the tool project to `Program.cs` and all behavior in the library. Target `net10.0`, with `RollForward=Major` for the tool, and use only the .NET base class library at run time unless DESIGN records a reason.
+- The simulated nuget.org and GitHub in `NuGetPackageRelease.Testing` answer only their `example.com` hosts and throw for any other host, and `ReleaseTestProject` never runs `gh`. Keep it that way, so tests, including consumers' tests, never reach a real service.
 - Keep command names, workflow inputs, environment variables, artifact names, and the release order consistent with npm-package-release, ruby-gem-release, and rust-crate-release, unless .NET or nuget.org requires a difference recorded in DESIGN.
 - Pack once, validate those exact files, and publish the same files. Never re-pack in a later step.
 - Publish before pushing the tag, so a rejected version is never tagged. Never move or delete a tag, and never retry publication automatically.

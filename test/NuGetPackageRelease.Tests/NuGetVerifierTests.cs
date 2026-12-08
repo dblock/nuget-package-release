@@ -2,7 +2,7 @@ namespace NuGetPackageRelease.Tests;
 
 public sealed class NuGetVerifierTests : IDisposable
 {
-    private readonly FakeFeed feed = new();
+    private readonly SimulatedNuGetFeed feed = new();
     private readonly HttpClient http;
 
     public NuGetVerifierTests()
@@ -13,7 +13,7 @@ public sealed class NuGetVerifierTests : IDisposable
     [Fact]
     public void RequiresArguments()
     {
-        var verifier = new NuGetVerifier(feed.Client(http), _ => { }, _ => { });
+        var verifier = new NuGetVerifier(SimulatedNuGetFeed.Client(http), _ => { }, _ => { });
 
         Assert.Throws<ArgumentNullException>(() => verifier.Published(null!, "downloads"));
         Assert.Throws<ArgumentNullException>(() => verifier.Verify(null!, 1, TimeSpan.Zero, "downloads"));

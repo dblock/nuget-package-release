@@ -5,7 +5,7 @@ namespace NuGetPackageRelease.Tests;
 /// </summary>
 internal sealed class ReleaseFixture : IDisposable
 {
-    private static readonly Lazy<string> Framework = new(() => $"net{new ProcessRunner().Check(["dotnet", "--version"], System.IO.Path.GetTempPath()).Split('.')[0]}.0");
+    internal static readonly Lazy<string> Framework = new(() => $"net{new ProcessRunner().Check(["dotnet", "--version"], System.IO.Path.GetTempPath()).Split('.')[0]}.0");
 
     private readonly HttpClient feedClient;
     private readonly HttpClient gitHubClient;
@@ -37,7 +37,8 @@ internal sealed class ReleaseFixture : IDisposable
         Git.Git.Push("origin", "master");
         feedClient = new HttpClient(Feed);
         gitHubClient = new HttpClient(GitHub);
-        servicesClient = new HttpClient(new Services(this));
+        Services = new SimulatedServices(Feed, GitHub);
+        servicesClient = new HttpClient(Services);
     }
 
     public const string Changelog = "# Changelog\n\n## 1.2.3 (Next)\n\n- A widget.\n- Your contribution here.\n\n## 1.2.2 (2026/01/02)\n\n- Initial release.\n";
@@ -50,9 +51,11 @@ internal sealed class ReleaseFixture : IDisposable
 
     public ProcessRunner Runner { get; }
 
-    public FakeFeed Feed { get; } = new();
+    public SimulatedNuGetFeed Feed { get; } = new();
 
-    public FakeGitHub GitHub { get; } = new();
+    public SimulatedGitHub GitHub { get; } = new();
+
+    public SimulatedServices Services { get; }
 
     public List<string> Progress { get; } = [];
 
@@ -68,7 +71,7 @@ internal sealed class ReleaseFixture : IDisposable
     /// <summary>
     /// Requests for a GitHub Actions OpenID Connect token.
     /// </summary>
-    public List<string> TokenRequests { get; } = [];
+    public List<string> TokenRequests => Services.TokenRequests;
 
     /// <summary>
     /// The artifact directory of the latest run.
@@ -102,7 +105,7 @@ internal sealed class ReleaseFixture : IDisposable
             Config = config ?? new NprConfig { Validation = [] },
             Runner = Runner,
             Identity = GitFixture.Identity,
-            NuGet = Feed.Client(feedClient),
+            NuGet = SimulatedNuGetFeed.Client(feedClient),
             ApiKey = () =>
             {
                 ApiKeyCalls++;
@@ -126,10 +129,10 @@ internal sealed class ReleaseFixture : IDisposable
         WorkingDirectory = workingDirectory ?? Git.Path,
         Runner = Runner,
         Http = servicesClient,
-        NuGetSource = FakeFeed.Source,
-        NuGetFlatContainer = FakeFeed.FlatContainer,
-        GitHubApi = FakeGitHub.Api,
-        GitHubUploads = FakeGitHub.Uploads,
+        NuGetSource = SimulatedNuGetFeed.Source,
+        NuGetFlatContainer = SimulatedNuGetFeed.FlatContainer,
+        GitHubApi = SimulatedGitHub.Api,
+        GitHubUploads = SimulatedGitHub.Uploads,
         GhAuthToken = ["git", "no-such-command"],
         ConsumerSources = [],
         Clock = new FixedClock(Now),
@@ -173,28 +176,8 @@ internal sealed class ReleaseFixture : IDisposable
         feedClient.Dispose();
         gitHubClient.Dispose();
         servicesClient.Dispose();
+        Services.Dispose();
         Git.Dispose();
-    }
-
-    private sealed class Services(ReleaseFixture fixture) : HttpMessageHandler
-    {
-        public static Uri Token { get; } = new("https://token.example.com/");
-
-        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var host = request.RequestUri!.Host;
-            if (host == Token.Host)
-            {
-                fixture.TokenRequests.Add($"{request.RequestUri.PathAndQuery} {request.Headers.Authorization}");
-                return FakeHandler.Json("""{"value":"oidc-token"}""");
-            }
-
-            HttpMessageHandler target = host == FakeFeed.Source.Host ? fixture.Feed : fixture.GitHub;
-            using var invoker = new HttpMessageInvoker(target, disposeHandler: false);
-            return invoker.Send(request, cancellationToken);
-        }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(Send(request, cancellationToken));
     }
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider

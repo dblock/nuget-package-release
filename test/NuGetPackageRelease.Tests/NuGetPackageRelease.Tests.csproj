@@ -10,7 +10,9 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="NuGetPackageRelease.Testing" />
     <ProjectReference Include="../../src/NuGetPackageRelease/NuGetPackageRelease.csproj" />
+    <ProjectReference Include="../../src/NuGetPackageRelease.Testing/NuGetPackageRelease.Testing.csproj" />
     <ProjectReference Include="../../src/NuGetPackageRelease.Tool/NuGetPackageRelease.Tool.csproj" />
   </ItemGroup>
 </Project>

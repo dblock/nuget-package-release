@@ -1,24 +1,43 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace NuGetPackageRelease.Tests;
+namespace NuGetPackageRelease.Testing;
 
 /// <summary>
 /// Simulates the GitHub Releases API in process for one repository.
 /// </summary>
-public sealed class FakeGitHub : HttpMessageHandler
+/// <param name="repository">The repository, as <c>owner/name</c>.</param>
+public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultRepository) : HttpMessageHandler
 {
-    public const string Repository = "example/widget";
+    /// <summary>
+    /// The repository when none is given.
+    /// </summary>
+    public const string DefaultRepository = "example/widget";
 
     private long ids;
 
+    /// <summary>
+    /// The REST API of the simulation.
+    /// </summary>
     public static Uri Api { get; } = new("https://api.example.com/");
 
+    /// <summary>
+    /// The uploads API of the simulation.
+    /// </summary>
     public static Uri Uploads { get; } = new("https://uploads.example.com/");
 
+    /// <summary>
+    /// The repository, as <c>owner/name</c>.
+    /// </summary>
+    public string Repository { get; } = repository;
+
+    /// <summary>
+    /// The releases by tag.
+    /// </summary>
     public Dictionary<string, Release> Releases { get; } = [];
 
     /// <summary>
@@ -26,13 +45,31 @@ public sealed class FakeGitHub : HttpMessageHandler
     /// </summary>
     public Func<HttpRequestMessage, HttpStatusCode?> Fail { get; set; } = request => null;
 
+    /// <summary>
+    /// The method and the path below the repository of each request, such as <c>POST releases</c>.
+    /// </summary>
     public List<string> Requests { get; } = [];
 
+    /// <summary>
+    /// A client for the simulated repository.
+    /// </summary>
+    /// <param name="http">An HTTP client that sends requests to this simulation.</param>
+    /// <returns>The client.</returns>
     public GitHubClient Client(HttpClient http) => new(http, Repository, "github-token", Api, Uploads);
 
+    /// <inheritdoc/>
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var path = request.RequestUri!.AbsolutePath["/repos/example/widget/".Length..];
+        ArgumentNullException.ThrowIfNull(request);
+        var prefix = $"/repos/{Repository}/";
+        var absolute = request.RequestUri!.AbsolutePath;
+        if (!absolute.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            Requests.Add($"{request.Method} {absolute}");
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        var path = absolute[prefix.Length..];
         Requests.Add($"{request.Method} {path}");
         if (Fail(request) is { } status)
         {
@@ -51,20 +88,20 @@ public sealed class FakeGitHub : HttpMessageHandler
                 return Json(release, HttpStatusCode.Created);
             case ("PATCH", ["releases", var id]):
                 var patch = JsonNode.Parse(Body(request))!;
-                var existing = Releases.Values.Single(value => value.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) == id);
+                var existing = Find(id);
                 existing.Name = patch["name"]!.GetValue<string>();
                 existing.Body = patch["body"]!.GetValue<string>();
                 return Json(existing);
             case ("POST", ["releases", var id, "assets"]):
-                var target = Releases.Values.Single(value => value.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) == id);
+                var target = Find(id);
                 var name = Uri.UnescapeDataString(request.RequestUri.Query["?name=".Length..]);
                 var bytes = request.Content!.ReadAsByteArrayAsync(cancellationToken).GetAwaiter().GetResult();
-                target.Assets[name] = (++ids, bytes);
+                target.Assets[name] = new Asset(++ids, bytes);
                 return new HttpResponseMessage(HttpStatusCode.Created);
             case ("DELETE", ["releases", "assets", var id]):
                 foreach (var value in Releases.Values)
                 {
-                    foreach (var asset in value.Assets.Where(asset => asset.Value.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) == id).ToList())
+                    foreach (var asset in value.Assets.Where(asset => Id(asset.Value.Id) == id).ToList())
                     {
                         value.Assets.Remove(asset.Key);
                     }
@@ -76,7 +113,12 @@ public sealed class FakeGitHub : HttpMessageHandler
         }
     }
 
+    /// <inheritdoc/>
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(Send(request, cancellationToken));
+
+    private Release Find(string id) => Releases.Values.Single(value => Id(value.Id) == id);
+
+    private static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
 
     private static string Body(HttpRequestMessage request) => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
 
@@ -87,16 +129,45 @@ public sealed class FakeGitHub : HttpMessageHandler
         return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
+    /// <summary>
+    /// A release asset.
+    /// </summary>
+    /// <param name="Id">The asset ID.</param>
+    /// <param name="Bytes">The uploaded contents.</param>
+    public sealed record Asset(long Id, byte[] Bytes);
+
+    /// <summary>
+    /// A GitHub Release.
+    /// </summary>
+    /// <param name="id">The release ID.</param>
+    /// <param name="tag">The tag.</param>
+    /// <param name="name">The title.</param>
+    /// <param name="body">The notes.</param>
     public sealed class Release(long id, string tag, string name, string body)
     {
+        /// <summary>
+        /// The release ID.
+        /// </summary>
         public long Id { get; } = id;
 
+        /// <summary>
+        /// The tag.
+        /// </summary>
         public string Tag { get; } = tag;
 
+        /// <summary>
+        /// The title.
+        /// </summary>
         public string Name { get; set; } = name;
 
+        /// <summary>
+        /// The notes.
+        /// </summary>
         public string Body { get; set; } = body;
 
-        public Dictionary<string, (long Id, byte[] Bytes)> Assets { get; } = [];
+        /// <summary>
+        /// The assets by name.
+        /// </summary>
+        public Dictionary<string, Asset> Assets { get; } = [];
     }
 }

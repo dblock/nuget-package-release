@@ -1,4 +1,4 @@
-// Checks the contents of the packed npr tool and library, installs the tool in a temporary consumer, and runs npr through the library.
+// Checks the contents of the packed npr tool, library, and testing packages, installs the tool in a temporary consumer, runs npr through the library, and releases a project with the testing package.
 // Usage: dotnet run scripts/check-package.cs <package-directory>
 using System.Diagnostics;
 using System.IO.Compression;
@@ -11,9 +11,10 @@ if (args.Length != 1)
 
 const string tool = "nuget-package-release";
 const string library = "NuGetPackageRelease";
+const string testing = "NuGetPackageRelease.Testing";
 var version = XDocument.Load("Directory.Build.props").Descendants("Version").Single().Value;
 var directory = Path.GetFullPath(args[0]);
-var expected = new[] { tool, library }.Select(id => Path.Combine(directory, $"{id}.{version}.nupkg")).Order(StringComparer.Ordinal).ToArray();
+var expected = new[] { tool, library, testing }.Select(id => Path.Combine(directory, $"{id}.{version}.nupkg")).Order(StringComparer.Ordinal).ToArray();
 var packages = Directory.GetFiles(directory, "*.nupkg").Order(StringComparer.Ordinal).ToArray();
 if (!packages.SequenceEqual(expected))
 {
@@ -24,6 +25,7 @@ string[] common = ["README.md", "CHANGELOG.md", "LICENSE"];
 var errors = new List<string>();
 errors.AddRange(Check(tool, [.. common, "tools/net10.0/any/npr.dll", "tools/net10.0/any/NuGetPackageRelease.dll", "tools/net10.0/any/DotnetToolSettings.xml"]));
 errors.AddRange(Check(library, [.. common, "lib/net10.0/NuGetPackageRelease.dll", "lib/net10.0/NuGetPackageRelease.xml"]));
+errors.AddRange(Check(testing, [.. common, "lib/net10.0/NuGetPackageRelease.Testing.dll", "lib/net10.0/NuGetPackageRelease.Testing.xml"]));
 if (errors.Count > 0)
 {
     return Fail(string.Join(Environment.NewLine, errors));
@@ -64,7 +66,27 @@ try
         return Fail($"A runner that references {library} printed {referenced}, expected {version}.");
     }
 
-    Console.WriteLine($"Checked {string.Join(" and ", packages.Select(Path.GetFileName))}, ran the installed npr {installed}, and ran npr {referenced} from a runner.");
+    var tester = Path.Combine(consumer.FullName, "Tester");
+    Run(consumer.FullName, "dotnet", "new", "console", "--output", tester);
+    Run(tester, "dotnet", "add", "package", testing, "--version", version);
+    File.WriteAllText(Path.Combine(tester, "Program.cs"), """
+        using NuGetPackageRelease.Testing;
+
+        using var project = ReleaseTestProject.Create();
+        project.Write("README.md", "# Widget\n");
+        project.Commit("Add a readme.");
+        Console.Write(project.RemoteFile("master", "README.md"));
+        var run = project.Run("--version");
+        Console.Write(run.Output);
+        return run.ExitCode;
+        """);
+    var tested = Run(tester, "dotnet", "run").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    if (tested is not ["# Widget", var testedVersion] || testedVersion != version)
+    {
+        return Fail($"A project that references {testing} printed {string.Join(" | ", tested)}, expected # Widget and {version}.");
+    }
+
+    Console.WriteLine($"Checked {string.Join(", ", packages.Select(Path.GetFileName))}, ran the installed npr {installed}, ran npr {referenced} from a runner, and ran a release test project.");
     return 0;
 }
 finally

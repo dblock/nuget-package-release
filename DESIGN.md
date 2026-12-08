@@ -2,7 +2,7 @@
 
 `npr` releases every NuGet package of a .NET repository from a manually dispatched GitHub workflow. It follows the design of its siblings, [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release), and keeps their command names, inputs, and release order where .NET allows.
 
-The `NuGetPackageRelease` library implements the whole release in `ReleaseEngine`, and the `npr prepare` and `npr release` commands of the `nuget-package-release` tool run it. The tool is a `Program.cs` that calls `NprCli.Run`, because NuGet cannot reference a tool package as a library, and a runner needs the library to add hooks. Both packages share one version, so npr releases itself. `npr verify` checks a release afterwards. The composite `action.yml` and the reusable `release.yml` workflow run `npr` in GitHub Actions.
+The `NuGetPackageRelease` library implements the whole release in `ReleaseEngine`, and the `npr prepare` and `npr release` commands of the `nuget-package-release` tool run it. The tool is a `Program.cs` that calls `NprCli.Run`, because NuGet cannot reference a tool package as a library, and a runner needs the library to add hooks. The `NuGetPackageRelease.Testing` package holds the release test helpers. All three packages share one version, so npr releases itself. `npr verify` checks a release afterwards. The composite `action.yml` and the reusable `release.yml` workflow run `npr` in GitHub Actions.
 
 ## Scope
 
@@ -11,7 +11,7 @@ The `NuGetPackageRelease` library implements the whole release in `ReleaseEngine
 - Changelogs use the Intridea format (`## 1.2.3 (Next)`) or Keep a Changelog (`## [Unreleased]`), detected from the file.
 - Publication uses nuget.org trusted publishing, exchanging the workflow's OpenID Connect token in `npr` itself. A `NUGET_API_KEY` secret is an optional fallback, for example for the first push of a new package ID.
 - Consumers call the reusable `release.yml` workflow, or the composite `action.yml` that it uses, at a release tag. Both build `npr` from that tag, so a consumer needs no tool manifest.
-- A public `NuGetPackageRelease.Testing` API lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a simulated GitHub API.
+- The `NuGetPackageRelease.Testing` package lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a simulated GitHub API.
 
 Non-goals are author signing, independent versions per package, private or alternative feeds, reserving package IDs with placeholder versions, and managing nuget.org trusted publishing policies, which nuget.org only allows on its website.
 
@@ -96,6 +96,10 @@ Visibility is read from the flat container, `https://api.nuget.org/v3-flatcontai
 npr creates GitHub Releases with the REST API, as rust-crate-release does, rather than with `gh release` commands, so responses are structured and tests can answer them in process. The token comes from `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. The repository comes from `GITHUB_REPOSITORY` in Actions, or from a remote URL on GitHub.
 
 The release is created after the tag is on GitHub, with the tag as its title and the changelog section as its notes, and the packages and symbol packages as assets. A rerun finds the release by tag and only a 404 creates a new one. A changed title or notes is updated, an asset whose GitHub SHA-256 digest matches the file is reused, and any other asset with the same name is deleted and uploaded again. Other assets stay. Changes are never retried, and the first failure stops the release so that a rerun reconciles it.
+
+## Testing Package
+
+`ReleaseTestProject` creates a temporary checkout with a bare `origin`, its own Git configuration, and a fixed clock, and runs `NprCli.Run` in process with hooks, as a runner would. Its environment simulates GitHub Actions with a workflow token and an API key, so a release creates the GitHub Release and commits as `github-actions[bot]`, and it uses a new artifact directory for each run. `SimulatedServices` routes requests to `SimulatedNuGetFeed`, `SimulatedGitHub`, and a token endpoint by host, and throws for any other host. The `gh` command is replaced with a Git command that fails, so a missing token fails the release instead of reading the user's credentials. The tests of npr use the same simulators.
 
 ## Dependencies
 

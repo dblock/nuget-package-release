@@ -3,16 +3,24 @@ using System.Net;
 using System.Text;
 using System.Xml.Linq;
 
-namespace NuGetPackageRelease.Tests;
+namespace NuGetPackageRelease.Testing;
 
 /// <summary>
 /// Simulates nuget.org in process: pushes, the flat container, and the trusted publishing token exchange.
 /// Served packages carry a signature entry, as nuget.org adds one to every package it accepts.
 /// </summary>
-public sealed class FakeFeed : HttpMessageHandler
+public sealed class SimulatedNuGetFeed : HttpMessageHandler
 {
+    private readonly Dictionary<(string Id, string Version), int> hidden = [];
+
+    /// <summary>
+    /// The push source of the simulated feed.
+    /// </summary>
     public static Uri Source { get; } = new("https://feed.example.com/");
 
+    /// <summary>
+    /// The flat container of the simulated feed.
+    /// </summary>
     public static Uri FlatContainer { get; } = new("https://feed.example.com/flat/");
 
     /// <summary>
@@ -26,12 +34,12 @@ public sealed class FakeFeed : HttpMessageHandler
     public Dictionary<(string Id, string Version), byte[]> Symbols { get; } = [];
 
     /// <summary>
-    /// How many version lookups of a pushed package miss it before the flat container serves it.
+    /// How many version lookups of a pushed package miss it before the flat container lists it, as nuget.org takes a while to index a package.
     /// </summary>
     public int HiddenLookups { get; set; }
 
     /// <summary>
-    /// Answers a push with a status instead of storing the package, when it returns one.
+    /// Answers a push of the named file with a status instead of storing the package, when it returns one.
     /// </summary>
     public Func<string, HttpStatusCode?> PushStatus { get; set; } = fileName => null;
 
@@ -40,15 +48,27 @@ public sealed class FakeFeed : HttpMessageHandler
     /// </summary>
     public bool ServesDownloads { get; set; } = true;
 
+    /// <summary>
+    /// The method and path of each request.
+    /// </summary>
     public List<string> Requests { get; } = [];
 
+    /// <summary>
+    /// The API key of each push.
+    /// </summary>
     public List<string> ApiKeys { get; } = [];
 
-    public NuGetClient Client(HttpClient http) => new(http, Source, FlatContainer);
+    /// <summary>
+    /// A client for the simulated feed.
+    /// </summary>
+    /// <param name="http">An HTTP client that sends requests to this feed.</param>
+    /// <returns>The client.</returns>
+    public static NuGetClient Client(HttpClient http) => new(http, Source, FlatContainer);
 
     /// <summary>
-    /// Publishes a package directly, as if an earlier release had pushed it, hidden for <see cref="HiddenLookups"/> lookups.
+    /// Publishes a package directly, as if an earlier release had pushed it. It is hidden for <see cref="HiddenLookups"/> lookups.
     /// </summary>
+    /// <param name="path">The path of a .nupkg or .snupkg file.</param>
     public void Publish(string path)
     {
         var bytes = File.ReadAllBytes(path);
@@ -57,8 +77,10 @@ public sealed class FakeFeed : HttpMessageHandler
         hidden[key] = HiddenLookups;
     }
 
+    /// <inheritdoc/>
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var path = request.RequestUri!.AbsolutePath;
         Requests.Add($"{request.Method} {path}");
         if (request.Method == HttpMethod.Post && path == "/api/v2/token")
@@ -89,7 +111,7 @@ public sealed class FakeFeed : HttpMessageHandler
             return new HttpResponseMessage(HttpStatusCode.Created);
         }
 
-        var segments = path["/flat/".Length..].Split('/');
+        var segments = path.StartsWith(FlatContainer.AbsolutePath, StringComparison.Ordinal) ? path[FlatContainer.AbsolutePath.Length..].Split('/') : [];
         if (segments is [var id, "index.json"])
         {
             var versions = Packages.Keys.Where(key => key.Id == id && Visible(key)).Select(key => $"\"{key.Version}\"").ToList();
@@ -101,9 +123,8 @@ public sealed class FakeFeed : HttpMessageHandler
             : new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
+    /// <inheritdoc/>
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(Send(request, cancellationToken));
-
-    private readonly Dictionary<(string Id, string Version), int> hidden = [];
 
     private bool Visible((string Id, string Version) key)
     {

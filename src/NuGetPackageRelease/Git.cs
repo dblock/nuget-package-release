@@ -166,6 +166,18 @@ public sealed class Git
     }
 
     /// <summary>
+    /// Stages every change in the work tree and commits, even when nothing changed.
+    /// </summary>
+    /// <param name="message">The commit message.</param>
+    /// <returns>The new commit ID.</returns>
+    public string CommitAll(string message)
+    {
+        Run("add", "--all");
+        Run("commit", "--quiet", "--no-verify", "--allow-empty", "-m", message);
+        return Commit("HEAD")!;
+    }
+
+    /// <summary>
     /// Creates an annotated tag at HEAD.
     /// </summary>
     /// <param name="tag">The tag name.</param>

@@ -2,7 +2,7 @@
 
 `npr` releases every NuGet package of a .NET repository from a manually dispatched GitHub workflow. It follows the design of its siblings, [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release), and keeps their command names, inputs, and release order where .NET allows.
 
-The scaffold only provides the `npr` command with `--help` and `--version`. The sections below describe the agreed design that the implementation follows.
+The library implements the whole release in `ReleaseEngine`. The `npr` command still only provides `--help` and `--version`, and the workflows are not written yet.
 
 ## Scope
 
@@ -24,10 +24,20 @@ Non-goals are author signing, independent versions per package, private or alter
 5. Create the tag locally and keep the packages and a Git bundle as a workflow artifact for recovery.
 6. Publish the exact packages to nuget.org before pushing anything, so a rejected version is never tagged.
 7. Push the release commit and tag together, then create the GitHub Release with the changelog notes and packages.
-8. Advance to the next development version, validate, commit, and push.
+8. Advance to the next development version, commit, and push. Validation already ran on the release commit, so it does not run again.
 9. Wait, with a time limit, until nuget.org serves each released version. A timeout reports the release as unverified rather than failing it.
 
 A rerun after a partial failure reconciles what already happened rather than trusting saved progress. nuget.org rejects an existing version with 409 Conflict and never overwrites or deletes versions. A package version that is already on nuget.org is reused only when its contents match the validated package, ignoring the repository signature that nuget.org adds to every package, and otherwise the release fails. Tags never move.
+
+## Release Engine
+
+`ReleaseEngine` runs the steps Guard, Validate, Prepare, Commit, Pack, Tag, Publish, Push, Host, Next, and Verify in that order. Prepare mode stops after Tag and leaves the release commit and tag local. Release mode on a commit that already has its tag skips Prepare and Commit and reuses that commit.
+
+Hooks run before and after each step, in the order they were added. Only hooks before or after Prepare, whose changes go into the release commit, and hooks before Next, whose changes go into the development commit, may change files. npr checks the working tree after every other hook and fails when it changed, so a hook never alters what was validated or packed.
+
+A rerun reads state from Git and nuget.org, not from saved progress. Published packages with the same contents are reused, a tag that is already on the remote at the release commit is pushed only with its branch, a branch that is gone from the remote is pushed again, and the GitHub Release is reconciled.
+
+The artifact directory holds the packages, the consumer project, the recovery bundle, and downloaded packages. It must be empty and outside the repository. npr compares the paths and also asks Git for the repository of the closest existing parent, because Git reports real paths and so catches a path that reaches the repository through a symbolic link.
 
 ## Configuration
 

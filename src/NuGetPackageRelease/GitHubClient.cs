@@ -163,7 +163,7 @@ public sealed partial class GitHubClient
         ArgumentNullException.ThrowIfNull(tag);
         var url = new Uri(Api, $"repos/{Repository}/releases/tags/{Uri.EscapeDataString(tag)}");
         using var response = Send(HttpMethod.Get, url);
-        return response.StatusCode == HttpStatusCode.NotFound ? null : ReadRelease(Check(response, url), url);
+        return response.StatusCode == HttpStatusCode.NotFound ? null : ReadRelease(Check(response, HttpMethod.Get, url), url);
     }
 
     /// <summary>
@@ -178,7 +178,7 @@ public sealed partial class GitHubClient
     {
         var url = new Uri(Api, $"repos/{Repository}/releases");
         using var response = Send(HttpMethod.Post, url, Payload(new Dictionary<string, object> { ["tag_name"] = tag, ["name"] = title, ["body"] = notes, ["draft"] = false, ["prerelease"] = false }));
-        return ReadRelease(Check(response, url), url);
+        return ReadRelease(Check(response, HttpMethod.Post, url), url);
     }
 
     /// <summary>
@@ -193,7 +193,7 @@ public sealed partial class GitHubClient
     {
         var url = new Uri(Api, $"repos/{Repository}/releases/{id}");
         using var response = Send(HttpMethod.Patch, url, Payload(new Dictionary<string, object> { ["name"] = title, ["body"] = notes }));
-        return ReadRelease(Check(response, url), url);
+        return ReadRelease(Check(response, HttpMethod.Patch, url), url);
     }
 
     /// <summary>
@@ -208,7 +208,7 @@ public sealed partial class GitHubClient
         var content = new StreamContent(File.OpenRead(path));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         using var response = Send(HttpMethod.Post, url, content);
-        Check(response, url);
+        Check(response, HttpMethod.Post, url);
     }
 
     /// <summary>
@@ -220,7 +220,7 @@ public sealed partial class GitHubClient
     {
         var url = new Uri(Api, $"repos/{Repository}/releases/assets/{id}");
         using var response = Send(HttpMethod.Delete, url);
-        Check(response, url);
+        Check(response, HttpMethod.Delete, url);
     }
 
     /// <summary>
@@ -294,7 +294,7 @@ public sealed partial class GitHubClient
         }
     }
 
-    private static HttpResponseMessage Check(HttpResponseMessage response, Uri url)
+    private static HttpResponseMessage Check(HttpResponseMessage response, HttpMethod method, Uri url)
     {
         if (response.IsSuccessStatusCode)
         {
@@ -302,7 +302,7 @@ public sealed partial class GitHubClient
         }
 
         var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult().Trim();
-        throw new ReleaseException($"{response.RequestMessage!.Method} {url} failed with {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd() + "." + (body.Length > 0 ? $"\n{body}" : string.Empty));
+        throw new ReleaseException($"{method} {url} failed with {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd() + "." + (body.Length > 0 ? $"\n{body}" : string.Empty));
     }
 
     private static GitHubRelease ReadRelease(HttpResponseMessage response, Uri url)

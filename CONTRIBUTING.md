@@ -1,0 +1,54 @@
+# Contributing
+
+Read [Design](DESIGN.md) and [Automated Contributor Instructions](AGENTS.md) before changing code.
+
+## Setup and Validation
+
+Use the .NET SDK from `global.json`, 10.0.100 or newer, and Node.js `26.14.0` from `.nvmrc` for documentation lint. The tool targets .NET 10 and rolls forward to newer major runtimes. Verify and prefer current stable releases when selecting or updating dependencies, tools, and GitHub Actions, while keeping the supported runtime floor separate from development tool requirements.
+
+```sh
+npm ci
+dotnet test
+npm run lint
+dotnet test --coverage --coverage-settings coverage.xml --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
+dotnet pack -c Release -o artifacts/package
+dotnet run scripts/check-package.cs artifacts/package
+```
+
+Run `dotnet test` and `npm run lint` before every push, including PR updates, and the package commands when packaging or the public command line changes. With only a newer .NET runtime installed, set `DOTNET_ROLL_FORWARD=Major` to run the .NET 10 tests on it. CI tests .NET 10 and 11 separately.
+
+`npm run lint` runs two checks:
+
+- `npm run lint:code` checks C# formatting and code style with `dotnet format --verify-no-changes`. Builds also treat warnings as errors.
+- `npm run lint:markdown` checks Markdown structure, links, title-case headings, single-line paragraphs, and US English spelling with software terms and the reviewed `.spellcheck.txt`. Fix typos rather than adding them to the vocabulary.
+
+Keep Markdown paragraphs on one source line. Use title case for Markdown headings and for YAML workflow, job, and step display names, preserving proper names, acronyms, identifiers, and expressions. YAML display names are a convention without a checker.
+
+Continuous integration has these conventions:
+
+- Test, Lint, and Package are separate GitHub Actions workflows with least-privilege permissions, NuGet and npm caching, and a concurrency group that cancels superseded pull request runs but never default-branch runs.
+- Each matrix uses one `matrix.entry` array of explicit inline combinations, without `include` or `exclude`.
+- Test runs on .NET 10 and 11, and on Linux, macOS, and Windows, and reports coverage to Coveralls.
+- Package packs once and validates that exact package by installing it as a local tool in a temporary consumer.
+- No Danger checks are configured.
+
+## Tests
+
+Tests live in `test/NuGetPackageRelease.Tests` and use xUnit v3 on Microsoft.Testing.Platform. They call `NprCli.Run` directly and also run the built `npr` in a subprocess. `scripts/check-package.cs` installs the packed tool from a local feed into a temporary tool manifest and runs it.
+
+Release tests run real `git` against isolated bare remotes in temporary directories, and real `dotnet pack`, and simulate only nuget.org and GitHub. They never contact nuget.org or publish. They cover hook ordering, failed remote pushes, delayed registry visibility and timeouts, and verification after the version advances.
+
+Add focused behavioral tests for new or fixed behavior, including errors and edge cases, and prefer real subprocesses and installed-package fixtures over mocks. Aim for coverage close to 100% of runtime code, inspect line and branch coverage with the coverage command above, and report gaps rather than adding trivial assertions or excluding real code. Use `example.com` addresses in fixtures.
+
+## Pull Requests
+
+- Work on a `<username>/<topic>` topic branch, such as `dblock/implementation`, in the main checkout. Use a sibling worktree only for work that runs in parallel, and never nest worktrees inside a checkout.
+- Split multiple changes into small stacked PRs, each targeting the branch below it, and register stacks with `gh stack link`.
+- Keep each PR to one coherent commit relative to its base. Amend task-owned branches and push with `--force-with-lease`. Never force-push `master` or another contributor's branch.
+- PRs are merged with rebase merges only. Do not merge without approval. After a merge, delete the merged branch and remove only clean worktrees it used.
+- Update affected documentation.
+- Add a changelog entry for features, improvements, and fixes, but not minor typos, as `- [#123](https://github.com/dblock/nuget-package-release/pull/123): Description - [@username](https://github.com/username).`, above `- Your contribution here.` in the Next section, oldest first. Verify the PR number after opening and correct the entry if needed.
+- Features increment the minor version in `Directory.Build.props` and the changelog heading in the same PR, resetting patch while in `0.x`. Keep an unreleased version unchanged.
+- Use closing issue references, include an AI co-author trailer in AI-assisted commits, and disclose AI authorship in AI-written PR descriptions and comments.
+
+See [Releasing](RELEASING.md).

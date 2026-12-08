@@ -1,0 +1,22 @@
+# Working on nuget-package-release
+
+Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, and [Design](DESIGN.md) for the design. `npr` releases every NuGet package of a .NET repository from a manually dispatched GitHub workflow: it validates, publishes the exact validated packages to nuget.org, tags, creates the GitHub Release, and advances to the next development version. It does not sign packages, version packages independently, publish to other feeds, or manage nuget.org trusted publishing policies.
+
+## Rules to Keep
+
+- The tool is in `src/NuGetPackageRelease`, tests in `test/NuGetPackageRelease.Tests`, and scripts in `scripts/`. The solution is `NuGetPackageRelease.slnx`, the version lives in `Directory.Build.props`, and package versions in `Directory.Packages.props`.
+- The package ID is `nuget-package-release` and the command is `npr`. Target `net10.0` with `RollForward=Major`, and use only the .NET base class library at run time unless DESIGN records a reason.
+- Keep command names, workflow inputs, environment variables, artifact names, and the release order consistent with npm-package-release, ruby-gem-release, and rust-crate-release, unless .NET or nuget.org requires a difference recorded in DESIGN.
+- Pack once, validate those exact files, and publish the same files. Never re-pack in a later step.
+- Publish before pushing the tag, so a rejected version is never tagged. Never move or delete a tag, and never retry publication automatically.
+- nuget.org signs every package it accepts. Compare package contents, not raw bytes, when reusing a published version or verifying visibility, and fail when contents differ.
+- Verify registry visibility against the released version and the retained packages, never against the advanced development version.
+- Tests never contact nuget.org or GitHub. Use real `git` with isolated bare remotes and real `dotnet pack`, and simulate the registry and `gh`.
+- Aim for close to full line and branch coverage of runtime code, including subprocess runs of `npr`, and report gaps with reasons.
+- Validate with `dotnet test` and `npm run lint` before every push, and with the package commands in CONTRIBUTING when packaging changes.
+
+## Safety
+
+- Do not merge, publish, create release tags, configure trusted publishing, handle credentials, or change repository protections without authorization. See RELEASING.
+- Never force-push `master`.
+- Preserve unrelated changes, and never discard work to clean up.

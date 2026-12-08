@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NuGetPackageRelease/NuGetPackageRelease.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/NuGetPackageRelease.Tests/NuGetPackageRelease.Tests.csproj" />
+  </Folder>
+</Solution>

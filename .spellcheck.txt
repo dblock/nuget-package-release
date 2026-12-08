@@ -1,0 +1,10 @@
+Coveralls
+Intridea
+cobertura
+dblock
+dotnet
+js
+npr
+nupkg
+slnx
+snupkg

@@ -1,0 +1,21 @@
+{
+  "name": "nuget-package-release-tooling",
+  "private": true,
+  "description": "Documentation and lint tooling for nuget-package-release. Not a published package.",
+  "scripts": {
+    "lint": "npm run lint:code && npm run lint:markdown",
+    "lint:code": "dotnet format NuGetPackageRelease.slnx --verify-no-changes",
+    "lint:markdown": "eslint --config eslint.config-markdown.mjs \"**/*.md\""
+  },
+  "devDependencies": {
+    "@cspell/dict-en_us": "^4.4.43",
+    "@cspell/dict-software-terms": "^5.4.11",
+    "@eslint/markdown": "^9.0.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-markdown-links": "^0.11.0",
+    "eslint-plugin-markdown-links-unlinked": "^0.1.0",
+    "eslint-plugin-markdown-preferences": "^0.44.0",
+    "eslint-plugin-markdown-preferences-paragraph": "^0.3.0",
+    "eslint-plugin-prose-spellcheck": "^0.2.0"
+  }
+}

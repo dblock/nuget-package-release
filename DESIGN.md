@@ -1,0 +1,38 @@
+# Design
+
+`npr` releases every NuGet package of a .NET repository from a manually dispatched GitHub workflow. It follows the design of its siblings, [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release), and keeps their command names, inputs, and release order where .NET allows.
+
+The scaffold only provides the `npr` command with `--help` and `--version`. The sections below describe the agreed design that the implementation follows.
+
+## Scope
+
+- One version, shared by every packable project, read from the single `<Version>` in `Directory.Build.props` or in the only project file that has one. More than one `<Version>` is an error.
+- One release publishes every packable project's `.nupkg`, and its `.snupkg` when the project produces one, under one tag and one GitHub Release.
+- Changelogs use the Intridea format (`## 1.2.3 (Next)`) or Keep a Changelog (`## [Unreleased]`), detected from the file.
+- Publication uses nuget.org trusted publishing, exchanging the workflow's OpenID Connect token in `npr` itself. A `NUGET_API_KEY` secret is an optional fallback, for example for the first push of a new package ID.
+- Consumers call a reusable `release.yml` workflow, or a composite `action.yml` that runs the same engine, at the tag that matches the tool version in their `.config/dotnet-tools.json`.
+- A public `NuGetPackageRelease.Testing` API lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a fake `gh`.
+
+Non-goals are author signing, independent versions per package, private or alternative feeds, reserving package IDs with placeholder versions, and managing nuget.org trusted publishing policies, which nuget.org only allows on its website.
+
+## Release Order
+
+1. Guard: a clean working tree on the default branch at the remote tip, and a version and tag that are not taken.
+2. Validate and test with the configured commands.
+3. Prepare the version, changelog, and version references, and commit.
+4. Pack once, with timestamps pinned so packing is reproducible, and verify those exact packages by installing them into a temporary consumer.
+5. Create the tag locally and keep the packages and a Git bundle as a workflow artifact for recovery.
+6. Publish the exact packages to nuget.org before pushing anything, so a rejected version is never tagged.
+7. Push the release commit and tag together, then create the GitHub Release with the changelog notes and packages.
+8. Advance to the next development version, validate, commit, and push.
+9. Wait, with a time limit, until nuget.org serves each released version. A timeout reports the release as unverified rather than failing it.
+
+A rerun after a partial failure reconciles what already happened rather than trusting saved progress. nuget.org rejects an existing version with 409 Conflict and never overwrites or deletes versions. A package version that is already on nuget.org is reused only when its contents match the validated package, ignoring the repository signature that nuget.org adds to every package, and otherwise the release fails. Tags never move.
+
+## Configuration
+
+An optional data-only `npr.json` holds the changelog format, version references, validation and step commands as argument lists, the next-version policy, the projects or solution to pack, and a runner. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.
+
+## Dependencies
+
+`npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org and the token exchange. It runs `dotnet`, `git`, and `gh` as subprocesses.

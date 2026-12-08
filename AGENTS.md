@@ -18,6 +18,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - Tests never contact nuget.org or GitHub. Use real `git` with isolated bare remotes and real `dotnet pack`, and simulate nuget.org and the GitHub API. Never run the real `gh auth token` in a test.
 - Aim for close to full line and branch coverage of runtime code, including subprocess runs of `npr`, and report gaps with reasons.
 - npr releases itself with `.github/workflows/publish.yml`, which calls the local `release.yml` with `tool-ref` set to the dispatched commit. Keep it working with the defaults, without an `npr.json`.
+- Keep the code examples in the documentation correct. `npm run lint:examples` compiles, parses, or lints them, so write complete examples that it can check.
 - Validate with `dotnet test` and `npm run lint` before every push, and with the package commands in CONTRIBUTING when packaging changes.
 
 ## Safety

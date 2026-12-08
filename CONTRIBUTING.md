@@ -17,10 +17,11 @@ dotnet run scripts/check-package.cs artifacts/package
 
 Run `dotnet test` and `npm run lint` before every push, including PR updates, and the package commands when packaging or the public command line changes. With only a newer .NET runtime installed, set `DOTNET_ROLL_FORWARD=Major` to run the .NET 10 tests on it. CI tests .NET 10 and 11 separately.
 
-`npm run lint` runs two checks:
+`npm run lint` runs three checks. The last one needs `actionlint` on the `PATH`.
 
 - `npm run lint:code` checks C# formatting and code style with `dotnet format --verify-no-changes`. Builds also treat warnings as errors.
 - `npm run lint:markdown` checks Markdown structure, links, title-case headings, single-line paragraphs, and US English spelling with software terms and the reviewed `.spellcheck.txt`. Fix typos rather than adding them to the vocabulary.
+- `npm run lint:examples` runs `scripts/check-docs.cs`, which checks the code examples in the Markdown files. It compiles C# examples against the library and testing projects, parses JSON and loads `npr.json` examples with the real settings parser, runs `actionlint` on workflow examples and checks their `release.yml` inputs, and checks the commands and options of `npr` command lines and the scripts they run.
 
 Keep Markdown paragraphs on one source line. Use title case for Markdown headings and for YAML workflow, job, and step display names, preserving proper names, acronyms, identifiers, and expressions. YAML display names are a convention without a checker.
 

@@ -12,7 +12,7 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr --help|--version.";
+    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--root PATH] [--config FILE].\n       npr --help|--version.";
 
     /// <summary>
     /// The exit code of a usage error.
@@ -61,7 +61,7 @@ public static class NprCli
             "release" => ReleaseMode.Release,
             _ => (ReleaseMode?)null,
         };
-        if (mode is null)
+        if (mode is null && args[0] != "verify")
         {
             return Fail(error, $"Unknown command: {args[0]}.");
         }
@@ -102,9 +102,14 @@ public static class NprCli
             return Fail(error, exception.Message);
         }
 
+        if (mode is null && (version is null || !values.ContainsKey("--artifact-directory")))
+        {
+            return Fail(error, "verify needs --release-version and --artifact-directory.");
+        }
+
         try
         {
-            return Release(mode.Value, values, version, output, error, host);
+            return mode is null ? Verify(values, version!, output, error, host) : Release(mode.Value, values, version, output, error, host);
         }
         catch (Exception exception) when (exception is ReleaseException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
@@ -127,8 +132,7 @@ public static class NprCli
             ? Path.GetFullPath(Path.Combine(root, directory))
             : Path.Combine(Present(host.Environment("RUNNER_TEMP")) ?? Path.GetTempPath(), $"npr-{Guid.NewGuid():N}");
 
-        using var owned = host.Http is null ? new HttpClient() : null;
-        var http = host.Http ?? owned!;
+        var http = host.Http;
         var nuget = new NuGetClient(http, host.NuGetSource, host.NuGetFlatContainer);
         var options = new ReleaseOptions
         {
@@ -149,8 +153,40 @@ public static class NprCli
         };
 
         var result = new ReleaseEngine(options).Run(mode);
-        output.WriteLine(Json(mode, result, artifacts).ToJsonString());
+        output.WriteLine(Json(mode == ReleaseMode.Prepare ? "prepare" : "release", result, artifacts).ToJsonString());
         return 0;
+    }
+
+    private static int Verify(Dictionary<string, string> values, ReleaseVersion version, TextWriter output, TextWriter error, NprHost host)
+    {
+        var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
+        var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
+        var artifacts = Path.GetFullPath(Path.Combine(root, values["--artifact-directory"]));
+        var tag = $"v{version}";
+        var commit = Git.Open(root, host.Runner).RemoteTag(config.Remote, tag) ?? throw new ReleaseException($"{config.Remote} has no tag {tag}.");
+        var directory = Path.Combine(artifacts, "packages");
+        if (!Directory.Exists(directory))
+        {
+            throw new ReleaseException($"The artifact directory {artifacts} has no packages directory. Pass the artifact directory of the release.");
+        }
+
+        var packages = Packer.Read(directory, version);
+        var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
+        var downloads = Path.Combine(Path.GetTempPath(), $"npr-{Guid.NewGuid():N}");
+        try
+        {
+            var (status, attempts) = new NuGetVerifier(nuget, host.Sleep, error.WriteLine).Verify(packages.Packages, config.VerificationAttempts, TimeSpan.FromSeconds(config.VerificationDelaySeconds), downloads);
+            var result = new ReleaseResult(version, tag, commit, [.. packages.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, package.IsSymbols ? "not-checked" : status == VerificationStatus.Verified ? "verified" : "not-verified"))], null, null, status, attempts);
+            output.WriteLine(Json("verify", result, artifacts).ToJsonString());
+            return status == VerificationStatus.Verified ? 0 : 1;
+        }
+        finally
+        {
+            if (Directory.Exists(downloads))
+            {
+                Directory.Delete(downloads, recursive: true);
+            }
+        }
     }
 
     private static GitHubClient? GitHub(NprConfig config, string root, bool actions, HttpClient http, NprHost host, TextWriter error)
@@ -177,9 +213,9 @@ public static class NprCli
         return result.Succeeded ? GitHubClient.RepositoryFromUrl(result.Output.Trim()) : null;
     }
 
-    private static JsonObject Json(ReleaseMode mode, ReleaseResult result, string artifacts) => new()
+    private static JsonObject Json(string operation, ReleaseResult result, string artifacts) => new()
     {
-        ["operation"] = mode == ReleaseMode.Prepare ? "prepare" : "release",
+        ["operation"] = operation,
         ["version"] = result.Version.ToString(),
         ["tag"] = result.Tag,
         ["commit"] = result.Commit,

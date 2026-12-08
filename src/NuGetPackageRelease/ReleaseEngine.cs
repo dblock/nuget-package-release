@@ -261,6 +261,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
     private NprConfig Config => options.Config;
 
+    private NuGetVerifier Verifier => new(options.NuGet, options.Sleep, options.Progress);
+
     /// <summary>
     /// Runs the release.
     /// </summary>
@@ -358,7 +360,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         var (status, attempts) = (VerificationStatus.Pending, 0);
-        Step(ReleaseStep.Verify, () => (status, attempts) = Verify(Path.Combine(artifacts, "verified")));
+        Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
         return Result(tag, commit!, outcomes, developmentCommit, status, attempts);
     }
 
@@ -428,7 +430,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         string? key = null;
         foreach (var package in packages!.All.OrderBy(package => package.IsSymbols))
         {
-            if (!package.IsSymbols && Published(package, downloads))
+            if (!package.IsSymbols && Verifier.Published(package, downloads))
             {
                 outcomes[package.Path] = "reused";
                 options.Progress($"{package.Id} {version} is already on nuget.org with the same contents.");
@@ -443,7 +445,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
             key ??= options.ApiKey();
             var outcome = options.NuGet.Push(package, key);
-            if (outcome == PushOutcome.AlreadyExists && !package.IsSymbols && !Published(package, downloads))
+            if (outcome == PushOutcome.AlreadyExists && !package.IsSymbols && !Verifier.Published(package, downloads))
             {
                 throw new ReleaseException($"nuget.org already has {package.Id} {version}, but does not serve it yet. Run the release again once it does.");
             }
@@ -451,29 +453,6 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             outcomes[package.Path] = outcome == PushOutcome.Published ? "published" : "reused";
             options.Progress($"{(outcome == PushOutcome.Published ? "Published" : "Kept the existing")} {package.FileName}.");
         }
-    }
-
-    private bool Published(PackageFile package, string downloads)
-    {
-        if (!options.NuGet.Versions(package.Id).Contains(version.ToString()))
-        {
-            return false;
-        }
-
-        Directory.CreateDirectory(downloads);
-        var path = Path.Combine(downloads, package.FileName);
-        if (!options.NuGet.Download(package.Id, version.ToString(), path))
-        {
-            return false;
-        }
-
-        if (PackageFile.Read(path).ContentDigest != package.ContentDigest)
-        {
-            throw new ReleaseException($"nuget.org already has {package.Id} {version} with other contents. nuget.org never replaces a version, so release a new version instead.");
-        }
-
-        File.Delete(path);
-        return true;
     }
 
     private void Push(string remote, string branch, string tag, string commit)
@@ -523,33 +502,6 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         options.Progress($"Pushed the next development version {next}.");
         return commit;
-    }
-
-    private (VerificationStatus Status, int Attempts) Verify(string downloads)
-    {
-        var attempts = 0;
-        foreach (var package in packages!.Packages)
-        {
-            var visible = false;
-            for (var attempt = 1; attempt <= Config.VerificationAttempts && !visible; attempt++)
-            {
-                attempts++;
-                visible = Published(package, downloads);
-                if (!visible && attempt < Config.VerificationAttempts)
-                {
-                    options.Sleep(TimeSpan.FromSeconds(Config.VerificationDelaySeconds));
-                }
-            }
-
-            if (!visible)
-            {
-                options.Progress($"nuget.org did not serve {package.Id} {version} after {Config.VerificationAttempts} attempts.");
-                return (VerificationStatus.NotVisible, attempts);
-            }
-        }
-
-        options.Progress($"nuget.org serves every package of {version} with the released contents.");
-        return (VerificationStatus.Verified, attempts);
     }
 
     private void Step(ReleaseStep step, Action action, bool editable = false)

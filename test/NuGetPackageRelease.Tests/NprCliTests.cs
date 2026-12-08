@@ -32,6 +32,8 @@ public class NprCliTests
     [InlineData("Unknown option: --now.", "release", "--now")]
     [InlineData("--root needs a value.", "prepare", "--root")]
     [InlineData("--config is given more than once.", "release", "--config", "a.json", "--config", "b.json")]
+    [InlineData("verify needs --release-version and --artifact-directory.", "verify", "--release-version", "1.2.3")]
+    [InlineData("verify needs --release-version and --artifact-directory.", "verify", "--artifact-directory", "artifacts")]
     [InlineData("\"1.2\" is not a stable MAJOR.MINOR.PATCH version.", "release", "--release-version", "1.2")]
     public void RejectsInvalidArguments(string message, params string[] args)
     {

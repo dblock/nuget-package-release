@@ -47,13 +47,14 @@ public sealed class FakeFeed : HttpMessageHandler
     public NuGetClient Client(HttpClient http) => new(http, Source, FlatContainer);
 
     /// <summary>
-    /// Publishes a package directly, as if an earlier release had pushed it.
+    /// Publishes a package directly, as if an earlier release had pushed it, hidden for <see cref="HiddenLookups"/> lookups.
     /// </summary>
     public void Publish(string path)
     {
         var bytes = File.ReadAllBytes(path);
-        var (id, version) = Identity(bytes);
-        (path.EndsWith(".snupkg", StringComparison.Ordinal) ? Symbols : Packages)[(id, version)] = bytes;
+        var key = Identity(bytes);
+        (path.EndsWith(".snupkg", StringComparison.Ordinal) ? Symbols : Packages)[key] = bytes;
+        hidden[key] = HiddenLookups;
     }
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)

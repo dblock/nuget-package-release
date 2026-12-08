@@ -1,15 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <OutputType>Exe</OutputType>
-    <RollForward>Major</RollForward>
     <IsPackable>true</IsPackable>
-    <PackAsTool>true</PackAsTool>
-    <ToolCommandName>npr</ToolCommandName>
-    <PackageId>nuget-package-release</PackageId>
+    <PackageId>NuGetPackageRelease</PackageId>
     <AssemblyName>NuGetPackageRelease</AssemblyName>
     <RootNamespace>NuGetPackageRelease</RootNamespace>
-    <Description>Release NuGet packages from a GitHub workflow: validate, publish the exact validated packages to nuget.org with trusted publishing, tag, create the GitHub Release, and advance to the next development version.</Description>
+    <Description>The library behind the npr release tool. Reference it from a project that runs npr with its own release hooks.</Description>
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />

@@ -64,7 +64,7 @@ The workflow pushes the release commit, the tag, and the next development versio
 
 ## Configuration
 
-An optional `npr.json` in the repository root changes the defaults. To run custom code around the release steps, point `runner` at a console project that calls `NprCli.Run` with its own hooks.
+An optional `npr.json` in the repository root changes the defaults. To run custom code around the release steps, point `runner` at a console project that references the `NuGetPackageRelease` package at the same version as the tool, and calls `NprCli.Run` with its own hooks.
 
 ```json
 { "runner": ["dotnet", "run", "--project", "build/Release", "--"] }

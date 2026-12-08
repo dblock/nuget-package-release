@@ -2,7 +2,7 @@
 
 This document is provisional. Release automation does not exist yet, and nothing here authorizes publishing.
 
-`npr` will release itself with its own workflow. Until then, no version of `nuget-package-release` is published to nuget.org.
+`npr` will release itself with its own workflow. Until then, no version of `nuget-package-release` or `NuGetPackageRelease` is published to nuget.org.
 
 ## Version
 
@@ -10,7 +10,7 @@ The version lives in `Directory.Build.props`. The `## <version> (Next)` heading 
 
 ## Validation
 
-Run the commands in [Contributing](CONTRIBUTING.md), including packing and checking the exact package with `scripts/check-package.cs`.
+Run the commands in [Contributing](CONTRIBUTING.md), including packing and checking the exact packages with `scripts/check-package.cs`.
 
 ## Publication
 

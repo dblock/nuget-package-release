@@ -11,5 +11,6 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/NuGetPackageRelease/NuGetPackageRelease.csproj" />
+    <ProjectReference Include="../../src/NuGetPackageRelease.Tool/NuGetPackageRelease.Tool.csproj" />
   </ItemGroup>
 </Project>

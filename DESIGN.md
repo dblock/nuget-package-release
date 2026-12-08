@@ -2,7 +2,7 @@
 
 `npr` releases every NuGet package of a .NET repository from a manually dispatched GitHub workflow. It follows the design of its siblings, [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release), and keeps their command names, inputs, and release order where .NET allows.
 
-The library implements the whole release in `ReleaseEngine`, and the `npr prepare` and `npr release` commands run it. `npr verify` checks a release afterwards. The composite `action.yml` and the reusable `release.yml` workflow run `npr` in GitHub Actions.
+The `NuGetPackageRelease` library implements the whole release in `ReleaseEngine`, and the `npr prepare` and `npr release` commands of the `nuget-package-release` tool run it. The tool is a `Program.cs` that calls `NprCli.Run`, because NuGet cannot reference a tool package as a library, and a runner needs the library to add hooks. Both packages share one version, so npr releases itself. `npr verify` checks a release afterwards. The composite `action.yml` and the reusable `release.yml` workflow run `npr` in GitHub Actions.
 
 ## Scope
 

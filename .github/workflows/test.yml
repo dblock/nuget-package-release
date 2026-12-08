@@ -103,6 +103,26 @@ jobs:
           test "$(git log -1 --format=%an)" = 'github-actions[bot]'
           test "$(jq -r '.packages[0]["file-name"]' <<< "$RESULT")" = Example.Widget.1.0.0.nupkg
           grep --quiet '^## 1.0.0 (' CHANGELOG.md
+  benchmarks:
+    name: Run Benchmarks
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_NOLOGO: true
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+      - name: Run the Quick Benchmarks
+        run: dotnet run -c Release --project bench/NuGetPackageRelease.Benchmarks -- --filter '*' --job dry
+      - name: Write the Benchmark Summary
+        run: cat BenchmarkDotNet.Artifacts/results/*-report-github.md >> "$GITHUB_STEP_SUMMARY"
   coverage:
     name: Finish Coverage
     needs: test

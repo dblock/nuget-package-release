@@ -7,7 +7,7 @@ import proseSpellcheck from "eslint-plugin-prose-spellcheck";
 
 export default [
   {
-    ignores: ["node_modules/**", "**/bin/**", "**/obj/**", "artifacts/**", "coverage/**", "TestResults/**"],
+    ignores: ["node_modules/**", "**/bin/**", "**/obj/**", "artifacts/**", "coverage/**", "TestResults/**", "BenchmarkDotNet.Artifacts/**"],
   },
   {
     files: ["**/*.md"],

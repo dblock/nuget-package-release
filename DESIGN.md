@@ -105,6 +105,10 @@ The release is created after the tag is on GitHub, with the tag as its title and
 
 `npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org, the token exchange, and the GitHub API. It runs `dotnet` and `git` as subprocesses, and `gh` only to read the token of a signed-in user.
 
+## Benchmarks
+
+The benchmarks use BenchmarkDotNet, the standard .NET benchmark library, for warmup, statistics, and memory allocation counts. They measure the phases that grow with a repository: editing a long changelog, finding the version file among many projects, and reading packages. They also measure `npr verify` end to end, since it reads every package and downloads each one from the feed. They do not measure `npr release` end to end, because `dotnet build` and `dotnet pack` dominate it. The benchmarks run in process, because BenchmarkDotNet cannot yet build a separate benchmark process for .NET 11. Inputs come from a fixed seed, so runs are comparable.
+
 ## Logo
 
 The logo in `assets/logo.svg` is an original drawing of a package with an arrow rising above it, for a release. The SVG is its editable source and the README shows it directly, so there is nothing to render. Edit the SVG by hand and check it at 107 pixels wide, the size the README uses.

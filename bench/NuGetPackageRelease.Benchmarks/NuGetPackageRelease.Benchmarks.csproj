@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NuGetPackageRelease/NuGetPackageRelease.csproj" />
+    <ProjectReference Include="../../src/NuGetPackageRelease.Testing/NuGetPackageRelease.Testing.csproj" />
+  </ItemGroup>
+</Project>

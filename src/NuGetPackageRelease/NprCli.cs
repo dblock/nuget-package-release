@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace NuGetPackageRelease;
 
@@ -10,20 +12,38 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr [--help | --version].";
+    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr --help|--version.";
+
+    /// <summary>
+    /// The exit code of a usage error.
+    /// </summary>
+    public const int UsageError = 2;
+
+    private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version"];
 
     /// <summary>
     /// Runs npr with the given arguments and returns the process exit code.
     /// </summary>
     /// <param name="args">The command line arguments.</param>
-    /// <param name="output">Where normal output is written.</param>
-    /// <param name="error">Where errors are written.</param>
-    /// <returns>Zero on success, and 1 on a usage error.</returns>
-    public static int Run(string[] args, TextWriter output, TextWriter error)
+    /// <param name="output">Where the JSON result is written.</param>
+    /// <param name="error">Where progress and errors are written.</param>
+    /// <returns>Zero on success, 1 when the release fails, and 2 on a usage error.</returns>
+    public static int Run(string[] args, TextWriter output, TextWriter error) => Run(args, output, error, new NprHost());
+
+    /// <summary>
+    /// Runs npr with the given arguments and host, and returns the process exit code.
+    /// </summary>
+    /// <param name="args">The command line arguments.</param>
+    /// <param name="output">Where the JSON result is written.</param>
+    /// <param name="error">Where progress and errors are written.</param>
+    /// <param name="host">The environment, services, and hooks.</param>
+    /// <returns>Zero on success, 1 when the release fails, and 2 on a usage error.</returns>
+    public static int Run(string[] args, TextWriter output, TextWriter error, NprHost host)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
+        ArgumentNullException.ThrowIfNull(host);
 
         switch (args)
         {
@@ -33,23 +53,156 @@ public static class NprCli
             case [] or ["--help"]:
                 output.WriteLine(Usage);
                 return 0;
-            default:
-                error.WriteLine($"Unknown arguments: {string.Join(' ', args)}.");
-                error.WriteLine(Usage);
-                return 1;
+        }
+
+        var mode = args[0] switch
+        {
+            "prepare" => ReleaseMode.Prepare,
+            "release" => ReleaseMode.Release,
+            _ => (ReleaseMode?)null,
+        };
+        if (mode is null)
+        {
+            return Fail(error, $"Unknown command: {args[0]}.");
+        }
+
+        var values = new Dictionary<string, string>();
+        for (var index = 1; index < args.Length; index++)
+        {
+            var option = args[index];
+            if (option == "--help")
+            {
+                output.WriteLine(Usage);
+                return 0;
+            }
+
+            if (!Options.Contains(option))
+            {
+                return Fail(error, $"Unknown option: {option}.");
+            }
+
+            if (index + 1 == args.Length)
+            {
+                return Fail(error, $"{option} needs a value.");
+            }
+
+            if (!values.TryAdd(option, args[++index]))
+            {
+                return Fail(error, $"{option} is given more than once.");
+            }
+        }
+
+        ReleaseVersion? version;
+        try
+        {
+            version = values.TryGetValue("--release-version", out var text) ? ReleaseVersion.Parse(text) : null;
+        }
+        catch (ReleaseException exception)
+        {
+            return Fail(error, exception.Message);
+        }
+
+        try
+        {
+            return Release(mode.Value, values, version, output, error, host);
+        }
+        catch (Exception exception) when (exception is ReleaseException or IOException or UnauthorizedAccessException or HttpRequestException)
+        {
+            error.WriteLine(exception.Message);
+            return 1;
         }
     }
 
     /// <summary>
     /// The informational version of npr, without source revision metadata.
     /// </summary>
-    public static string Version
+    public static string Version => typeof(NprCli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
+    private static int Release(ReleaseMode mode, Dictionary<string, string> values, ReleaseVersion? version, TextWriter output, TextWriter error, NprHost host)
     {
-        get
+        var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
+        var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
+        var actions = host.Environment("GITHUB_ACTIONS") == "true";
+        var artifacts = values.TryGetValue("--artifact-directory", out var directory)
+            ? Path.GetFullPath(Path.Combine(root, directory))
+            : Path.Combine(Present(host.Environment("RUNNER_TEMP")) ?? Path.GetTempPath(), $"npr-{Guid.NewGuid():N}");
+
+        using var owned = host.Http is null ? new HttpClient() : null;
+        var http = host.Http ?? owned!;
+        var nuget = new NuGetClient(http, host.NuGetSource, host.NuGetFlatContainer);
+        var options = new ReleaseOptions
         {
-            var version = typeof(NprCli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-            var metadata = version.IndexOf('+', StringComparison.Ordinal);
-            return metadata < 0 ? version : version[..metadata];
+            Root = root,
+            ArtifactDirectory = artifacts,
+            Config = config,
+            Runner = host.Runner,
+            Identity = actions ? Git.ActionsIdentity : null,
+            Version = version,
+            NuGet = nuget,
+            ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget),
+            GitHub = mode == ReleaseMode.Release ? GitHub(config, root, actions, http, host, error) : null,
+            ConsumerSources = host.ConsumerSources,
+            Clock = host.Clock,
+            Sleep = host.Sleep,
+            Progress = error.WriteLine,
+            Hooks = host.Hooks,
+        };
+
+        var result = new ReleaseEngine(options).Run(mode);
+        output.WriteLine(Json(mode, result, artifacts).ToJsonString());
+        return 0;
+    }
+
+    private static GitHubClient? GitHub(NprConfig config, string root, bool actions, HttpClient http, NprHost host, TextWriter error)
+    {
+        if (!config.GitHubRelease)
+        {
+            return null;
         }
+
+        var repository = config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner);
+        if (repository is null)
+        {
+            error.WriteLine($"{config.Remote} is not on GitHub, so the release has no GitHub Release.");
+            return null;
+        }
+
+        var token = GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken);
+        return new GitHubClient(http, repository, token, host.GitHubApi, host.GitHubUploads);
+    }
+
+    private static string? RemoteRepository(string remote, string root, ProcessRunner runner)
+    {
+        var result = runner.Run(["git", "remote", "get-url", remote], root);
+        return result.Succeeded ? GitHubClient.RepositoryFromUrl(result.Output.Trim()) : null;
+    }
+
+    private static JsonObject Json(ReleaseMode mode, ReleaseResult result, string artifacts) => new()
+    {
+        ["operation"] = mode == ReleaseMode.Prepare ? "prepare" : "release",
+        ["version"] = result.Version.ToString(),
+        ["tag"] = result.Tag,
+        ["commit"] = result.Commit,
+        ["packages"] = new JsonArray([.. result.Packages.Select(package => new JsonObject
+        {
+            ["id"] = package.Id,
+            ["file-name"] = package.FileName,
+            ["content-digest"] = package.ContentDigest,
+            ["outcome"] = package.Outcome,
+        })]),
+        ["next-version"] = result.NextVersion?.ToString(),
+        ["development-commit"] = result.DevelopmentCommit,
+        ["verification"] = JsonNamingPolicy.KebabCaseLower.ConvertName(result.Verification.ToString()),
+        ["attempts"] = result.Attempts,
+        ["artifact-directory"] = artifacts,
+    };
+
+    private static string? Present(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    private static int Fail(TextWriter error, string message)
+    {
+        error.WriteLine(message);
+        error.WriteLine(Usage);
+        return UsageError;
     }
 }

@@ -1,0 +1,33 @@
+namespace NuGetPackageRelease;
+
+/// <summary>
+/// Finds the nuget.org API key for a push.
+/// </summary>
+public static class NuGetCredentials
+{
+    /// <summary>
+    /// Returns <c>NUGET_API_KEY</c> when it is set. Otherwise exchanges the GitHub Actions OpenID Connect token for a short-lived key, with <c>NUGET_USER</c> as the nuget.org user that owns the trusted publishing policy.
+    /// </summary>
+    /// <param name="environment">Reads an environment variable.</param>
+    /// <param name="http">The HTTP client for the GitHub token request.</param>
+    /// <param name="nuget">The nuget.org client for the token exchange.</param>
+    /// <returns>The API key.</returns>
+    /// <exception cref="ReleaseException">Neither variable is set, or the exchange failed.</exception>
+    public static string ApiKey(Func<string, string?> environment, HttpClient http, NuGetClient nuget)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(nuget);
+        if (environment("NUGET_API_KEY") is { Length: > 0 } key)
+        {
+            return key;
+        }
+
+        if (environment("NUGET_USER") is not { Length: > 0 } user)
+        {
+            throw new ReleaseException("Publishing needs NUGET_USER for trusted publishing, or NUGET_API_KEY.");
+        }
+
+        var token = NuGetClient.RequestGitHubToken(http, environment("ACTIONS_ID_TOKEN_REQUEST_URL"), environment("ACTIONS_ID_TOKEN_REQUEST_TOKEN"));
+        return nuget.ExchangeToken(user, token);
+    }
+}

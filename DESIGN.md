@@ -9,7 +9,7 @@ The `NuGetPackageRelease` library implements the whole release in `ReleaseEngine
 - One version, shared by every packable project, read from the single `<Version>` in `Directory.Build.props` or in the only project file that has one. More than one `<Version>` is an error.
 - One release publishes every packable project's `.nupkg`, and its `.snupkg` when the project produces one, under one tag and one GitHub Release.
 - Changelogs use the Intridea format (`## 1.2.3 (Next)`) or Keep a Changelog (`## [Unreleased]`), detected from the file.
-- Publication uses nuget.org trusted publishing, exchanging the workflow's OpenID Connect token in `npr` itself. A `NUGET_API_KEY` secret is an optional fallback, for example for the first push of a new package ID.
+- Publication uses nuget.org trusted publishing, exchanging the workflow's OpenID Connect token in `npr` itself. A `NUGET_API_KEY` secret is an optional fallback.
 - Consumers call the reusable `release.yml` workflow, or the composite `action.yml` that it uses, at a release tag. Both build `npr` from that tag, so a consumer needs no tool manifest.
 - The `NuGetPackageRelease.Testing` package lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a simulated GitHub API.
 
@@ -85,9 +85,9 @@ The consumer check copies the packages into a local feed in a temporary director
 
 ## nuget.org
 
-npr talks to nuget.org with `HttpClient`. It pushes packages with `PUT /api/v2/package` and symbol packages with `PUT /api/v2/symbolpackage`, with the key in the `X-NuGet-ApiKey` header. 201 and 202 mean published, and 409 Conflict means the version already exists, which the release then reconciles by comparing contents. npr never retries a push, because a push may have succeeded when its response was lost.
+npr talks to nuget.org with `HttpClient`. It pushes packages with `PUT /api/v2/package` and symbol packages with `PUT /api/v2/symbolpackage`, with the key in the `X-NuGet-ApiKey` header and `X-NuGet-Client-Version: 4.1.0`, which nuget.org requires on pushes. 201 and 202 mean published, and 409 Conflict means the version already exists, which the release then reconciles by comparing contents. npr never retries a push, because a push may have succeeded when its response was lost.
 
-For trusted publishing, npr requests a GitHub OpenID Connect token for the `https://www.nuget.org` audience with `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, as [NuGet/login](https://github.com/NuGet/login) does. It exchanges the token at `POST /api/v2/token` with the nuget.org username that created the policy, for a short-lived API key. Error messages never include tokens or keys.
+For trusted publishing, npr requests a GitHub OpenID Connect token for the `https://www.nuget.org` audience with `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, as [NuGet/login](https://github.com/NuGet/login) does. nuget.org matches the policy against the workflow that requested the token, which is the reusable `release.yml` for a consumer that calls it. It exchanges the token at `POST /api/v2/token` with the nuget.org username that created the policy, for a short-lived API key. Error messages never include tokens or keys.
 
 Visibility is read from the flat container, `https://api.nuget.org/v3-flatcontainer/<id>/index.json`, where an unknown package is a 404 and versions are lowercase. Waiting for a version looks a fixed number of times with a fixed delay between looks, and reports a version that never appears instead of failing.
 
@@ -103,7 +103,7 @@ The release is created after the tag is on GitHub, with the tag as its title and
 
 ## Dependencies
 
-`npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org, the token exchange, and the GitHub API. It runs `dotnet` and `git` as subprocesses, and `gh` only to read the token of a signed-in user.
+`npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org, the token exchange, and the GitHub API. A small client of the few nuget.org endpoints keeps the tool free of dependencies and keeps the 201, 202, and 409 outcomes that the release reconciles, which `dotnet nuget push` and `NuGet.Protocol` hide or report differently. The simulated nuget.org encodes what is known about the real one, so a rule that nobody knows yet is found only by a real release. It runs `dotnet` and `git` as subprocesses, and `gh` only to read the token of a signed-in user.
 
 ## Benchmarks
 

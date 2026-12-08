@@ -2,6 +2,7 @@
 
 ## 0.1.1 (Next)
 
+- [#23](https://github.com/dblock/nuget-package-release/pull/23): Correct the first release steps: the policy names `release.yml` and lists the package IDs, and new packages take minutes to appear - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

@@ -69,7 +69,7 @@ Parsing is strict: unknown or repeated settings, wrong types, and out-of-range v
 
 ## Versions and Changelogs
 
-Releases use stable `MAJOR.MINOR.PATCH` versions only. One MSBuild file sets the shared `<Version>` for every package: `version-file` in `npr.json`, or else the single `Directory.Build.props` or project file that sets it, skipping `bin`, `obj`, `node_modules` and hidden directories. npr fails when more than one file sets a version, or when the version has a condition or is computed from properties, because it could not then tell what it releases. Updates replace only the version text and keep the rest of the file byte for byte.
+Releases use stable `MAJOR.MINOR.PATCH` versions only. One MSBuild file sets the shared `<Version>` for every package: `version-file` in `npr.json`, or else the single `Directory.Build.props` or project file that sets it, skipping `bin`, `obj`, `node_modules` and hidden directories. The search prunes those directories instead of walking into them, because build output and Node.js packages can hold many times more files than the projects. npr fails when more than one file sets a version, or when the version has a condition or is computed from properties, because it could not then tell what it releases. Updates replace only the version text and keep the rest of the file byte for byte.
 
 Changelog editing ignores headings inside fenced code and keeps the file's line endings. Intridea and Keep a Changelog are detected from release headings, and a file with both or neither is an error. Releasing a section already dated as that version returns it unchanged, so a release that stops after the changelog commit can run again.
 

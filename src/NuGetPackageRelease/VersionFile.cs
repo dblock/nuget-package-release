@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -81,14 +82,23 @@ public sealed partial class VersionFile
         return string.Concat(Source.AsSpan(0, group.Index), version.ToString(), Source.AsSpan(group.Index + group.Length));
     }
 
+    // Skips build output, Node.js packages, and hidden directories without walking into them.
     private static IEnumerable<string> Candidates(string root)
     {
-        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
-        return Directory.EnumerateFiles(root, "*", options)
-            .Where(path => System.IO.Path.GetFileName(path).Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase))
-            .Where(path => !System.IO.Path.GetRelativePath(root, path).Split(System.IO.Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules" || part.StartsWith('.')))
-            .Order(StringComparer.Ordinal);
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden, IgnoreInaccessible = true };
+        var files = new FileSystemEnumerable<string>(root, (ref entry) => entry.ToSpecifiedFullPath(), options)
+        {
+            ShouldIncludePredicate = (ref entry) => !entry.IsDirectory && IsCandidate(entry.FileName),
+            ShouldRecursePredicate = (ref entry) => !IsSkipped(entry.FileName),
+        };
+        return files.Order(StringComparer.Ordinal);
     }
+
+    private static bool IsCandidate(ReadOnlySpan<char> name) =>
+        !name.StartsWith('.') && (name.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsSkipped(ReadOnlySpan<char> name) =>
+        name.StartsWith('.') || name.SequenceEqual("bin") || name.SequenceEqual("obj") || name.SequenceEqual("node_modules");
 
     private static VersionFile? Load(string root, string path)
     {

@@ -90,6 +90,11 @@ public sealed class SimulatedNuGetFeed : HttpMessageHandler
 
         if (request.Method == HttpMethod.Put && path is "/api/v2/package" or "/api/v2/symbolpackage")
         {
+            if (!request.Headers.TryGetValues("X-NuGet-Client-Version", out var clientVersion) || !Version.TryParse(clientVersion.Single(), out var client) || client < new Version(4, 1, 0))
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest) { ReasonPhrase = "A client version '4.1.0' or higher is required to be able to push packages." };
+            }
+
             ApiKeys.Add(request.Headers.GetValues("X-NuGet-ApiKey").Single());
             var part = ((MultipartFormDataContent)request.Content!).Single();
             var fileName = part.Headers.ContentDisposition!.FileName!.Trim('"');

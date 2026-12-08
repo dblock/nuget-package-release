@@ -32,6 +32,7 @@ Continuous integration has these conventions:
 - Each matrix uses one `matrix.entry` array of explicit inline combinations, without `include` or `exclude`.
 - Test runs on .NET 10 and 11, and on Linux, macOS, and Windows, and reports coverage to Coveralls.
 - Package packs once and validates that exact package by installing it as a local tool in a temporary consumer.
+- Test also runs the quick benchmark profile once and writes its tables to the job summary, without thresholds, because runner speed varies.
 - No Danger checks are configured.
 
 ## Tests
@@ -41,6 +42,25 @@ Tests live in `test/NuGetPackageRelease.Tests` and use xUnit v3 on Microsoft.Tes
 Release tests run real `git` against isolated bare remotes in temporary directories, and real `dotnet pack`, and simulate only nuget.org and GitHub with the public simulators of `NuGetPackageRelease.Testing`. They never contact nuget.org or publish. They cover hook ordering, failed remote pushes, delayed registry visibility and timeouts, and verification after the version advances.
 
 Add focused behavioral tests for new or fixed behavior, including errors and edge cases, and prefer real subprocesses and installed-package fixtures over mocks. Aim for coverage close to 100% of runtime code, inspect line and branch coverage with the coverage command above, and report gaps rather than adding trivial assertions or excluding real code. Use `example.com` addresses in fixtures.
+
+## Benchmarks
+
+Benchmarks live in `bench/NuGetPackageRelease.Benchmarks` and use BenchmarkDotNet. They generate their inputs from a fixed seed in temporary directories, at several sizes:
+
+- `ChangelogBenchmarks` dates the Next section and adds the next one, in both changelog formats, with 100, 1,000, and 5,000 released sections.
+- `VersionFileBenchmarks` finds the version file in a repository with 100, 1,000, and 5,000 projects, each with build output in `bin` and `obj`, and with packages in `node_modules`.
+- `PackageFileBenchmarks` reads a package and its content digest with 100, 1,000, and 5,000 files.
+- `VerifyBenchmarks` runs `npr verify` end to end with `ReleaseTestProject`, against a local remote and the simulated nuget.org, with 1, 10, and 50 packages.
+
+Each benchmark checks its result once before timing, and the command exits with 1 when a benchmark fails. The full run measures 10 iterations of each benchmark after 3 warmups and takes about four minutes. Run the full benchmarks, or one class, or the quick profile that CI runs:
+
+```sh
+dotnet run -c Release --project bench/NuGetPackageRelease.Benchmarks -- --filter '*'
+dotnet run -c Release --project bench/NuGetPackageRelease.Benchmarks -- --filter '*Changelog*'
+dotnet run -c Release --project bench/NuGetPackageRelease.Benchmarks -- --filter '*' --job dry
+```
+
+Results go to `BenchmarkDotNet.Artifacts/results`, with a Markdown table in each `*-report-github.md` file. The benchmarks run in process, so they also run on .NET 11 with `DOTNET_ROLL_FORWARD=Major`. To compare a change, run the same command on the base branch and on the change, on the same idle machine, and put both tables in the PR. The quick profile runs each benchmark once, so use it only to check that the benchmarks work.
 
 ## Pull Requests
 

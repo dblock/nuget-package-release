@@ -17,4 +17,5 @@
 - [#15](https://github.com/dblock/nuget-package-release/pull/15): Release npr with its own `Publish` workflow - [@dblock](https://github.com/dblock).
 - [#16](https://github.com/dblock/nuget-package-release/pull/16): Add a logo - [@dblock](https://github.com/dblock).
 - [#17](https://github.com/dblock/nuget-package-release/pull/17): Check the code examples in the documentation - [@dblock](https://github.com/dblock).
+- [#18](https://github.com/dblock/nuget-package-release/pull/18): Add benchmarks - [@dblock](https://github.com/dblock).
 - Your contribution here.

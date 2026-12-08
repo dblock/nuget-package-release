@@ -4,7 +4,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 
 ## Rules to Keep
 
-- The library is in `src/NuGetPackageRelease`, the testing package in `src/NuGetPackageRelease.Testing`, the `npr` command in `src/NuGetPackageRelease.Tool`, tests in `test/NuGetPackageRelease.Tests`, and scripts in `scripts/`. The solution is `NuGetPackageRelease.slnx`, the version lives in `Directory.Build.props`, and package versions in `Directory.Packages.props`.
+- The library is in `src/NuGetPackageRelease`, the testing package in `src/NuGetPackageRelease.Testing`, the `npr` command in `src/NuGetPackageRelease.Tool`, tests in `test/NuGetPackageRelease.Tests`, benchmarks in `bench/NuGetPackageRelease.Benchmarks`, and scripts in `scripts/`. The solution is `NuGetPackageRelease.slnx`, the version lives in `Directory.Build.props`, and package versions in `Directory.Packages.props`.
 - The tool package is `nuget-package-release` with the command `npr`, the library package is `NuGetPackageRelease`, and the testing package is `NuGetPackageRelease.Testing`. All three share one version. Keep the tool project to `Program.cs` and all behavior in the library. Target `net10.0`, with `RollForward=Major` for the tool, and use only the .NET base class library at run time unless DESIGN records a reason.
 - The simulated nuget.org and GitHub in `NuGetPackageRelease.Testing` answer only their `example.com` hosts and throw for any other host, and `ReleaseTestProject` never runs `gh`. Keep it that way, so tests, including consumers' tests, never reach a real service.
 - Keep command names, workflow inputs, environment variables, artifact names, and the release order consistent with npm-package-release, ruby-gem-release, and rust-crate-release, unless .NET or nuget.org requires a difference recorded in DESIGN.
@@ -19,6 +19,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - Aim for close to full line and branch coverage of runtime code, including subprocess runs of `npr`, and report gaps with reasons.
 - npr releases itself with `.github/workflows/publish.yml`, which calls the local `release.yml` with `tool-ref` set to the dispatched commit. Keep it working with the defaults, without an `npr.json`.
 - Keep the code examples in the documentation correct. `npm run lint:examples` compiles, parses, or lints them, so write complete examples that it can check.
+- Keep the benchmarks working and checking their results. For a performance change, report measured before-and-after numbers from the full benchmarks, run the same way on the base and the change.
 - Validate with `dotnet test` and `npm run lint` before every push, and with the package commands in CONTRIBUTING when packaging changes.
 
 ## Safety

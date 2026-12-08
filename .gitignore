@@ -11,3 +11,4 @@ bin/
 coverage/
 node_modules/
 obj/
+BenchmarkDotNet.Artifacts/

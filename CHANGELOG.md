@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (Next)
+## 0.1.0 (2026/12/08)
 
 - [#2](https://github.com/dblock/nuget-package-release/pull/2): Add stable versions, Intridea and Keep a Changelog editing, `<Version>` file discovery, and strict `npr.json` settings - [@dblock](https://github.com/dblock).
 - [#4](https://github.com/dblock/nuget-package-release/pull/4): Add the Git operations a release needs, including atomic branch and tag pushes and recovery bundles - [@dblock](https://github.com/dblock).
@@ -22,4 +22,3 @@
 - [#20](https://github.com/dblock/nuget-package-release/pull/20): Rewrite the README for first-time users, with the steps of a first release, and move the settings, hooks, and limitations into `docs/` - [@dblock](https://github.com/dblock).
 - [#21](https://github.com/dblock/nuget-package-release/pull/21): Add examples of hooks that update version pins, audit packages, and send notifications, as documentation and as a tested `examples/` project - [@dblock](https://github.com/dblock).
 - [#22](https://github.com/dblock/nuget-package-release/pull/22): Send the client version that nuget.org requires to push packages, and enforce it in the simulated nuget.org - [@dblock](https://github.com/dblock).
-- Your contribution here.

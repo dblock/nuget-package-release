@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text;
 
 namespace NuGetPackageRelease.Tests;
 
@@ -29,7 +28,7 @@ public sealed class NuGetClientTests : IDisposable
     [Fact]
     public void ListsVersions()
     {
-        handler.Respond = request => Json("""{"versions":["1.0.0","1.2.3-Beta"]}""");
+        handler.Respond = request => FakeHandler.Json("""{"versions":["1.0.0","1.2.3-Beta"]}""");
         Assert.Equal(["1.0.0", "1.2.3-beta"], client.Versions("Example.Widget"));
         Assert.Equal("GET https://feed.example.com/flat/example.widget/index.json", handler.Requests.Single().Line);
         Assert.Equal("nuget-package-release", handler.Requests.Single().UserAgent);
@@ -55,7 +54,7 @@ public sealed class NuGetClientTests : IDisposable
     [InlineData("""{"versions":{}}""")]
     public void ReportsAnInvalidVersionList(string body)
     {
-        handler.Respond = request => Json(body);
+        handler.Respond = request => FakeHandler.Json(body);
         Assert.Equal("https://feed.example.com/flat/example/index.json did not return a list of versions.", Assert.Throws<ReleaseException>(() => client.Versions("Example")).Message);
     }
 
@@ -144,7 +143,7 @@ public sealed class NuGetClientTests : IDisposable
     [Fact]
     public void ExchangesATokenForAnApiKey()
     {
-        handler.Respond = request => Json("""{"apiKey":"short-lived"}""");
+        handler.Respond = request => FakeHandler.Json("""{"apiKey":"short-lived"}""");
         Assert.Equal("short-lived", client.ExchangeToken("example", "oidc"));
         var request = handler.Requests.Single();
         Assert.Equal("POST https://feed.example.com/push/api/v2/token", request.Line);
@@ -168,14 +167,14 @@ public sealed class NuGetClientTests : IDisposable
     [InlineData("[]")]
     public void ReportsAnExchangeWithoutAKey(string body)
     {
-        handler.Respond = request => Json(body);
+        handler.Respond = request => FakeHandler.Json(body);
         Assert.Equal("https://feed.example.com/push/api/v2/token did not return \"apiKey\".", Assert.Throws<ReleaseException>(() => client.ExchangeToken("example", "oidc")).Message);
     }
 
     [Fact]
     public void RequestsAGitHubToken()
     {
-        handler.Respond = request => Json("""{"value":"oidc"}""");
+        handler.Respond = request => FakeHandler.Json("""{"value":"oidc"}""");
         Assert.Equal("oidc", NuGetClient.RequestGitHubToken(http, "https://token.example.com/request?api-version=2.0", "runtime"));
         var request = handler.Requests.Single();
         Assert.Equal("GET https://token.example.com/request?api-version=2.0&audience=https%3A%2F%2Fwww.nuget.org", request.Line);
@@ -198,7 +197,7 @@ public sealed class NuGetClientTests : IDisposable
     {
         handler.Respond = request => new HttpResponseMessage(HttpStatusCode.Forbidden);
         Assert.Equal("Requesting a GitHub OpenID Connect token failed with 403 Forbidden.", Assert.Throws<ReleaseException>(() => NuGetClient.RequestGitHubToken(http, "https://token.example.com/request?a=1", "runtime")).Message);
-        handler.Respond = request => Json("{}");
+        handler.Respond = request => FakeHandler.Json("{}");
         Assert.Equal("https://token.example.com/request did not return \"value\".", Assert.Throws<ReleaseException>(() => NuGetClient.RequestGitHubToken(http, "https://token.example.com/request?a=1", "runtime")).Message);
     }
 
@@ -206,7 +205,7 @@ public sealed class NuGetClientTests : IDisposable
     public void WaitsUntilAVersionIsVisible()
     {
         var calls = 0;
-        handler.Respond = request => ++calls < 3 ? new HttpResponseMessage(HttpStatusCode.NotFound) : Json("""{"versions":["1.2.3"]}""");
+        handler.Respond = request => ++calls < 3 ? new HttpResponseMessage(HttpStatusCode.NotFound) : FakeHandler.Json("""{"versions":["1.2.3"]}""");
         var sleeps = new List<TimeSpan>();
         Assert.True(client.WaitForVersion("Example", "1.2.3", 5, TimeSpan.FromSeconds(2), sleeps.Add));
         Assert.Equal(3, calls);
@@ -216,7 +215,7 @@ public sealed class NuGetClientTests : IDisposable
     [Fact]
     public void StopsWaitingAfterTheLastAttempt()
     {
-        handler.Respond = request => Json("""{"versions":["1.2.2"]}""");
+        handler.Respond = request => FakeHandler.Json("""{"versions":["1.2.2"]}""");
         var sleeps = new List<TimeSpan>();
         Assert.False(client.WaitForVersion("Example", "1.2.3", 3, TimeSpan.FromSeconds(1), sleeps.Add));
         Assert.Equal(3, handler.Requests.Count);
@@ -238,32 +237,5 @@ public sealed class NuGetClientTests : IDisposable
         directory.Dispose();
     }
 
-    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-
     private PackageFile Package(string fileName) => PackageFile.Read(PackageFixture.WritePackage(directory.Path, fileName, "Example", "1.2.3"));
-
-    private sealed record Recorded(string Line, string? UserAgent, string? ApiKey, string? Authorization, string? ContentType, string Body);
-
-    private sealed class FakeHandler : HttpMessageHandler
-    {
-        public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; set; } = request => new HttpResponseMessage(HttpStatusCode.NotFound);
-
-        public List<Recorded> Requests { get; } = [];
-
-        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Requests.Add(new Recorded(
-                $"{request.Method} {request.RequestUri}",
-                request.Headers.UserAgent.ToString(),
-                request.Headers.TryGetValues("X-NuGet-ApiKey", out var keys) ? keys.Single() : null,
-                request.Headers.Authorization?.ToString(),
-                request.Content?.Headers.ContentType?.ToString(),
-                request.Content is null ? string.Empty : Encoding.UTF8.GetString(request.Content.ReadAsByteArrayAsync(cancellationToken).GetAwaiter().GetResult())));
-            var response = Respond(request);
-            response.RequestMessage = request;
-            return response;
-        }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(Send(request, cancellationToken));
-    }
 }

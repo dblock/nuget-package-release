@@ -21,4 +21,5 @@
 - [#19](https://github.com/dblock/nuget-package-release/pull/19): Find the version file faster by not walking into build output, Node.js packages, and hidden directories - [@dblock](https://github.com/dblock).
 - [#20](https://github.com/dblock/nuget-package-release/pull/20): Rewrite the README for first-time users, with the steps of a first release, and move the settings, hooks, and limitations into `docs/` - [@dblock](https://github.com/dblock).
 - [#21](https://github.com/dblock/nuget-package-release/pull/21): Add examples of hooks that update version pins, audit packages, and send notifications, as documentation and as a tested `examples/` project - [@dblock](https://github.com/dblock).
+- [#22](https://github.com/dblock/nuget-package-release/pull/22): Send the client version that nuget.org requires to push packages, and enforce it in the simulated nuget.org - [@dblock](https://github.com/dblock).
 - Your contribution here.

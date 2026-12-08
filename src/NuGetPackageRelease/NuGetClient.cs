@@ -136,6 +136,7 @@ public sealed class NuGetClient(HttpClient http, Uri source, Uri flatContainer)
         content.Add(file, "package", package.FileName);
         using var request = new HttpRequestMessage(HttpMethod.Put, url) { Content = content };
         request.Headers.Add("X-NuGet-ApiKey", apiKey);
+        request.Headers.Add("X-NuGet-Client-Version", "4.1.0");
         using var response = Send(request);
         if (response.StatusCode == HttpStatusCode.Conflict)
         {

@@ -109,6 +109,21 @@ public sealed class NuGetClientTests : IDisposable
     }
 
     [Fact]
+    public void PushesWithTheClientVersionNuGetRequires()
+    {
+        string? clientVersion = null;
+        handler.Respond = request =>
+        {
+            clientVersion = request.Headers.GetValues("X-NuGet-Client-Version").Single();
+            return new HttpResponseMessage(HttpStatusCode.Created);
+        };
+
+        client.Push(Package("Example.1.2.3.nupkg"), "secret");
+
+        Assert.Equal("4.1.0", clientVersion);
+    }
+
+    [Fact]
     public void PushesASymbolPackage()
     {
         handler.Respond = request => new HttpResponseMessage(HttpStatusCode.Created);

@@ -13,6 +13,27 @@ public sealed class SimulatedServicesTests : IDisposable
         http = new HttpClient(services);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("4.0.0")]
+    [InlineData("not a version")]
+    public void RefusesAPushFromAnOldOrUnknownClient(string? clientVersion)
+    {
+        using var content = new MultipartFormDataContent { { new ByteArrayContent([1]), "package", "Example.1.0.0.nupkg" } };
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(SimulatedNuGetFeed.Source, "api/v2/package")) { Content = content };
+        request.Headers.Add("X-NuGet-ApiKey", "key");
+        if (clientVersion is not null)
+        {
+            request.Headers.Add("X-NuGet-Client-Version", clientVersion);
+        }
+
+        using var response = http.Send(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("4.1.0", response.ReasonPhrase, StringComparison.Ordinal);
+        Assert.Empty(services.Feed.ApiKeys);
+    }
+
     [Fact]
     public void UpdatesReleasesAndReplacesAssets()
     {

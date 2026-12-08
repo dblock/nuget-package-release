@@ -39,6 +39,22 @@ public class VersionFileTests
     }
 
     [Fact]
+    public void SkipsBuildOutputPackagesAndHiddenFiles()
+    {
+        using var directory = new TemporaryDirectory();
+        directory.Write("Directory.Build.props", Props);
+        foreach (var skipped in new[] { "bin/Widget.csproj", "src/obj/Debug/Widget.csproj", "node_modules/widget/Widget.fsproj", "src/.vs/Widget.vbproj", ".Widget.csproj", "src/.Directory.Build.props" })
+        {
+            directory.Write(skipped, "Not XML.");
+        }
+
+        directory.Write("src/binary/Widget.csproj", "<Project><PropertyGroup><Version>1.0.0</Version></PropertyGroup></Project>");
+        directory.Write("src/Bin/directory.build.PROPS", "<Project><PropertyGroup><Version>1.0.0</Version></PropertyGroup></Project>");
+        var exception = Assert.Throws<ReleaseException>(() => VersionFile.Find(directory.Path));
+        Assert.Equal("More than one file sets <Version>: Directory.Build.props, src/Bin/directory.build.PROPS, src/binary/Widget.csproj. Keep one shared version, or set version-file in npr.json.", exception.Message);
+    }
+
+    [Fact]
     public void UsesAConfiguredFile()
     {
         using var directory = new TemporaryDirectory();

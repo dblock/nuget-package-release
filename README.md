@@ -32,6 +32,23 @@ Each command writes one JSON object with the result to standard output, and prog
 
 The JSON above leaves out some fields. Run `dotnet npr --help` for every option.
 
+## Configuration
+
+An optional `npr.json` in the repository root changes the defaults. To run custom code around the release steps, point `runner` at a console project that calls `NprCli.Run` with its own hooks.
+
+```json
+{ "runner": ["dotnet", "run", "--project", "build/Release", "--"] }
+```
+
+```csharp
+using NuGetPackageRelease;
+
+return NprCli.Run(args, Console.Out, Console.Error, new NprHost
+{
+    Hooks = new ReleaseHooks().Before(ReleaseStep.Prepare, context => Console.Error.WriteLine($"Preparing {context.Version}.")),
+});
+```
+
 ## Contributing
 
 See [Contributing](CONTRIBUTING.md), [Design](DESIGN.md), [Releasing](RELEASING.md), [Security](SECURITY.md), and the [Changelog](CHANGELOG.md).

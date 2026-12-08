@@ -16,6 +16,7 @@ public class NprConfigTests
         Assert.Equal(NextVersion.Patch, config.NextVersion);
         Assert.Equal(["dotnet", "test", "--configuration", "Release"], Assert.Single(config.Validation));
         Assert.Equal(["dotnet", "pack", "--configuration", "Release"], config.Pack);
+        Assert.Null(config.Runner);
         Assert.True(config.GitHubRelease);
         Assert.Null(config.DefaultBranch);
         Assert.Null(config.GitHubRepository);
@@ -38,6 +39,7 @@ public class NprConfigTests
               "next-version": "2.0.0",
               "validation": [["dotnet", "build"], ["dotnet", "test"]],
               "pack": ["dotnet", "pack", "Widget.slnx"],
+              "runner": ["dotnet", "run", "--project", "build/Release", "--"],
               "github-release": false,
               "default-branch": "main",
               "github-repository": "example/widget",
@@ -55,6 +57,7 @@ public class NprConfigTests
         Assert.Equal(new NextVersion(NextVersionKind.Explicit, ReleaseVersion.Parse("2.0.0")), config.NextVersion);
         Assert.Equal(2, config.Validation.Count);
         Assert.Equal(["dotnet", "pack", "Widget.slnx"], config.Pack);
+        Assert.Equal(["dotnet", "run", "--project", "build/Release", "--"], config.Runner);
         Assert.False(config.GitHubRelease);
         Assert.Equal("main", config.DefaultBranch);
         Assert.Equal("example/widget", config.GitHubRepository);
@@ -93,6 +96,7 @@ public class NprConfigTests
     [InlineData("""{"next-version": "minor"}""", "npr.json setting \"next-version\" must be \"patch\", \"disabled\" or a version such as \"1.2.3\".")]
     [InlineData("""{"validation": "dotnet test"}""", "npr.json setting \"validation\" must be an array of commands, such as [[\"dotnet\", \"test\"]].")]
     [InlineData("""{"validation": [["dotnet"], []]}""", "npr.json setting \"validation\" item 2 must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
+    [InlineData("""{"runner": []}""", "npr.json setting \"runner\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"pack": ["dotnet", ""]}""", "npr.json setting \"pack\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"github-release": "false"}""", "npr.json setting \"github-release\" must be true or false.")]
     [InlineData("""{"github-repository": "widget"}""", "npr.json setting \"github-repository\" must look like \"owner/name\".")]

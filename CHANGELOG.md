@@ -10,4 +10,5 @@
 - [#8](https://github.com/dblock/nuget-package-release/pull/8): Add the release engine with hooks around each step, reruns that reconcile Git and nuget.org, and simulated nuget.org and GitHub in tests - [@dblock](https://github.com/dblock).
 - [#9](https://github.com/dblock/nuget-package-release/pull/9): Add the `npr prepare` and `npr release` commands with JSON results and trusted publishing credentials - [@dblock](https://github.com/dblock).
 - [#10](https://github.com/dblock/nuget-package-release/pull/10): Add the read-only `npr verify` command, which checks that nuget.org serves the retained packages of a release - [@dblock](https://github.com/dblock).
+- [#11](https://github.com/dblock/nuget-package-release/pull/11): Add the `runner` setting, which starts a project that runs npr with its own hooks - [@dblock](https://github.com/dblock).
 - Your contribution here.

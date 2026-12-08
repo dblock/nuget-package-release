@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace NuGetPackageRelease;
 
@@ -33,9 +34,10 @@ public sealed class ProcessRunner(IReadOnlyDictionary<string, string?>? environm
     /// <param name="command">The program and its arguments.</param>
     /// <param name="directory">The working directory.</param>
     /// <param name="environment">More environment variables for this command.</param>
+    /// <param name="progress">Receives each line of error output as it arrives, when given.</param>
     /// <returns>The result, whatever the exit code.</returns>
     /// <exception cref="ReleaseException">The program could not be started.</exception>
-    public ProcessResult Run(IReadOnlyList<string> command, string directory, IReadOnlyDictionary<string, string?>? environment = null)
+    public ProcessResult Run(IReadOnlyList<string> command, string directory, IReadOnlyDictionary<string, string?>? environment = null, Action<string>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(command);
         if (command.Count == 0)
@@ -82,10 +84,22 @@ public sealed class ProcessRunner(IReadOnlyDictionary<string, string?>? environm
         {
             process.StandardInput.Close();
             var output = process.StandardOutput.ReadToEndAsync();
-            var error = process.StandardError.ReadToEndAsync();
+            var error = progress is null ? process.StandardError.ReadToEndAsync() : Forward(process.StandardError, progress);
             process.WaitForExit();
             return new ProcessResult(process.ExitCode, output.Result, error.Result);
         }
+    }
+
+    private static async Task<string> Forward(StreamReader reader, Action<string> progress)
+    {
+        var text = new StringBuilder();
+        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            progress(line);
+            text.Append(line).Append('\n');
+        }
+
+        return text.ToString();
     }
 
     /// <summary>

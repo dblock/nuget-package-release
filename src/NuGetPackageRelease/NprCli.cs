@@ -19,6 +19,11 @@ public static class NprCli
     /// </summary>
     public const int UsageError = 2;
 
+    /// <summary>
+    /// The environment variable that is 1 in a runner that npr started, so that the runner releases instead of starting itself again.
+    /// </summary>
+    public const string RunnerVariable = "NPR_RUNNER";
+
     private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version"];
 
     /// <summary>
@@ -109,7 +114,16 @@ public static class NprCli
 
         try
         {
-            return mode is null ? Verify(values, version!, output, error, host) : Release(mode.Value, values, version, output, error, host);
+            var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
+            var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
+            if (mode is null)
+            {
+                return Verify(root, config, values, version!, output, error, host);
+            }
+
+            return config.Runner is { } runner && host.Environment(RunnerVariable) != "1"
+                ? Dispatch(runner, args[0], root, values, output, error, host)
+                : Release(mode.Value, root, config, values, version, output, error, host);
         }
         catch (Exception exception) when (exception is ReleaseException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
@@ -123,10 +137,17 @@ public static class NprCli
     /// </summary>
     public static string Version => typeof(NprCli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
 
-    private static int Release(ReleaseMode mode, Dictionary<string, string> values, ReleaseVersion? version, TextWriter output, TextWriter error, NprHost host)
+    private static int Dispatch(IReadOnlyList<string> runner, string command, string root, Dictionary<string, string> values, TextWriter output, TextWriter error, NprHost host)
     {
-        var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
-        var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
+        error.WriteLine($"Running {ProcessRunner.Display(runner)}.");
+        string[] arguments = [command, "--root", root, .. values.Where(option => option.Key != "--root").SelectMany(option => new[] { option.Key, option.Value })];
+        var result = host.Runner.Run([.. runner, .. arguments], root, new Dictionary<string, string?> { [RunnerVariable] = "1" }, error.WriteLine);
+        output.Write(result.Output);
+        return result.ExitCode;
+    }
+
+    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, TextWriter output, TextWriter error, NprHost host)
+    {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var artifacts = values.TryGetValue("--artifact-directory", out var directory)
             ? Path.GetFullPath(Path.Combine(root, directory))
@@ -157,10 +178,8 @@ public static class NprCli
         return 0;
     }
 
-    private static int Verify(Dictionary<string, string> values, ReleaseVersion version, TextWriter output, TextWriter error, NprHost host)
+    private static int Verify(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, TextWriter output, TextWriter error, NprHost host)
     {
-        var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
-        var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
         var artifacts = Path.GetFullPath(Path.Combine(root, values["--artifact-directory"]));
         var tag = $"v{version}";
         var commit = Git.Open(root, host.Runner).RemoteTag(config.Remote, tag) ?? throw new ReleaseException($"{config.Remote} has no tag {tag}.");

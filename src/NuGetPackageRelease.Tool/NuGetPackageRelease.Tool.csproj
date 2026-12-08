@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RollForward>Major</RollForward>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>npr</ToolCommandName>
+    <PackageId>nuget-package-release</PackageId>
+    <AssemblyName>npr</AssemblyName>
+    <RootNamespace>NuGetPackageRelease</RootNamespace>
+    <Description>Release NuGet packages from a GitHub workflow: validate, publish the exact validated packages to nuget.org with trusted publishing, tag, create the GitHub Release, and advance to the next development version.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../CHANGELOG.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NuGetPackageRelease/NuGetPackageRelease.csproj" />
+  </ItemGroup>
+</Project>

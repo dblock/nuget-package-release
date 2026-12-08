@@ -92,7 +92,7 @@ public class NprCliTests
 
     private static (int Code, string Output, string Error) Process(params string[] args)
     {
-        var start = new ProcessStartInfo("dotnet", [typeof(NprCli).Assembly.Location, .. args])
+        var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "npr.dll"), .. args])
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,

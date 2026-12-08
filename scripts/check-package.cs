@@ -1,4 +1,4 @@
-// Checks the contents of the packed npr tool, and installs it as a local tool in a temporary consumer.
+// Checks the contents of the packed npr tool and library, installs the tool in a temporary consumer, and runs npr through the library.
 // Usage: dotnet run scripts/check-package.cs <package-directory>
 using System.Diagnostics;
 using System.IO.Compression;
@@ -9,25 +9,21 @@ if (args.Length != 1)
     return Fail("Usage: dotnet run scripts/check-package.cs <package-directory>.");
 }
 
-const string id = "nuget-package-release";
+const string tool = "nuget-package-release";
+const string library = "NuGetPackageRelease";
 var version = XDocument.Load("Directory.Build.props").Descendants("Version").Single().Value;
 var directory = Path.GetFullPath(args[0]);
-var packages = Directory.GetFiles(directory, "*.nupkg");
-var path = Path.Combine(directory, $"{id}.{version}.nupkg");
-if (packages.Length != 1 || packages[0] != path)
+var expected = new[] { tool, library }.Select(id => Path.Combine(directory, $"{id}.{version}.nupkg")).Order(StringComparer.Ordinal).ToArray();
+var packages = Directory.GetFiles(directory, "*.nupkg").Order(StringComparer.Ordinal).ToArray();
+if (!packages.SequenceEqual(expected))
 {
-    return Fail($"Expected only {path}, found: {string.Join(", ", packages)}.");
+    return Fail($"Expected only {string.Join(", ", expected)}, found: {string.Join(", ", packages)}.");
 }
 
+string[] common = ["README.md", "CHANGELOG.md", "LICENSE"];
 var errors = new List<string>();
-using (var archive = ZipFile.OpenRead(path))
-{
-    var entries = archive.Entries.Select(entry => entry.FullName).ToHashSet(StringComparer.Ordinal);
-    string[] required = ["tools/net10.0/any/NuGetPackageRelease.dll", "tools/net10.0/any/DotnetToolSettings.xml", "README.md", "CHANGELOG.md", "LICENSE"];
-    errors.AddRange(required.Where(file => !entries.Contains(file)).Select(file => $"The package is missing {file}."));
-    errors.AddRange(entries.Where(entry => entry.Contains("Tests", StringComparison.Ordinal)).Select(entry => $"The package contains test file {entry}."));
-}
-
+errors.AddRange(Check(tool, [.. common, "tools/net10.0/any/npr.dll", "tools/net10.0/any/NuGetPackageRelease.dll", "tools/net10.0/any/DotnetToolSettings.xml"]));
+errors.AddRange(Check(library, [.. common, "lib/net10.0/NuGetPackageRelease.dll", "lib/net10.0/NuGetPackageRelease.xml"]));
 if (errors.Count > 0)
 {
     return Fail(string.Join(Environment.NewLine, errors));
@@ -45,20 +41,45 @@ try
           </packageSources>
         </configuration>
         """);
-    Run(consumer.FullName, "dotnet", "new", "tool-manifest");
-    Run(consumer.FullName, "dotnet", "tool", "install", id, "--version", version);
-    var output = Run(consumer.FullName, "dotnet", "npr", "--version").Trim();
-    if (output != version)
+    foreach (var file in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
     {
-        return Fail($"The installed npr printed {output}, expected {version}.");
+        File.WriteAllText(Path.Combine(consumer.FullName, file), "<Project />\n");
     }
 
-    Console.WriteLine($"Checked {Path.GetFileName(path)} and ran the installed npr {output}.");
+    Run(consumer.FullName, "dotnet", "new", "tool-manifest");
+    Run(consumer.FullName, "dotnet", "tool", "install", tool, "--version", version);
+    var installed = Run(consumer.FullName, "dotnet", "npr", "--version").Trim();
+    if (installed != version)
+    {
+        return Fail($"The installed npr printed {installed}, expected {version}.");
+    }
+
+    var runner = Path.Combine(consumer.FullName, "Runner");
+    Run(consumer.FullName, "dotnet", "new", "console", "--output", runner);
+    Run(runner, "dotnet", "add", "package", library, "--version", version);
+    File.WriteAllText(Path.Combine(runner, "Program.cs"), "return NuGetPackageRelease.NprCli.Run(args, Console.Out, Console.Error, new NuGetPackageRelease.NprHost { Hooks = new NuGetPackageRelease.ReleaseHooks() });\n");
+    var referenced = Run(runner, "dotnet", "run", "--", "--version").Trim();
+    if (referenced != version)
+    {
+        return Fail($"A runner that references {library} printed {referenced}, expected {version}.");
+    }
+
+    Console.WriteLine($"Checked {string.Join(" and ", packages.Select(Path.GetFileName))}, ran the installed npr {installed}, and ran npr {referenced} from a runner.");
     return 0;
 }
 finally
 {
     consumer.Delete(recursive: true);
+}
+
+IEnumerable<string> Check(string id, string[] required)
+{
+    using var archive = ZipFile.OpenRead(Path.Combine(directory, $"{id}.{version}.nupkg"));
+    var entries = archive.Entries.Select(entry => entry.FullName).ToHashSet(StringComparer.Ordinal);
+    return [
+        .. required.Where(file => !entries.Contains(file)).Select(file => $"{id} is missing {file}."),
+        .. entries.Where(entry => entry.Contains("Tests", StringComparison.Ordinal)).Select(entry => $"{id} contains test file {entry}."),
+    ];
 }
 
 static string Run(string directory, string file, params string[] arguments)

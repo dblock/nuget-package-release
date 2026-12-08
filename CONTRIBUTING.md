@@ -35,7 +35,7 @@ Continuous integration has these conventions:
 
 ## Tests
 
-Tests live in `test/NuGetPackageRelease.Tests` and use xUnit v3 on Microsoft.Testing.Platform. They call `NprCli.Run` directly and also run the built `npr` in a subprocess. `scripts/check-package.cs` installs the packed tool from a local feed into a temporary tool manifest and runs it.
+Tests live in `test/NuGetPackageRelease.Tests` and use xUnit v3 on Microsoft.Testing.Platform. They call `NprCli.Run` directly and also run the built `npr.dll` in a subprocess. `scripts/check-package.cs` checks the tool and library packages, installs the tool from a local feed into a temporary tool manifest and runs it, and runs npr from a console project that references the library.
 
 Release tests run real `git` against isolated bare remotes in temporary directories, and real `dotnet pack`, and simulate only nuget.org and GitHub. They never contact nuget.org or publish. They cover hook ordering, failed remote pushes, delayed registry visibility and timeouts, and verification after the version advances.
 

@@ -55,7 +55,7 @@ runs:
       working-directory: ${{ github.action_path }}
       env:
         DOTNET_NOLOGO: 'true'
-      run: dotnet build src/NuGetPackageRelease/NuGetPackageRelease.csproj --configuration Release --output "$RUNNER_TEMP/npr-tool" --verbosity quiet
+      run: dotnet build src/NuGetPackageRelease.Tool/NuGetPackageRelease.Tool.csproj --configuration Release --output "$RUNNER_TEMP/npr-tool" --verbosity quiet
     - name: Run Release
       id: release
       shell: bash
@@ -78,7 +78,7 @@ runs:
         if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
         if [[ -n "$NPR_VERSION" ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
         result="$RUNNER_TEMP/npr-result.json"
-        dotnet "$RUNNER_TEMP/npr-tool/NuGetPackageRelease.dll" "${arguments[@]}" > "$result"
+        dotnet "$RUNNER_TEMP/npr-tool/npr.dll" "${arguments[@]}" > "$result"
         {
           echo "version=$(jq -r .version "$result")"
           echo "tag=$(jq -r .tag "$result")"

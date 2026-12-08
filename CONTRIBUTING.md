@@ -52,4 +52,4 @@ Add focused behavioral tests for new or fixed behavior, including errors and edg
 - Features increment the minor version in `Directory.Build.props` and the changelog heading in the same PR, resetting patch while in `0.x`. Keep an unreleased version unchanged.
 - Use closing issue references, include an AI co-author trailer in AI-assisted commits, and disclose AI authorship in AI-written PR descriptions and comments.
 
-See [Releasing](RELEASING.md).
+The release workflow pushes the release commit and the next development version straight to `master`, so the ruleset does not require PRs once releases are set up. That lets every writer push to `master`, but changes still go through PRs. See [Releasing](RELEASING.md).

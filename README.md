@@ -4,11 +4,21 @@
 
 [![Test](https://github.com/dblock/nuget-package-release/actions/workflows/test.yml/badge.svg)](https://github.com/dblock/nuget-package-release/actions/workflows/test.yml) [![Lint](https://github.com/dblock/nuget-package-release/actions/workflows/lint.yml/badge.svg)](https://github.com/dblock/nuget-package-release/actions/workflows/lint.yml) [![Package](https://github.com/dblock/nuget-package-release/actions/workflows/package.yml/badge.svg)](https://github.com/dblock/nuget-package-release/actions/workflows/package.yml) [![Coverage Status](https://coveralls.io/repos/github/dblock/nuget-package-release/badge.svg?branch=master)](https://coveralls.io/github/dblock/nuget-package-release?branch=master)
 
-Release NuGet packages from a manually dispatched GitHub workflow. `npr` validates the packages, publishes the exact validated packages to nuget.org with trusted publishing, tags, creates the GitHub Release, and advances to the next development version. It is the .NET sibling of [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release).
+Release NuGet packages with code written in .NET instead of a release script. `npr` implements [Releases as Code](https://code.dblock.org/2026/11/12/releases-as-code.html) for .NET. You start a GitHub Actions workflow by hand, and it:
+
+- runs your tests,
+- packs your packages once and publishes those exact files to nuget.org,
+- updates the changelog (optional),
+- creates a Git tag and a GitHub Release,
+- bumps the version for the next development iteration.
+
+The release is a tested .NET program, not shell steps in YAML. You can customize it with C# hooks that run before or after any step, and test the whole release locally against simulated nuget.org and GitHub. Trusted publishing means you don't store a nuget.org API key. A failed release can be run again, and it picks up where it stopped without publishing twice.
+
+See also [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release).
 
 ## Installation
 
-The tool is not published yet. It will install as a local .NET tool.
+To run `npr` on your machine, install it as a local .NET tool. It needs the .NET 10 SDK or newer, and `git`.
 
 ```sh
 dotnet new tool-manifest
@@ -17,26 +27,17 @@ dotnet tool install nuget-package-release
 
 ## Usage
 
-`npr prepare` validates, packs, and creates the release commit and tag locally. `npr release` also publishes the packages to nuget.org, pushes the commit and tag, creates the GitHub Release, and advances to the next development version.
+A release needs two files. The first is a `Directory.Build.props` next to your solution, with the version to release.
 
-```sh
-dotnet npr prepare
-dotnet npr release --release-version 1.2.0
+```xml
+<Project>
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>
 ```
 
-`npr verify --release-version 1.2.0 --artifact-directory PATH` checks later that nuget.org serves the packages the release kept in its artifact directory.
-
-Each command writes one JSON object with the result to standard output, and progress to standard error.
-
-```json
-{"operation":"release","version":"1.2.0","tag":"v1.2.0","packages":[{"id":"Example.Widget","file-name":"Example.Widget.1.2.0.nupkg","outcome":"published"}],"next-version":"1.2.1","verification":"verified"}
-```
-
-The JSON above leaves out some fields. Run `dotnet npr --help` for every option.
-
-### GitHub Actions
-
-Add a manually dispatched workflow that calls the reusable release workflow at a release tag, and pass the same tag as `tool-ref`. Create a `release` environment limited to the default branch, and a nuget.org trusted publishing policy for this repository and the `release` environment. The nuget.org documentation does not say which workflow file a reusable workflow matches. If the policy rejects the token, use the action in your own job instead.
+The second is a `.github/workflows/publish.yml` workflow that you start by hand. Replace `example` with your nuget.org username.
 
 ```yaml
 name: Publish
@@ -62,45 +63,26 @@ jobs:
       nuget-user: example
 ```
 
-The workflow pushes the release commit, the tag, and the next development version to the default branch with the workflow token, so the branch rules must let the workflow push. To run the steps inside your own job instead, use the `dblock/nuget-package-release@v0.1.0` action with the same inputs, after checking out the repository with `fetch-depth: 0`.
+### First Release
 
-## Configuration
+1. Commit both files and push them to the default branch.
+2. On GitHub, open **Settings**, then **Environments**, and click **New environment**. Name it `release`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the default branch.
+3. If a ruleset or a branch protection rule requires pull requests on the default branch, remove that rule. The workflow pushes the release commit, the tag, and the next version to the default branch.
+4. On nuget.org, click your username, choose **Trusted Publishing**, and add a policy. Enter the owner and the name of your GitHub repository, `publish.yml` as the workflow file, and `release` as the environment.
+5. On GitHub, open **Actions**, choose **Publish**, and click **Run workflow** on the default branch.
 
-An optional `npr.json` in the repository root changes the defaults. To run custom code around the release steps, point `runner` at a console project that references the `NuGetPackageRelease` package at the same version as the tool, and calls `NprCli.Run` with its own hooks.
+The run tests and packs your projects, publishes version `0.1.0` of every package to nuget.org, creates the `v0.1.0` tag and a GitHub Release, and commits `0.1.1` to `Directory.Build.props`. For the next release, repeat step 5.
 
-```json
-{ "runner": ["dotnet", "run", "--project", "build/Release", "--"] }
-```
+If nuget.org rejects the packages, see [Limitations](docs/limitations.md). A failed run can be started again.
 
-```csharp
-using NuGetPackageRelease;
+## Documentation
 
-return NprCli.Run(args, Console.Out, Console.Error, new NprHost
-{
-    Hooks = new ReleaseHooks().Before(ReleaseStep.Prepare, context => Console.Error.WriteLine($"Preparing {context.Version}.")),
-});
-```
-
-### Testing a Release Setup
-
-The `NuGetPackageRelease.Testing` package runs a whole release in a test, with a local Git remote and simulated nuget.org and GitHub. It never contacts a real service. Reference it from a test project and copy the files the release needs into a `ReleaseTestProject`.
-
-```csharp
-using NuGetPackageRelease;
-using NuGetPackageRelease.Testing;
-
-using var project = ReleaseTestProject.Create();
-project.CopyFiles("../..", "Directory.Build.props", "CHANGELOG.md", "npr.json", "src");
-project.Commit();
-
-var run = project.Run(new ReleaseHooks().After(ReleaseStep.Next, context => Console.WriteLine(context.NextVersion)), "release");
-
-Console.WriteLine(run.Result?["version"]);
-Console.WriteLine(project.GitHub.Releases.Keys.Single());
-Console.WriteLine(project.RemoteFile("master", "CHANGELOG.md"));
-```
-
-`project.Feed` and `project.GitHub` hold what the release published, and can delay or fail requests to test reruns.
+- [GitHub Actions](docs/github-actions.md): the workflow inputs and outputs, the release artifact, and the action.
+- [Command Line](docs/command-line.md): the `npr prepare`, `npr release`, and `npr verify` commands.
+- [Configuration](docs/configuration.md): the version file, the changelog, and every `npr.json` setting.
+- [Hooks](docs/hooks.md): C# code that runs before or after a release step.
+- [Testing a Release](docs/testing.md): a whole release in a test, without a real service.
+- [Limitations](docs/limitations.md): what npr does not do.
 
 ## Contributing
 

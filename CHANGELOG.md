@@ -19,4 +19,5 @@
 - [#17](https://github.com/dblock/nuget-package-release/pull/17): Check the code examples in the documentation - [@dblock](https://github.com/dblock).
 - [#18](https://github.com/dblock/nuget-package-release/pull/18): Add benchmarks - [@dblock](https://github.com/dblock).
 - [#19](https://github.com/dblock/nuget-package-release/pull/19): Find the version file faster by not walking into build output, Node.js packages, and hidden directories - [@dblock](https://github.com/dblock).
+- [#20](https://github.com/dblock/nuget-package-release/pull/20): Rewrite the README for first-time users, with the steps of a first release, and move the settings, hooks, and limitations into `docs/` - [@dblock](https://github.com/dblock).
 - Your contribution here.

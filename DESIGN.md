@@ -19,7 +19,7 @@ Non-goals are author signing, independent versions per package, private or alter
 
 1. Guard: a clean working tree on the default branch at the remote tip, and a version and tag that are not taken.
 2. Validate and test with the configured commands.
-3. Prepare the version, changelog, and version references, and commit.
+3. Update the version and the changelog, and commit.
 4. Pack once and verify those exact packages by installing them into a temporary consumer.
 5. Create the tag locally and keep the packages and a Git bundle in the artifact directory, which the action uploads as a workflow artifact for recovery.
 6. Publish the exact packages to nuget.org before pushing anything, so a rejected version is never tagged.
@@ -63,7 +63,7 @@ The engine checks the branch, the remote tip, and the tag, so the workflow does 
 
 ## Configuration
 
-An optional data-only `npr.json` holds the changelog format, version references, validation and step commands as argument lists, the next-version policy, the projects or solution to pack, and a runner. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.
+An optional data-only `npr.json` holds the version file, the changelog settings, the validation and pack commands as argument lists, the next-version policy, Git and GitHub settings, visibility checks, and a runner. [Configuration](docs/configuration.md) lists every setting with its default. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.
 
 Parsing is strict: unknown or repeated settings, wrong types, and out-of-range values are errors, so a typo never silently falls back to a default. Paths stay inside the repository and never pass through symbolic links.
 

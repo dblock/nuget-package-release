@@ -41,7 +41,7 @@ public sealed class ReleaseEngineTests : IDisposable
         Assert.Contains("Created the GitHub Release v1.2.3.", fixture.Progress);
         Assert.Contains("Pushed master and v1.2.3 to origin.", fixture.Progress);
         Assert.Contains("Pushed the next development version 1.2.4.", fixture.Progress);
-        Assert.Contains("nuget.org serves every package of 1.2.3 with the released contents.", fixture.Progress);
+        Assert.Contains("nuget.org serves every package with the released contents.", fixture.Progress);
     }
 
     [Fact]

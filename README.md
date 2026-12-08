@@ -22,6 +22,8 @@ dotnet npr prepare
 dotnet npr release --release-version 1.2.0
 ```
 
+`npr verify --release-version 1.2.0 --artifact-directory PATH` checks later that nuget.org serves the packages the release kept in its artifact directory.
+
 Each command writes one JSON object with the result to standard output, and progress to standard error.
 
 ```json

@@ -21,9 +21,11 @@ public sealed record NprHost
     public ProcessRunner Runner { get; init; } = new();
 
     /// <summary>
-    /// The HTTP client for nuget.org, the token exchange, and GitHub, or null for a new one.
+    /// The HTTP client for nuget.org, the token exchange, and GitHub. It defaults to one client shared by every host, which is never disposed.
     /// </summary>
-    public HttpClient? Http { get; init; }
+    public HttpClient Http { get; init; } = SharedHttp;
+
+    private static readonly HttpClient SharedHttp = new();
 
     /// <summary>
     /// The nuget.org push source.

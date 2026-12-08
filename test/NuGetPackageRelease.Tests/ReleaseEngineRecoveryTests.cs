@@ -121,7 +121,7 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     [Fact]
     public void ReconcilesAGitHubReleaseWithMissingFiles()
     {
-        fixture.GitHub.Fail = request => request.RequestUri!.Host == FakeGitHub.Uploads.Host ? HttpStatusCode.BadGateway : null;
+        fixture.GitHub.Fail = request => request.RequestUri!.Host == SimulatedGitHub.Uploads.Host ? HttpStatusCode.BadGateway : null;
         var error = fixture.Fails();
         Assert.StartsWith("POST https://uploads.example.com/repos/example/widget/releases/1/assets?name=Example.Widget.1.2.3.nupkg failed with 502 Bad Gateway.", error.Message, StringComparison.Ordinal);
         Assert.Empty(fixture.GitHub.Releases["v1.2.3"].Assets);

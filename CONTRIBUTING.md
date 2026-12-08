@@ -35,9 +35,9 @@ Continuous integration has these conventions:
 
 ## Tests
 
-Tests live in `test/NuGetPackageRelease.Tests` and use xUnit v3 on Microsoft.Testing.Platform. They call `NprCli.Run` directly and also run the built `npr.dll` in a subprocess. `scripts/check-package.cs` checks the tool and library packages, installs the tool from a local feed into a temporary tool manifest and runs it, and runs npr from a console project that references the library.
+Tests live in `test/NuGetPackageRelease.Tests` and use xUnit v3 on Microsoft.Testing.Platform. They call `NprCli.Run` directly and also run the built `npr.dll` in a subprocess. `scripts/check-package.cs` checks the tool, library, and testing packages, installs the tool from a local feed into a temporary tool manifest and runs it, runs npr from a console project that references the library, and runs a `ReleaseTestProject` from a console project that references the testing package.
 
-Release tests run real `git` against isolated bare remotes in temporary directories, and real `dotnet pack`, and simulate only nuget.org and GitHub. They never contact nuget.org or publish. They cover hook ordering, failed remote pushes, delayed registry visibility and timeouts, and verification after the version advances.
+Release tests run real `git` against isolated bare remotes in temporary directories, and real `dotnet pack`, and simulate only nuget.org and GitHub with the public simulators of `NuGetPackageRelease.Testing`. They never contact nuget.org or publish. They cover hook ordering, failed remote pushes, delayed registry visibility and timeouts, and verification after the version advances.
 
 Add focused behavioral tests for new or fixed behavior, including errors and edge cases, and prefer real subprocesses and installed-package fixtures over mocks. Aim for coverage close to 100% of runtime code, inspect line and branch coverage with the coverage command above, and report gaps rather than adding trivial assertions or excluding real code. Use `example.com` addresses in fixtures.
 

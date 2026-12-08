@@ -79,6 +79,27 @@ return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 });
 ```
 
+### Testing a Release Setup
+
+The `NuGetPackageRelease.Testing` package runs a whole release in a test, with a local Git remote and simulated nuget.org and GitHub. It never contacts a real service. Reference it from a test project and copy the files the release needs into a `ReleaseTestProject`.
+
+```csharp
+using NuGetPackageRelease;
+using NuGetPackageRelease.Testing;
+
+using var project = ReleaseTestProject.Create();
+project.CopyFiles("../..", "Directory.Build.props", "CHANGELOG.md", "npr.json", "src");
+project.Commit();
+
+var run = project.Run(new ReleaseHooks().After(ReleaseStep.Next, context => Console.WriteLine(context.NextVersion)), "release");
+
+Console.WriteLine(run.Result?["version"]);
+Console.WriteLine(project.GitHub.Releases.Keys.Single());
+Console.WriteLine(project.RemoteFile("master", "CHANGELOG.md"));
+```
+
+`project.Feed` and `project.GitHub` hold what the release published, and can delay or fail requests to test reruns.
+
 ## Contributing
 
 See [Contributing](CONTRIBUTING.md), [Design](DESIGN.md), [Releasing](RELEASING.md), [Security](SECURITY.md), and the [Changelog](CHANGELOG.md).

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>NuGetPackageRelease.Testing</PackageId>
+    <AssemblyName>NuGetPackageRelease.Testing</AssemblyName>
+    <RootNamespace>NuGetPackageRelease.Testing</RootNamespace>
+    <Description>Test a project's npr release setup with a local Git remote, a simulated nuget.org, and a simulated GitHub.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../CHANGELOG.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NuGetPackageRelease/NuGetPackageRelease.csproj" />
+  </ItemGroup>
+</Project>

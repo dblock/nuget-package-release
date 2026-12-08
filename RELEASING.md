@@ -2,7 +2,7 @@
 
 This document is provisional. Release automation does not exist yet, and nothing here authorizes publishing.
 
-`npr` will release itself with its own workflow. Until then, no version of `nuget-package-release` or `NuGetPackageRelease` is published to nuget.org.
+`npr` will release itself with its own workflow. Until then, no version of `nuget-package-release`, `NuGetPackageRelease`, or `NuGetPackageRelease.Testing` is published to nuget.org.
 
 ## Version
 

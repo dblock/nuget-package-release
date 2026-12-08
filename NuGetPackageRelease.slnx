@@ -2,6 +2,10 @@
   <Folder Name="/bench/">
     <Project Path="bench/NuGetPackageRelease.Benchmarks/NuGetPackageRelease.Benchmarks.csproj" />
   </Folder>
+  <Folder Name="/examples/">
+    <Project Path="examples/Release/Release.csproj" />
+    <Project Path="examples/Release.Tests/Release.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/NuGetPackageRelease/NuGetPackageRelease.csproj" />
     <Project Path="src/NuGetPackageRelease.Testing/NuGetPackageRelease.Testing.csproj" />

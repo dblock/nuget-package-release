@@ -16,3 +16,5 @@ return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 ```
 
 Hooks before or after `Prepare` may change files, which go into the release commit, and so may hooks before `Next`, whose changes go into the development commit. Other hooks must leave files unchanged.
+
+See [Examples](examples.md) for hooks that update version pins, audit packages, and send notifications.

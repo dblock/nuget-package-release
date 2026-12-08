@@ -43,6 +43,10 @@ Release tests run real `git` against isolated bare remotes in temporary director
 
 Add focused behavioral tests for new or fixed behavior, including errors and edge cases, and prefer real subprocesses and installed-package fixtures over mocks. Aim for coverage close to 100% of runtime code, inspect line and branch coverage with the coverage command above, and report gaps rather than adding trivial assertions or excluding real code. Use `example.com` addresses in fixtures.
 
+## Examples
+
+The hooks of [Examples](docs/examples.md) live in `examples/Release`, and `examples/Release.Tests` runs whole releases with them using `ReleaseTestProject`. `dotnet test` runs them with the other tests. Keep the code in the documentation and in `examples/` in step.
+
 ## Benchmarks
 
 Benchmarks live in `bench/NuGetPackageRelease.Benchmarks` and use BenchmarkDotNet. They generate their inputs from a fixed seed in temporary directories, at several sizes:

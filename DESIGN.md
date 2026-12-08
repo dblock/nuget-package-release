@@ -33,6 +33,14 @@ A rerun after a partial failure reconciles what already happened rather than tru
 
 An optional data-only `npr.json` holds the changelog format, version references, validation and step commands as argument lists, the next-version policy, the projects or solution to pack, and a runner. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.
 
+Parsing is strict: unknown or repeated settings, wrong types, and out-of-range values are errors, so a typo never silently falls back to a default. Paths stay inside the repository and never pass through symbolic links.
+
+## Versions and Changelogs
+
+Releases use stable `MAJOR.MINOR.PATCH` versions only. One MSBuild file sets the shared `<Version>` for every package: `version-file` in `npr.json`, or else the single `Directory.Build.props` or project file that sets it, skipping `bin`, `obj`, `node_modules` and hidden directories. npr fails when more than one file sets a version, or when the version has a condition or is computed from properties, because it could not then tell what it releases. Updates replace only the version text and keep the rest of the file byte for byte.
+
+Changelog editing ignores headings inside fenced code and keeps the file's line endings. Intridea and Keep a Changelog are detected from release headings, and a file with both or neither is an error. Releasing a section already dated as that version returns it unchanged, so a release that stops after the changelog commit can run again.
+
 ## Dependencies
 
 `npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org and the token exchange. It runs `dotnet`, `git`, and `gh` as subprocesses.

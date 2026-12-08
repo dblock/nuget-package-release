@@ -1,0 +1,360 @@
+using System.Text.Json;
+
+namespace NuGetPackageRelease;
+
+/// <summary>
+/// The next development version after a release.
+/// </summary>
+/// <param name="Kind">How the next version is chosen.</param>
+/// <param name="Explicit">The exact next version, when <paramref name="Kind"/> is <see cref="NextVersionKind.Explicit"/>.</param>
+public sealed record NextVersion(NextVersionKind Kind, ReleaseVersion? Explicit = null)
+{
+    /// <summary>
+    /// Advance the patch number.
+    /// </summary>
+    public static NextVersion Patch { get; } = new(NextVersionKind.Patch);
+
+    /// <summary>
+    /// Leave the version file at the released version.
+    /// </summary>
+    public static NextVersion Disabled { get; } = new(NextVersionKind.Disabled);
+
+    /// <summary>
+    /// Returns the next version after a release, or null when disabled.
+    /// </summary>
+    /// <param name="released">The released version.</param>
+    /// <returns>The next version.</returns>
+    /// <exception cref="ReleaseException">An explicit next version is not higher than the released version.</exception>
+    public ReleaseVersion? After(ReleaseVersion released)
+    {
+        ArgumentNullException.ThrowIfNull(released);
+        return Kind switch
+        {
+            NextVersionKind.Patch => released.NextPatch,
+            NextVersionKind.Disabled => null,
+            _ => Explicit! > released ? Explicit : throw new ReleaseException($"next-version {Explicit} must be higher than the released version {released}."),
+        };
+    }
+
+    /// <inheritdoc />
+    public override string ToString() => Kind switch
+    {
+        NextVersionKind.Patch => "patch",
+        NextVersionKind.Disabled => "disabled",
+        _ => Explicit!.ToString(),
+    };
+}
+
+/// <summary>
+/// How the next development version is chosen.
+/// </summary>
+public enum NextVersionKind
+{
+    /// <summary>
+    /// Advance the patch number.
+    /// </summary>
+    Patch,
+
+    /// <summary>
+    /// Do not advance.
+    /// </summary>
+    Disabled,
+
+    /// <summary>
+    /// Use an exact version.
+    /// </summary>
+    Explicit,
+}
+
+/// <summary>
+/// The settings in the optional <c>npr.json</c>. Every setting has a default.
+/// </summary>
+public sealed record NprConfig
+{
+    /// <summary>
+    /// The default configuration file name.
+    /// </summary>
+    public const string FileName = "npr.json";
+
+    /// <summary>
+    /// An explicit file that sets the shared <c>&lt;Version&gt;</c>, or null to discover it.
+    /// </summary>
+    public string? VersionFile { get; init; }
+
+    /// <summary>
+    /// The Git remote to push to.
+    /// </summary>
+    public string Remote { get; init; } = "origin";
+
+    /// <summary>
+    /// The IANA time zone for the changelog release date.
+    /// </summary>
+    public string Timezone { get; init; } = "UTC";
+
+    /// <summary>
+    /// The changelog path.
+    /// </summary>
+    public string Changelog { get; init; } = "CHANGELOG.md";
+
+    /// <summary>
+    /// The changelog format.
+    /// </summary>
+    public ChangelogFormat ChangelogFormat { get; init; } = ChangelogFormat.Automatic;
+
+    /// <summary>
+    /// The Intridea contribution prompt, or null for the default.
+    /// </summary>
+    public string? Placeholder { get; init; }
+
+    /// <summary>
+    /// The next development version.
+    /// </summary>
+    public NextVersion NextVersion { get; init; } = NextVersion.Patch;
+
+    /// <summary>
+    /// The validation commands, run in order before any change.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>> Validation { get; init; } = [["dotnet", "test", "--configuration", "Release"]];
+
+    /// <summary>
+    /// The pack command. npr adds its output directory.
+    /// </summary>
+    public IReadOnlyList<string> Pack { get; init; } = ["dotnet", "pack", "--configuration", "Release"];
+
+    /// <summary>
+    /// Whether to create a GitHub Release.
+    /// </summary>
+    public bool GitHubRelease { get; init; } = true;
+
+    /// <summary>
+    /// The default branch, or null to discover it.
+    /// </summary>
+    public string? DefaultBranch { get; init; }
+
+    /// <summary>
+    /// The GitHub repository as owner/name, or null to discover it.
+    /// </summary>
+    public string? GitHubRepository { get; init; }
+
+    /// <summary>
+    /// How many times to look for the published packages.
+    /// </summary>
+    public int VerificationAttempts { get; init; } = 6;
+
+    /// <summary>
+    /// The seconds between visibility checks.
+    /// </summary>
+    public int VerificationDelaySeconds { get; init; } = 5;
+
+    /// <summary>
+    /// Loads <c>npr.json</c> from a repository root, or returns the defaults when it is absent.
+    /// </summary>
+    /// <param name="root">The repository root.</param>
+    /// <param name="path">An explicit relative path, or null for <c>npr.json</c>.</param>
+    /// <returns>The configuration.</returns>
+    /// <exception cref="ReleaseException">The file is invalid, has unknown settings, or an explicit file is missing.</exception>
+    public static NprConfig Load(string root, string? path = null)
+    {
+        var full = RepositoryPath.Resolve(root, path ?? FileName, "config");
+        if (!File.Exists(full))
+        {
+            return path is null ? new NprConfig() : throw new ReleaseException($"The configuration file \"{path}\" does not exist.");
+        }
+
+        return Parse(File.ReadAllText(full), path ?? FileName);
+    }
+
+    /// <summary>
+    /// Parses configuration JSON.
+    /// </summary>
+    /// <param name="json">The JSON object.</param>
+    /// <param name="name">The file name, used in errors.</param>
+    /// <returns>The configuration.</returns>
+    /// <exception cref="ReleaseException">The JSON is invalid or has unknown settings.</exception>
+    public static NprConfig Parse(string json, string name = FileName)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Disallow, AllowTrailingCommas = false });
+        }
+        catch (JsonException exception)
+        {
+            throw new ReleaseException($"{name} is not valid JSON: {exception.Message}", exception);
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new ReleaseException($"{name} must contain a JSON object.");
+            }
+
+            var config = new NprConfig();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!seen.Add(property.Name))
+                {
+                    throw new ReleaseException($"{name} sets \"{property.Name}\" more than once.");
+                }
+
+                var value = property.Value;
+                var setting = $"{name} setting \"{property.Name}\"";
+                config = property.Name switch
+                {
+                    "version-file" => config with { VersionFile = String(value, setting) },
+                    "remote" => config with { Remote = RemoteName(String(value, setting), setting) },
+                    "timezone" => config with { Timezone = TimeZoneId(String(value, setting), setting) },
+                    "changelog" => config with { Changelog = String(value, setting) },
+                    "changelog-format" => config with { ChangelogFormat = Format(String(value, setting), setting) },
+                    "placeholder" => config with { Placeholder = String(value, setting) },
+                    "next-version" => config with { NextVersion = Next(String(value, setting), setting) },
+                    "validation" => config with { Validation = Commands(value, setting) },
+                    "pack" => config with { Pack = Command(value, setting) },
+                    "github-release" => config with { GitHubRelease = Boolean(value, setting) },
+                    "default-branch" => config with { DefaultBranch = String(value, setting) },
+                    "github-repository" => config with { GitHubRepository = Repository(String(value, setting), setting) },
+                    "verification-attempts" => config with { VerificationAttempts = Integer(value, setting, 1, 60) },
+                    "verification-delay-seconds" => config with { VerificationDelaySeconds = Integer(value, setting, 0, 60) },
+                    _ => throw new ReleaseException($"{name} has an unknown setting \"{property.Name}\"."),
+                };
+            }
+
+            return config.Validated(name);
+        }
+    }
+
+    /// <summary>
+    /// Creates the changelog editor, or returns null when the changelog is disabled or absent.
+    /// </summary>
+    /// <param name="root">The repository root.</param>
+    /// <returns>The changelog editor and its path, or null.</returns>
+    public (Changelog Editor, string Path)? ChangelogFor(string root)
+    {
+        if (ChangelogFormat == ChangelogFormat.Disabled)
+        {
+            return null;
+        }
+
+        var path = RepositoryPath.Resolve(root, Changelog, "changelog");
+        if (!File.Exists(path))
+        {
+            return ChangelogFormat == ChangelogFormat.Automatic && Placeholder is null
+                ? null
+                : throw new ReleaseException($"The changelog \"{Changelog}\" does not exist.");
+        }
+
+        var format = ChangelogFormat == ChangelogFormat.Automatic ? NuGetPackageRelease.Changelog.Detect(File.ReadAllText(path)) : ChangelogFormat;
+        if (format == ChangelogFormat.KeepAChangelog && Placeholder is not null)
+        {
+            throw new ReleaseException("placeholder only applies to Intridea changelogs.");
+        }
+
+        return (NuGetPackageRelease.Changelog.For(format, Placeholder), path);
+    }
+
+    /// <summary>
+    /// The release date in the configured time zone.
+    /// </summary>
+    /// <param name="now">The current instant.</param>
+    /// <returns>The date.</returns>
+    public DateOnly ReleaseDate(DateTimeOffset now) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(Timezone)).DateTime);
+
+    private NprConfig Validated(string name)
+    {
+        if (ChangelogFormat is ChangelogFormat.Disabled or ChangelogFormat.KeepAChangelog && Placeholder is not null)
+        {
+            throw new ReleaseException($"{name} sets \"placeholder\", which only applies to Intridea changelogs.");
+        }
+
+        if (Placeholder is not null)
+        {
+            _ = new IntrideaChangelog(Placeholder);
+        }
+
+        return this;
+    }
+
+    private static string String(JsonElement value, string setting) =>
+        value.ValueKind == JsonValueKind.String && value.GetString()!.Trim().Length > 0
+            ? value.GetString()!
+            : throw new ReleaseException($"{setting} must be a non-empty string.");
+
+    private static bool Boolean(JsonElement value, string setting) => value.ValueKind switch
+    {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => throw new ReleaseException($"{setting} must be true or false."),
+    };
+
+    private static int Integer(JsonElement value, string setting, int minimum, int maximum) =>
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= minimum && number <= maximum
+            ? number
+            : throw new ReleaseException($"{setting} must be a whole number from {minimum} to {maximum}.");
+
+    private static IReadOnlyList<string> Command(JsonElement value, string setting) =>
+        value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0 && value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && item.GetString()!.Length > 0)
+            ? [.. value.EnumerateArray().Select(item => item.GetString()!)]
+            : throw new ReleaseException($"{setting} must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].");
+
+    private static IReadOnlyList<IReadOnlyList<string>> Commands(JsonElement value, string setting) =>
+        value.ValueKind == JsonValueKind.Array
+            ? [.. value.EnumerateArray().Select((item, index) => Command(item, $"{setting} item {index + 1}"))]
+            : throw new ReleaseException($"{setting} must be an array of commands, such as [[\"dotnet\", \"test\"]].");
+
+    private static string RemoteName(string value, string setting) =>
+        value.StartsWith('-') || value.Any(char.IsWhiteSpace)
+            ? throw new ReleaseException($"{setting} must be a Git remote name.")
+            : value;
+
+    private static string Repository(string value, string setting) =>
+        value.Split('/') is [{ Length: > 0 } owner, { Length: > 0 } repo] && !owner.Any(char.IsWhiteSpace) && !repo.Any(char.IsWhiteSpace)
+            ? value
+            : throw new ReleaseException($"{setting} must look like \"owner/name\".");
+
+    private static string TimeZoneId(string value, string setting)
+    {
+        try
+        {
+            _ = TimeZoneInfo.FindSystemTimeZoneById(value);
+            return value;
+        }
+        catch (Exception exception) when (exception is TimeZoneNotFoundException or InvalidTimeZoneException)
+        {
+            throw new ReleaseException($"{setting} must be a known time zone such as \"UTC\" or \"America/New_York\", not \"{value}\".", exception);
+        }
+    }
+
+    private static ChangelogFormat Format(string value, string setting) => value switch
+    {
+        "automatic" => ChangelogFormat.Automatic,
+        "intridea" => ChangelogFormat.Intridea,
+        "keep-a-changelog" => ChangelogFormat.KeepAChangelog,
+        "disabled" => ChangelogFormat.Disabled,
+        _ => throw new ReleaseException($"{setting} must be \"automatic\", \"intridea\", \"keep-a-changelog\" or \"disabled\"."),
+    };
+
+    private static NextVersion Next(string value, string setting)
+    {
+        if (value == "patch")
+        {
+            return NextVersion.Patch;
+        }
+
+        if (value == "disabled")
+        {
+            return NextVersion.Disabled;
+        }
+
+        try
+        {
+            return new NextVersion(NextVersionKind.Explicit, ReleaseVersion.Parse(value));
+        }
+        catch (ReleaseException exception)
+        {
+            throw new ReleaseException($"{setting} must be \"patch\", \"disabled\" or a version such as \"1.2.3\".", exception);
+        }
+    }
+}

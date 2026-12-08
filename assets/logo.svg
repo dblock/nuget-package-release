@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="360" viewBox="0 0 360 360">
+  <title>nuget-package-release</title>
+  <rect width="360" height="360" rx="28" fill="#f3f0fb"/>
+  <g transform="translate(0 -9)">
+    <path d="M180 28 L230 98 H200 V120 H160 V98 H130 Z" fill="#004880"/>
+    <path d="M90 200 L180 160 L270 200 L180 240 Z" fill="#7b5cc6"/>
+    <path d="M90 200 V310 L180 350 V240 Z" fill="#5b3ea8"/>
+    <path d="M270 200 V310 L180 350 V240 Z" fill="#9c80e0"/>
+    <path d="M135 180 L225 220 V255" stroke="#f3f0fb" stroke-width="10" fill="none"/>
+  </g>
+</svg>

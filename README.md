@@ -68,10 +68,10 @@ jobs:
 1. Commit both files and push them to the default branch.
 2. On GitHub, open **Settings**, then **Environments**, and click **New environment**. Name it `release`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the default branch.
 3. If a ruleset or a branch protection rule requires pull requests on the default branch, remove that rule. The workflow pushes the release commit, the tag, and the next version to the default branch.
-4. On nuget.org, click your username, choose **Trusted Publishing**, and add a policy. Enter the owner and the name of your GitHub repository, `publish.yml` as the workflow file, and `release` as the environment.
+4. On nuget.org, click your username, choose **Trusted Publishing**, and add a policy. Choose yourself as the package owner and GitHub Actions as the provider, and enter the owner and the name of your GitHub repository, `release.yml` as the workflow file, and `release` as the environment. Select **Push** with **Push new packages and package versions**, and list the IDs of your packages under **Glob Patterns and Packages**, one per line. The policy names `release.yml`, not `publish.yml`, because nuget.org matches the reusable workflow that does the publishing.
 5. On GitHub, open **Actions**, choose **Publish**, and click **Run workflow** on the default branch.
 
-The run tests and packs your projects, publishes version `0.1.0` of every package to nuget.org, creates the `v0.1.0` tag and a GitHub Release, and commits `0.1.1` to `Directory.Build.props`. For the next release, repeat step 5.
+The run tests and packs your projects, publishes version `0.1.0` of every package to nuget.org, creates the `v0.1.0` tag and a GitHub Release, and commits `0.1.1` to `Directory.Build.props`. nuget.org validates new packages before it serves them, which can take several minutes, and the run reports a release that is not served yet as unverified, not as failed. For the next release, repeat step 5.
 
 If nuget.org rejects the packages, see [Limitations](docs/limitations.md). A failed run can be started again.
 

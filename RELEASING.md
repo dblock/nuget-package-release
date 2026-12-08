@@ -14,8 +14,7 @@ These steps are done once, with authorization.
 
 1. Create a `release` environment limited to `master`, without required reviewers.
 2. Remove the `pull_request` rule from the `master` ruleset, and keep the rules against force pushes and deletion with no bypass actors. The workflow pushes the release commit, the tag, and the next development version to `master` with the workflow token. Without the rule every writer can push to `master` directly, but ordinary development still goes through PRs.
-3. On nuget.org, add a trusted publishing policy for the `dblock` account, the `dblock/nuget-package-release` repository, the `publish.yml` workflow file, and the `release` environment. The nuget.org documentation does not say whether a policy matches the calling workflow or the reusable `release.yml`, so if nuget.org rejects the token, change the policy to `release.yml`.
-4. A trusted publishing policy covers package IDs that already exist. For the first release, nuget.org may need a `NUGET_API_KEY` environment secret scoped to the three package IDs. Remove the secret after the first release.
+3. On nuget.org, add a trusted publishing policy for the `dblock` account, the `dblock/nuget-package-release` repository, the `release.yml` workflow file, which is the reusable workflow that publishes, and the `release` environment. Select the scope to push new packages and package versions, and list the three package IDs as patterns. nuget.org accepts IDs that do not exist yet, so no API key is needed.
 
 ## Validation
 

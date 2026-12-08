@@ -51,6 +51,14 @@ npr packs once into an empty directory by adding `--output` to the pack command,
 
 The consumer check copies the packages into a local feed in a temporary directory outside the repository, with its own NuGet packages folder and empty MSBuild files that stop settings from the parent directories. A console project for the framework of the installed SDK references every library at its exact version and builds, and a tool manifest installs every tool. Packages of other types, such as templates, are reported as skipped. In a release, nuget.org stays available as a second source for dependencies outside the release, and tests use the local feed alone.
 
+## nuget.org
+
+npr talks to nuget.org with `HttpClient`. It pushes packages with `PUT /api/v2/package` and symbol packages with `PUT /api/v2/symbolpackage`, with the key in the `X-NuGet-ApiKey` header. 201 and 202 mean published, and 409 Conflict means the version already exists, which the release then reconciles by comparing contents. npr never retries a push, because a push may have succeeded when its response was lost.
+
+For trusted publishing, npr requests a GitHub OpenID Connect token for the `https://www.nuget.org` audience with `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, as [NuGet/login](https://github.com/NuGet/login) does. It exchanges the token at `POST /api/v2/token` with the nuget.org username that created the policy, for a short-lived API key. Error messages never include tokens or keys.
+
+Visibility is read from the flat container, `https://api.nuget.org/v3-flatcontainer/<id>/index.json`, where an unknown package is a 404 and versions are lowercase. Waiting for a version looks a fixed number of times with a fixed delay between looks, and reports a version that never appears instead of failing.
+
 ## Dependencies
 
 `npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org and the token exchange. It runs `dotnet`, `git`, and `gh` as subprocesses.

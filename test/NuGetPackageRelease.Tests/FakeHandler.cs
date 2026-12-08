@@ -29,9 +29,7 @@ public sealed class FakeHandler : HttpMessageHandler
             request.Headers.Accept.ToString(),
             request.Content?.Headers.ContentType?.ToString(),
             request.Content is null ? string.Empty : Encoding.UTF8.GetString(request.Content.ReadAsByteArrayAsync(cancellationToken).GetAwaiter().GetResult())));
-        var response = Respond(request);
-        response.RequestMessage = request;
-        return response;
+        return Respond(request);
     }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(Send(request, cancellationToken));

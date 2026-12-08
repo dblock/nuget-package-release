@@ -1,0 +1,119 @@
+# Examples
+
+These examples customize a release with [hooks](hooks.md). Each one is a complete runner program, and the [examples](../examples) directory holds them as a console project with tests that run whole releases against a local Git remote and simulated nuget.org and GitHub services. The same checks run in CI, so the code here works.
+
+## Update Version Pins After Prepare
+
+Files that hold a version, such as the install command in the README, go stale unless the release updates them. A hook after `Prepare` may change files, and the release commit includes the changes.
+
+```csharp
+using System.Text.RegularExpressions;
+using NuGetPackageRelease;
+
+var hooks = new ReleaseHooks().After(ReleaseStep.Prepare, context =>
+{
+    var path = Path.Combine(context.Root, "README.md");
+    var text = File.ReadAllText(path);
+    File.WriteAllText(path, Regex.Replace(text, @"(Example\.Widget --version )\S+", $"${{1}}{context.Version}"));
+});
+
+return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks });
+```
+
+## Audit the Packages After Pack
+
+A hook after `Pack` sees every package file, before anything is published. Throwing a `ReleaseException` stops the release there, and nothing reaches nuget.org. This one requires a symbols package for each library.
+
+```csharp
+using NuGetPackageRelease;
+
+var hooks = new ReleaseHooks().After(ReleaseStep.Pack, context =>
+{
+    var packed = context.Packages!;
+    var missing = packed.Packages.Where(package => package.IsLibrary && !packed.Symbols.Any(symbols => symbols.Id == package.Id)).Select(package => package.Id).ToList();
+    if (missing.Count > 0)
+    {
+        throw new ReleaseException($"Nothing was published, because {string.Join(", ", missing)} has no symbols package.");
+    }
+});
+
+return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks });
+```
+
+## Notify After Verify
+
+The `Verify` step ends the release, so a hook after it runs once every package is on nuget.org. This one posts to a webhook that the workflow provides in `RELEASE_WEBHOOK`.
+
+```csharp
+using System.Net.Http.Json;
+using NuGetPackageRelease;
+
+using var http = new HttpClient();
+var webhook = Environment.GetEnvironmentVariable("RELEASE_WEBHOOK");
+
+var hooks = new ReleaseHooks().After(ReleaseStep.Verify, context =>
+{
+    if (webhook is null)
+    {
+        return;
+    }
+
+    var text = $"Released {string.Join(", ", context.Packages!.Packages.Select(package => $"{package.Id} {package.Version}"))}.";
+    using var response = http.PostAsJsonAsync(webhook, new { text }).GetAwaiter().GetResult();
+    response.EnsureSuccessStatusCode();
+});
+
+return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks });
+```
+
+## Notify on Failure
+
+A failed release does not reach the `Verify` step, so look at the exit code of `NprCli.Run` instead. Copy the error output to a second writer to report its last line.
+
+```csharp
+using NuGetPackageRelease;
+
+using var captured = new StringWriter { NewLine = "\n" };
+var code = NprCli.Run(args, Console.Out, new TeeWriter(Console.Error, captured), new NprHost());
+
+if (code != 0)
+{
+    Console.WriteLine($"The release failed: {captured.ToString().Trim().Split('\n')[^1]}");
+}
+
+return code;
+
+sealed class TeeWriter(TextWriter first, TextWriter second) : TextWriter
+{
+    public override System.Text.Encoding Encoding => first.Encoding;
+
+    public override void Write(char value)
+    {
+        first.Write(value);
+        second.Write(value);
+    }
+}
+```
+
+## Test a Customized Release
+
+`ReleaseTestProject` runs the whole release with your hooks in a test, so a hook that changes files or stops a release is tested before a real release depends on it. This test checks that the pin is in the commit that the tag points to.
+
+```csharp
+using NuGetPackageRelease;
+using NuGetPackageRelease.Testing;
+
+using var project = ReleaseTestProject.Create();
+project.Write("Directory.Build.props", "<Project>\n  <PropertyGroup>\n    <Version>2.0.0</Version>\n    <TargetFramework>net10.0</TargetFramework>\n    <Authors>Example</Authors>\n    <Description>An example.</Description>\n  </PropertyGroup>\n</Project>\n");
+project.Write("Widget/Example.Widget.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+project.Write("Widget/Widget.cs", "namespace Example;\n\npublic static class Widget;\n");
+project.Write("README.md", "dotnet add package Example.Widget --version 1.0.0\n");
+project.Write("npr.json", "{ \"validation\": [] }\n");
+project.Commit();
+
+var hooks = new ReleaseHooks().After(ReleaseStep.Prepare, context => File.WriteAllText(Path.Combine(context.Root, "README.md"), $"dotnet add package Example.Widget --version {context.Version}\n"));
+var run = project.Run(hooks, "release");
+
+Console.WriteLine(run.ExitCode);
+Console.WriteLine(project.RemoteFile("v2.0.0", "README.md"));
+```

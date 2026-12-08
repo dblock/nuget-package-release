@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="NuGetPackageRelease" />
+    <Using Include="NuGetPackageRelease.Testing" />
+    <ProjectReference Include="../Release/Release.csproj" />
+    <ProjectReference Include="../../src/NuGetPackageRelease.Testing/NuGetPackageRelease.Testing.csproj" />
+  </ItemGroup>
+</Project>

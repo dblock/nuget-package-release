@@ -19,6 +19,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - Aim for close to full line and branch coverage of runtime code, including subprocess runs of `npr`, and report gaps with reasons.
 - npr releases itself with `.github/workflows/publish.yml`, which calls the local `release.yml` with `tool-ref` set to the dispatched commit. Keep it working with the defaults, without an `npr.json`.
 - Keep the README to what a first release needs: the version file, the workflow, and the setup steps. Settings, hooks, testing, command details, and limitations go in `docs/`, linked from the README.
+- Keep `docs/examples.md` and the tested `examples/` project in step when changing hooks or their API.
 - Keep the code examples in the documentation correct. `npm run lint:examples` compiles, parses, or lints them, so write complete examples that it can check.
 - Keep the benchmarks working and checking their results. For a performance change, report measured before-and-after numbers from the full benchmarks, run the same way on the base and the change.
 - Validate with `dotnet test` and `npm run lint` before every push, and with the package commands in CONTRIBUTING when packaging changes.

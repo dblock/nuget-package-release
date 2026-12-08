@@ -1,0 +1,59 @@
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test on .NET ${{ matrix.entry.dotnet }} on ${{ matrix.entry.os }}
+    runs-on: ${{ matrix.entry.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { dotnet: '10', os: ubuntu-latest }
+          - { dotnet: '11', os: ubuntu-latest }
+          - { dotnet: '11', os: macos-latest }
+          - { dotnet: '11', os: windows-latest }
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_ROLL_FORWARD: ${{ matrix.entry.dotnet == '11' && 'Major' || 'Minor' }}
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: ${{ matrix.entry.dotnet }}.0.x
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+      - name: Run Tests With Coverage
+        run: dotnet test --coverage --coverage-settings coverage.xml --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory ${{ github.workspace }}/coverage
+      - name: Report Coverage
+        uses: coverallsapp/github-action@v2.3.8
+        with:
+          file: coverage/coverage.cobertura.xml
+          format: cobertura
+          flag-name: dotnet-${{ matrix.entry.dotnet }}-${{ matrix.entry.os }}
+          parallel: true
+  coverage:
+    name: Finish Coverage
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Finish Coveralls Report
+        uses: coverallsapp/github-action@v2.3.8
+        with:
+          parallel-finished: true

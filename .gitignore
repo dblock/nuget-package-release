@@ -1,0 +1,13 @@
+*.nupkg
+*.snupkg
+*.user
+.env
+.env.*
+.idea/
+.vs/
+TestResults/
+artifacts/
+bin/
+coverage/
+node_modules/
+obj/

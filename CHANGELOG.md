@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (Next)
+
+- Your contribution here.
+
 ## 0.1.0 (2026/12/08)
 
 - [#2](https://github.com/dblock/nuget-package-release/pull/2): Add stable versions, Intridea and Keep a Changelog editing, `<Version>` file discovery, and strict `npr.json` settings - [@dblock](https://github.com/dblock).

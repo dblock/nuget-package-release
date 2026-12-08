@@ -1,0 +1,97 @@
+name: NuGet Package Release
+description: Validate, publish the exact validated packages to nuget.org, tag, create the GitHub Release, and advance to the next version.
+author: dblock
+branding:
+  icon: package
+  color: blue
+inputs:
+  command:
+    description: release, or prepare to stop after the local release commit and tag
+    default: release
+  root:
+    description: Repository checkout path
+    default: .
+  config:
+    description: Optional npr.json path relative to the root
+    default: ''
+  version:
+    description: Optional explicit stable release version
+    default: ''
+  dotnet-version:
+    description: .NET SDK versions to set up, or empty to use the SDK on the runner
+    default: 11.0.x
+  nuget-user:
+    description: nuget.org account for trusted publishing
+    default: ''
+  nuget-api-key:
+    description: Optional nuget.org API key, used instead of trusted publishing
+    default: ''
+  github-token:
+    description: Token for the GitHub Release
+    default: ${{ github.token }}
+outputs:
+  version:
+    description: Released version
+    value: ${{ steps.release.outputs.version }}
+  tag:
+    description: Release tag
+    value: ${{ steps.release.outputs.tag }}
+  verification:
+    description: verified, not-visible, or pending when the release did not publish
+    value: ${{ steps.release.outputs.verification }}
+  result:
+    description: The JSON result of npr
+    value: ${{ steps.release.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - name: Set Up .NET
+      if: inputs.dotnet-version != ''
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        dotnet-version: ${{ inputs.dotnet-version }}
+    - name: Build Release Tool
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        DOTNET_NOLOGO: 'true'
+      run: dotnet build src/NuGetPackageRelease/NuGetPackageRelease.csproj --configuration Release --output "$RUNNER_TEMP/npr-tool" --verbosity quiet
+    - name: Run Release
+      id: release
+      shell: bash
+      env:
+        DOTNET_NOLOGO: 'true'
+        NPR_COMMAND: ${{ inputs.command }}
+        NPR_ROOT: ${{ inputs.root }}
+        NPR_CONFIG: ${{ inputs.config }}
+        NPR_VERSION: ${{ inputs.version }}
+        NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
+        NUGET_USER: ${{ inputs.nuget-user }}
+        NUGET_API_KEY: ${{ inputs.nuget-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        case "$NPR_COMMAND" in
+          prepare | release) ;;
+          *) echo "The command must be prepare or release, not $NPR_COMMAND." >&2; exit 2 ;;
+        esac
+        arguments=("$NPR_COMMAND" --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS")
+        if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
+        if [[ -n "$NPR_VERSION" ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
+        result="$RUNNER_TEMP/npr-result.json"
+        dotnet "$RUNNER_TEMP/npr-tool/NuGetPackageRelease.dll" "${arguments[@]}" > "$result"
+        {
+          echo "version=$(jq -r .version "$result")"
+          echo "tag=$(jq -r .tag "$result")"
+          echo "verification=$(jq -r .verification "$result")"
+          echo "result=$(jq -c . "$result")"
+        } >> "$GITHUB_OUTPUT"
+    - name: Keep Release Artifacts
+      if: always() && steps.release.outcome != 'skipped'
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: npr-release-${{ github.run_id }}-${{ github.run_attempt }}
+        if-no-files-found: ignore
+        compression-level: 0
+        path: |
+          ${{ runner.temp }}/npr-release/packages
+          ${{ runner.temp }}/npr-release/release.bundle

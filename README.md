@@ -15,7 +15,7 @@ dotnet tool install nuget-package-release
 
 ## Usage
 
-`npr prepare` validates, packs, and creates the release commit and tag locally. `npr release` also publishes the packages to nuget.org, pushes the commit and tag, creates the GitHub Release, and advances to the next development version. The workflows that run it are not written yet.
+`npr prepare` validates, packs, and creates the release commit and tag locally. `npr release` also publishes the packages to nuget.org, pushes the commit and tag, creates the GitHub Release, and advances to the next development version.
 
 ```sh
 dotnet npr prepare
@@ -31,6 +31,36 @@ Each command writes one JSON object with the result to standard output, and prog
 ```
 
 The JSON above leaves out some fields. Run `dotnet npr --help` for every option.
+
+### GitHub Actions
+
+Add a manually dispatched workflow that calls the reusable release workflow at a release tag, and pass the same tag as `tool-ref`. Create a `release` environment limited to the default branch, and a nuget.org trusted publishing policy for this repository and the `release` environment. The nuget.org documentation does not say which workflow file a reusable workflow matches. If the policy rejects the token, use the action in your own job instead.
+
+```yaml
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional explicit stable release version
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.1.0
+    with:
+      tool-ref: v0.1.0
+      version: ${{ inputs.version }}
+      nuget-user: example
+```
+
+The workflow pushes the release commit, the tag, and the next development version to the default branch with the workflow token, so the branch rules must let the workflow push. To run the steps inside your own job instead, use the `dblock/nuget-package-release@v0.1.0` action with the same inputs, after checking out the repository with `fetch-depth: 0`.
 
 ## Configuration
 

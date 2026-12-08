@@ -26,6 +26,7 @@ Keep Markdown paragraphs on one source line. Use title case for Markdown heading
 
 Continuous integration has these conventions:
 
+- The Lint workflow also checks workflows with `actionlint`. Run `actionlint` locally when you change them. The Test workflow prepares a release of a local repository with the composite action on Linux and Windows.
 - Test, Lint, and Package are separate GitHub Actions workflows with least-privilege permissions, NuGet and npm caching, and a concurrency group that cancels superseded pull request runs but never default-branch runs.
 - Each matrix uses one `matrix.entry` array of explicit inline combinations, without `include` or `exclude`.
 - Test runs on .NET 10 and 11, and on Linux, macOS, and Windows, and reports coverage to Coveralls.

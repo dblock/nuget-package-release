@@ -2,7 +2,7 @@
 
 `npr` releases every NuGet package of a .NET repository from a manually dispatched GitHub workflow. It follows the design of its siblings, [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), and [rust-crate-release](https://github.com/dblock/rust-crate-release), and keeps their command names, inputs, and release order where .NET allows.
 
-The library implements the whole release in `ReleaseEngine`, and the `npr prepare` and `npr release` commands run it. `npr verify` checks a release afterwards. The workflows are not written yet.
+The library implements the whole release in `ReleaseEngine`, and the `npr prepare` and `npr release` commands run it. `npr verify` checks a release afterwards. The composite `action.yml` and the reusable `release.yml` workflow run `npr` in GitHub Actions.
 
 ## Scope
 
@@ -10,7 +10,7 @@ The library implements the whole release in `ReleaseEngine`, and the `npr prepar
 - One release publishes every packable project's `.nupkg`, and its `.snupkg` when the project produces one, under one tag and one GitHub Release.
 - Changelogs use the Intridea format (`## 1.2.3 (Next)`) or Keep a Changelog (`## [Unreleased]`), detected from the file.
 - Publication uses nuget.org trusted publishing, exchanging the workflow's OpenID Connect token in `npr` itself. A `NUGET_API_KEY` secret is an optional fallback, for example for the first push of a new package ID.
-- Consumers call a reusable `release.yml` workflow, or a composite `action.yml` that runs the same engine, at the tag that matches the tool version in their `.config/dotnet-tools.json`.
+- Consumers call the reusable `release.yml` workflow, or the composite `action.yml` that it uses, at a release tag. Both build `npr` from that tag, so a consumer needs no tool manifest.
 - A public `NuGetPackageRelease.Testing` API lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a simulated GitHub API.
 
 Non-goals are author signing, independent versions per package, private or alternative feeds, reserving package IDs with placeholder versions, and managing nuget.org trusted publishing policies, which nuget.org only allows on its website.
@@ -21,7 +21,7 @@ Non-goals are author signing, independent versions per package, private or alter
 2. Validate and test with the configured commands.
 3. Prepare the version, changelog, and version references, and commit.
 4. Pack once and verify those exact packages by installing them into a temporary consumer.
-5. Create the tag locally and keep the packages and a Git bundle as a workflow artifact for recovery.
+5. Create the tag locally and keep the packages and a Git bundle in the artifact directory, which the action uploads as a workflow artifact for recovery.
 6. Publish the exact packages to nuget.org before pushing anything, so a rejected version is never tagged.
 7. Push the release commit and tag together, then create the GitHub Release with the changelog notes and packages.
 8. Advance to the next development version, commit, and push. Validation already ran on the release commit, so it does not run again.
@@ -52,6 +52,14 @@ In GitHub Actions, where `GITHUB_ACTIONS` is `true`, npr commits and tags as `gi
 `NprCli.Run` takes an `NprHost` with the environment, working directory, process runner, HTTP client, service addresses, clock, and hooks, so a consumer's runner can add hooks and tests can run the whole command against the simulated services.
 
 When `npr.json` names a runner, `npr prepare` and `npr release` start it in the repository root instead of releasing, with the command, the absolute `--root`, and the other given options appended. npr passes the runner's standard output and exit code through, and forwards its standard error line by line. The runner's environment has `NPR_RUNNER=1`, and npr releases itself when it sees that, so a runner that calls `NprCli.Run` releases instead of starting itself again. `npr verify` runs no hooks, so it never starts the runner.
+
+## GitHub Actions
+
+The composite `action.yml` sets up .NET, builds `npr` from the action's own checkout with the action's `global.json`, and runs `npr prepare` or `npr release` with the artifact directory `npr-release` in `RUNNER_TEMP`, so it runs once per job. It writes the version, tag, verification status, and the whole JSON result as outputs. A later step uploads the packages and the recovery bundle as the `npr-release-<run>-<attempt>` artifact, also when the release fails, without compression because packages are already compressed.
+
+The reusable `release.yml` workflow checks out the calling repository with its full history and the workflow token, so that `npr` can push, and checks out the release tool at `tool-ref` without credentials. It runs in the `release` environment, with `contents: write` for the push and the GitHub Release, and `id-token: write` for trusted publishing. A concurrency group per repository and branch queues releases instead of canceling them. GitHub gives a called workflow no reliable way to read its own ref, so the caller passes the same tag as `tool-ref`, as rust-crate-release does. The nuget.org trusted publishing documentation names only the workflow file, so whether a policy matches the caller's file or `release.yml` is not documented. The composite action, used directly in the caller's job, avoids the question.
+
+The engine checks the branch, the remote tip, and the tag, so the workflow does not repeat those checks. The Test workflow runs the action in prepare mode against a local repository on Linux and Windows, which checks the action without contacting nuget.org.
 
 ## Configuration
 

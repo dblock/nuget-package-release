@@ -47,6 +47,62 @@ jobs:
           format: cobertura
           flag-name: dotnet-${{ matrix.entry.dotnet }}-${{ matrix.entry.os }}
           parallel: true
+  action:
+    name: Prepare a Release With the Action on ${{ matrix.entry.os }}
+    runs-on: ${{ matrix.entry.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { os: ubuntu-latest }
+          - { os: windows-latest }
+    env:
+      DOTNET_NOLOGO: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create a Repository to Release
+        working-directory: ${{ runner.temp }}
+        run: |
+          git init --quiet --bare --initial-branch=master remote.git
+          git clone --quiet remote.git example
+          cd example
+          printf 'bin/\nobj/\n' > .gitignore
+          printf '<Project>\n  <PropertyGroup>\n    <Version>1.0.0</Version>\n    <TargetFramework>net11.0</TargetFramework>\n    <Authors>Example</Authors>\n    <Description>An example.</Description>\n  </PropertyGroup>\n</Project>\n' > Directory.Build.props
+          mkdir Widget
+          printf '<Project Sdk="Microsoft.NET.Sdk" />\n' > Widget/Example.Widget.csproj
+          printf 'namespace Example;\n\npublic static class Widget\n{\n    public static string Name => "widget";\n}\n' > Widget/Widget.cs
+          printf '# Changelog\n\n## 1.0.0 (Next)\n\n- A widget.\n- Your contribution here.\n' > CHANGELOG.md
+          printf '{ "validation": [["dotnet", "build", "Widget", "--configuration", "Release"]], "pack": ["dotnet", "pack", "Widget", "--configuration", "Release"] }\n' > npr.json
+          git add --all
+          git -c user.name=Example -c user.email=example@example.com commit --quiet --message "Add a widget."
+          git push --quiet origin master
+      - name: Prepare the Release
+        id: release
+        uses: ./
+        with:
+          command: prepare
+          root: ${{ runner.temp }}/example
+      - name: Check the Release
+        working-directory: ${{ runner.temp }}/example
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERIFICATION: ${{ steps.release.outputs.verification }}
+          RESULT: ${{ steps.release.outputs.result }}
+        run: |
+          test "$VERSION" = 1.0.0
+          test "$TAG" = v1.0.0
+          test "$VERIFICATION" = pending
+          test "$(git tag --list)" = v1.0.0
+          test "$(git log -1 --format=%an)" = 'github-actions[bot]'
+          test "$(jq -r '.packages[0]["file-name"]' <<< "$RESULT")" = Example.Widget.1.0.0.nupkg
+          grep --quiet '^## 1.0.0 (' CHANGELOG.md
   coverage:
     name: Finish Coverage
     needs: test

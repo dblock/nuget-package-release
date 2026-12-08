@@ -38,3 +38,7 @@ jobs:
         run: npm ci
       - name: Run Lint
         run: npm run lint
+      - name: Lint Workflows
+        run: |
+          bash <(curl --silent --show-error --fail --location https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12 "$RUNNER_TEMP"
+          "$RUNNER_TEMP/actionlint" -color

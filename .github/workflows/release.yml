@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      tool-ref:
+        description: The nuget-package-release tag that matches the reusable workflow tag
+        required: true
+        type: string
+      version:
+        description: Optional explicit stable release version
+        required: false
+        default: ''
+        type: string
+      config:
+        description: Optional npr.json path relative to the repository root
+        required: false
+        default: ''
+        type: string
+      dotnet-version:
+        description: .NET SDK versions to set up
+        required: false
+        default: 11.0.x
+        type: string
+      nuget-user:
+        description: nuget.org account for trusted publishing
+        required: false
+        default: ''
+        type: string
+    secrets:
+      NUGET_API_KEY:
+        description: Optional nuget.org API key, used instead of trusted publishing
+        required: false
+    outputs:
+      version:
+        description: Released version
+        value: ${{ jobs.release.outputs.version }}
+      tag:
+        description: Release tag
+        value: ${{ jobs.release.outputs.tag }}
+      verification:
+        description: verified, not-visible, or pending when the release did not publish
+        value: ${{ jobs.release.outputs.verification }}
+      result:
+        description: The JSON result of npr
+        value: ${{ jobs.release.outputs.result }}
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: npr-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release Packages
+    runs-on: ubuntu-latest
+    environment: release
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      verification: ${{ steps.release.outputs.verification }}
+      result: ${{ steps.release.outputs.result }}
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          path: repository
+      - name: Check Out Release Tool
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: dblock/nuget-package-release
+          ref: ${{ inputs.tool-ref }}
+          path: tool
+          persist-credentials: false
+      - name: Release
+        id: release
+        uses: ./tool
+        with:
+          root: repository
+          config: ${{ inputs.config }}
+          version: ${{ inputs.version }}
+          dotnet-version: ${{ inputs.dotnet-version }}
+          nuget-user: ${{ inputs.nuget-user }}
+          nuget-api-key: ${{ secrets.NUGET_API_KEY }}

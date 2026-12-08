@@ -17,10 +17,12 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - Verify registry visibility against the released version and the retained packages, never against the advanced development version.
 - Tests never contact nuget.org or GitHub. Use real `git` with isolated bare remotes and real `dotnet pack`, and simulate nuget.org and the GitHub API. Never run the real `gh auth token` in a test.
 - Aim for close to full line and branch coverage of runtime code, including subprocess runs of `npr`, and report gaps with reasons.
+- npr releases itself with `.github/workflows/publish.yml`, which calls the local `release.yml` with `tool-ref` set to the dispatched commit. Keep it working with the defaults, without an `npr.json`.
 - Validate with `dotnet test` and `npm run lint` before every push, and with the package commands in CONTRIBUTING when packaging changes.
 
 ## Safety
 
 - Do not merge, publish, create release tags, configure trusted publishing, handle credentials, or change repository protections without authorization. See RELEASING.
 - Never force-push `master`.
+- Once release setup removes the pull request rule from the ruleset, every writer can push to `master` directly, not only the workflow. Ordinary development still goes through PRs.
 - Preserve unrelated changes, and never discard work to clean up.

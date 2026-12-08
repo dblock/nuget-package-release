@@ -14,4 +14,5 @@
 - [#12](https://github.com/dblock/nuget-package-release/pull/12): Add the composite `action.yml` and the reusable `release.yml` workflow - [@dblock](https://github.com/dblock).
 - [#13](https://github.com/dblock/nuget-package-release/pull/13): Publish the library as the `NuGetPackageRelease` package, so a runner can reference it - [@dblock](https://github.com/dblock).
 - [#14](https://github.com/dblock/nuget-package-release/pull/14): Add the `NuGetPackageRelease.Testing` package, which releases a project against a local Git remote and simulated nuget.org and GitHub - [@dblock](https://github.com/dblock).
+- [#15](https://github.com/dblock/nuget-package-release/pull/15): Release npr with its own `Publish` workflow - [@dblock](https://github.com/dblock).
 - Your contribution here.

@@ -51,6 +51,8 @@ In GitHub Actions, where `GITHUB_ACTIONS` is `true`, npr commits and tags as `gi
 
 `NprCli.Run` takes an `NprHost` with the environment, working directory, process runner, HTTP client, service addresses, clock, and hooks, so a consumer's runner can add hooks and tests can run the whole command against the simulated services.
 
+When `npr.json` names a runner, `npr prepare` and `npr release` start it in the repository root instead of releasing, with the command, the absolute `--root`, and the other given options appended. npr passes the runner's standard output and exit code through, and forwards its standard error line by line. The runner's environment has `NPR_RUNNER=1`, and npr releases itself when it sees that, so a runner that calls `NprCli.Run` releases instead of starting itself again. `npr verify` runs no hooks, so it never starts the runner.
+
 ## Configuration
 
 An optional data-only `npr.json` holds the changelog format, version references, validation and step commands as argument lists, the next-version policy, the projects or solution to pack, and a runner. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.

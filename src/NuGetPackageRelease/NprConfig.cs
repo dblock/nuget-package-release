@@ -122,6 +122,11 @@ public sealed record NprConfig
     public IReadOnlyList<string> Pack { get; init; } = ["dotnet", "pack", "--configuration", "Release"];
 
     /// <summary>
+    /// The command of a project that runs npr with its own hooks, or null to run npr itself. npr appends its own arguments.
+    /// </summary>
+    public IReadOnlyList<string>? Runner { get; init; }
+
+    /// <summary>
     /// Whether to create a GitHub Release.
     /// </summary>
     public bool GitHubRelease { get; init; } = true;
@@ -212,6 +217,7 @@ public sealed record NprConfig
                     "next-version" => config with { NextVersion = Next(String(value, setting), setting) },
                     "validation" => config with { Validation = Commands(value, setting) },
                     "pack" => config with { Pack = Command(value, setting) },
+                    "runner" => config with { Runner = Command(value, setting) },
                     "github-release" => config with { GitHubRelease = Boolean(value, setting) },
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "github-repository" => config with { GitHubRepository = Repository(String(value, setting), setting) },

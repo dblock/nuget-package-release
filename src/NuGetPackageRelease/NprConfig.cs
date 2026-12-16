@@ -137,6 +137,11 @@ public sealed record NprConfig
     public string? DefaultBranch { get; init; }
 
     /// <summary>
+    /// The exact names of the branches a release may run from, or null for the default branch only.
+    /// </summary>
+    public IReadOnlyList<string>? Branches { get; init; }
+
+    /// <summary>
     /// The GitHub repository as owner/name, or null to discover it.
     /// </summary>
     public string? GitHubRepository { get; init; }
@@ -220,6 +225,7 @@ public sealed record NprConfig
                     "runner" => config with { Runner = Command(value, setting) },
                     "github-release" => config with { GitHubRelease = Boolean(value, setting) },
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
+                    "branches" => config with { Branches = BranchNames(value, setting) },
                     "github-repository" => config with { GitHubRepository = Repository(String(value, setting), setting) },
                     "verification-attempts" => config with { VerificationAttempts = Integer(value, setting, 1, 60) },
                     "verification-delay-seconds" => config with { VerificationDelaySeconds = Integer(value, setting, 0, 60) },
@@ -309,6 +315,11 @@ public sealed record NprConfig
         value.ValueKind == JsonValueKind.Array
             ? [.. value.EnumerateArray().Select((item, index) => Command(item, $"{setting} item {index + 1}"))]
             : throw new ReleaseException($"{setting} must be an array of commands, such as [[\"dotnet\", \"test\"]].");
+
+    private static IReadOnlyList<string> BranchNames(JsonElement value, string setting) =>
+        value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0 && value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && item.GetString()!.Trim().Length > 0)
+            ? [.. value.EnumerateArray().Select(item => item.GetString()!)]
+            : throw new ReleaseException($"{setting} must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].");
 
     private static string RemoteName(string value, string setting) =>
         value.StartsWith('-') || value.Any(char.IsWhiteSpace)

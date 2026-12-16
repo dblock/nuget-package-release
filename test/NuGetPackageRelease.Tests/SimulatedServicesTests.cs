@@ -52,6 +52,18 @@ public sealed class SimulatedServicesTests : IDisposable
     }
 
     [Fact]
+    public void RecordsWhetherAReleaseMayBeTheLatest()
+    {
+        var client = services.GitHub.Client(http);
+
+        client.CreateRelease("v1.0.0", "v1.0.0", "Notes.");
+        client.CreateRelease("v0.9.1", "v0.9.1", "A patch.", latest: false);
+
+        Assert.True(services.GitHub.Releases["v1.0.0"].Latest);
+        Assert.False(services.GitHub.Releases["v0.9.1"].Latest);
+    }
+
+    [Fact]
     public void FailsGitHubRequests()
     {
         using var unknown = http.Send(new HttpRequestMessage(HttpMethod.Get, new Uri(SimulatedGitHub.Api, "repos/example/widget/issues")), TestContext.Current.CancellationToken);

@@ -17,7 +17,7 @@ Non-goals are author signing, independent versions per package, private or alter
 
 ## Release Order
 
-1. Guard: a clean working tree on the default branch at the remote tip, and a version and tag that are not taken.
+1. Guard: a clean working tree on the default branch, or on a branch listed in `branches`, at the remote tip, and a version and tag that are not taken.
 2. Validate and test with the configured commands.
 3. Update the version and the changelog, and commit.
 4. Pack once and verify those exact packages by installing them into a temporary consumer.
@@ -59,11 +59,13 @@ The composite `action.yml` sets up .NET, builds `npr` from the action's own chec
 
 The reusable `release.yml` workflow checks out the calling repository with its full history and the workflow token, so that `npr` can push, and checks out the release tool at `tool-ref` without credentials. It runs in the `release` environment, with `contents: write` for the push and the GitHub Release, and `id-token: write` for trusted publishing. A concurrency group per repository and branch queues releases instead of canceling them. GitHub gives a called workflow no reliable way to read its own ref, so the caller passes the same tag as `tool-ref`, as rust-crate-release does. The nuget.org trusted publishing documentation names only the workflow file, so whether a policy matches the caller's file or `release.yml` is not documented. The composite action, used directly in the caller's job, avoids the question.
 
-The engine checks the branch, the remote tip, and the tag, so the workflow does not repeat those checks. The Test workflow runs the action in prepare mode against a local repository on Linux and Windows, which checks the action without contacting nuget.org.
+The engine checks the branch, the remote tip, and the tag, so the workflow does not repeat those checks. The workflow checks out the ref it was started on and has no branch condition, so a release from a maintenance branch needs no workflow change. The Test workflow runs the action in prepare mode against a local repository on Linux and Windows, which checks the action without contacting nuget.org.
 
 ## Configuration
 
 An optional data-only `npr.json` holds the version file, the changelog settings, the validation and pack commands as argument lists, the next-version policy, Git and GitHub settings, visibility checks, and a runner. [Configuration](docs/configuration.md) lists every setting with its default. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.
+
+Releases run from the default branch only, unless `branches` lists the exact names of the branches that may release. The list replaces the default rather than adding to it, and it has no patterns, so the setting shows every branch that can publish. On a listed branch other than the default branch, the tip check, the bundle, and every push use that branch, and the default branch is still discovered only to tell the two apart. Versions always come from the version file of the checked-out branch, never from default-branch history, so no release mode has to reject the setting.
 
 Parsing is strict: unknown or repeated settings, wrong types, and out-of-range values are errors, so a typo never silently falls back to a default. Paths stay inside the repository and never pass through symbolic links.
 
@@ -95,7 +97,7 @@ Visibility is read from the flat container, `https://api.nuget.org/v3-flatcontai
 
 npr creates GitHub Releases with the REST API, as rust-crate-release does, rather than with `gh release` commands, so responses are structured and tests can answer them in process. The token comes from `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. The repository comes from `GITHUB_REPOSITORY` in Actions, or from a remote URL on GitHub.
 
-The release is created after the tag is on GitHub, with the tag as its title and the changelog section as its notes, and the packages and symbol packages as assets. A rerun finds the release by tag and only a 404 creates a new one. A changed title or notes is updated, an asset whose GitHub SHA-256 digest matches the file is reused, and any other asset with the same name is deleted and uploaded again. Other assets stay. Changes are never retried, and the first failure stops the release so that a rerun reconciles it.
+The release is created after the tag is on GitHub, with the tag as its title and the changelog section as its notes, and the packages and symbol packages as assets. A release from a listed branch other than the default branch is created with `make_latest` set to `false`, because GitHub would otherwise mark a patch to an older line as the latest release. A rerun does not change that state on an existing release. A rerun finds the release by tag and only a 404 creates a new one. A changed title or notes is updated, an asset whose GitHub SHA-256 digest matches the file is reused, and any other asset with the same name is deleted and uploaded again. Other assets stay. Changes are never retried, and the first failure stops the release so that a rerun reconciles it.
 
 ## Testing Package
 

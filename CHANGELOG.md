@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.1.1 (Next)
+## 0.2.0 (Next)
 
 - [#23](https://github.com/dblock/nuget-package-release/pull/23): Correct the first release steps: the policy names `release.yml` and lists the package IDs, and new packages take minutes to appear - [@dblock](https://github.com/dblock).
+- [#24](https://github.com/dblock/nuget-package-release/pull/24): Add the `branches` setting, which releases patch versions from listed maintenance branches without replacing the latest GitHub Release - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

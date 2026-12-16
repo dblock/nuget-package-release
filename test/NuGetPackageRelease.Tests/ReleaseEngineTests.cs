@@ -35,6 +35,7 @@ public sealed class ReleaseEngineTests : IDisposable
         var release = fixture.GitHub.Releases["v1.2.3"];
         Assert.Equal("v1.2.3", release.Name);
         Assert.Equal("- A widget.", release.Body);
+        Assert.True(release.Latest);
         Assert.Equal(["Example.Widget.1.2.3.nupkg", "Example.Widget.1.2.3.snupkg"], release.Assets.Keys.Order(StringComparer.Ordinal));
 
         Assert.True(File.Exists(Path.Combine(fixture.Artifacts, "release.bundle")));

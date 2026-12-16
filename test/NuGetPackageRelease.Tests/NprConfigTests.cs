@@ -19,6 +19,7 @@ public class NprConfigTests
         Assert.Null(config.Runner);
         Assert.True(config.GitHubRelease);
         Assert.Null(config.DefaultBranch);
+        Assert.Null(config.Branches);
         Assert.Null(config.GitHubRepository);
         Assert.Equal(6, config.VerificationAttempts);
         Assert.Equal(5, config.VerificationDelaySeconds);
@@ -42,6 +43,7 @@ public class NprConfigTests
               "runner": ["dotnet", "run", "--project", "build/Release", "--"],
               "github-release": false,
               "default-branch": "main",
+              "branches": ["main", "1-2-stable"],
               "github-repository": "example/widget",
               "verification-attempts": 60,
               "verification-delay-seconds": 0
@@ -60,6 +62,7 @@ public class NprConfigTests
         Assert.Equal(["dotnet", "run", "--project", "build/Release", "--"], config.Runner);
         Assert.False(config.GitHubRelease);
         Assert.Equal("main", config.DefaultBranch);
+        Assert.Equal(["main", "1-2-stable"], config.Branches);
         Assert.Equal("example/widget", config.GitHubRepository);
         Assert.Equal(60, config.VerificationAttempts);
         Assert.Equal(0, config.VerificationDelaySeconds);
@@ -99,6 +102,10 @@ public class NprConfigTests
     [InlineData("""{"runner": []}""", "npr.json setting \"runner\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"pack": ["dotnet", ""]}""", "npr.json setting \"pack\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"github-release": "false"}""", "npr.json setting \"github-release\" must be true or false.")]
+    [InlineData("""{"branches": "master"}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
+    [InlineData("""{"branches": []}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
+    [InlineData("""{"branches": ["master", " "]}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
+    [InlineData("""{"branches": ["master", 1]}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
     [InlineData("""{"github-repository": "widget"}""", "npr.json setting \"github-repository\" must look like \"owner/name\".")]
     [InlineData("""{"github-repository": "a/b/c"}""", "npr.json setting \"github-repository\" must look like \"owner/name\".")]
     [InlineData("""{"verification-attempts": 0}""", "npr.json setting \"verification-attempts\" must be a whole number from 1 to 60.")]

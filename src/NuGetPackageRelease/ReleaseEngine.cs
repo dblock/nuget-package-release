@@ -348,7 +348,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             Step(ReleaseStep.Host, () =>
             {
-                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)]);
+                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], guard.Latest);
                 options.Progress($"{(result.Created ? "Created" : "Reconciled")} the GitHub Release {tag}.");
             });
         }
@@ -364,13 +364,22 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         return Result(tag, commit!, outcomes, developmentCommit, status, attempts);
     }
 
-    private (string Branch, ReleaseVersion Version, string? ReleaseCommit) Guard(string root, string remote, VersionFile versionFile)
+    private (string Branch, bool Latest, ReleaseVersion Version, string? ReleaseCommit) Guard(string root, string remote, VersionFile versionFile)
     {
-        var branch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
+        var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
             ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {NprConfig.FileName}.");
-        if (git.CurrentBranch() != branch)
+        var branch = git.CurrentBranch();
+        if (Config.Branches is { } branches)
         {
-            throw new ReleaseException($"Releases run on the default branch {branch}, not on {git.CurrentBranch() ?? "a detached HEAD"}.");
+            // The names are exact, and the list replaces the default branch.
+            if (branch is null || !branches.Contains(branch, StringComparer.Ordinal))
+            {
+                throw new ReleaseException($"Releases run on the branches {string.Join(", ", branches)}, not on {branch ?? "a detached HEAD"}.");
+            }
+        }
+        else if (branch != defaultBranch)
+        {
+            throw new ReleaseException($"Releases run on the default branch {defaultBranch}, not on {branch ?? "a detached HEAD"}.");
         }
 
         git.RequireClean();
@@ -401,7 +410,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw new ReleaseException($"{branch} is at {head}, not at the tip of {remote}/{branch}, {remoteTip}. Pull or reset to {remote}/{branch} first.");
         }
 
-        return (branch, released, localTag);
+        // A release from another branch patches an older line, so it must not replace the latest GitHub Release.
+        return (branch, branch == defaultBranch, released, localTag);
     }
 
     private string? Prepare(string root, VersionFile versionFile)

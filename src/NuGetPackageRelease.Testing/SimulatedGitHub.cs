@@ -83,7 +83,7 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
                 return Releases.TryGetValue(tag, out var found) ? Json(found) : new HttpResponseMessage(HttpStatusCode.NotFound);
             case ("POST", ["releases"]):
                 var created = JsonNode.Parse(Body(request))!;
-                var release = new Release(++ids, created["tag_name"]!.GetValue<string>(), created["name"]!.GetValue<string>(), created["body"]!.GetValue<string>());
+                var release = new Release(++ids, created["tag_name"]!.GetValue<string>(), created["name"]!.GetValue<string>(), created["body"]!.GetValue<string>(), created["make_latest"]?.GetValue<string>() != "false");
                 Releases[release.Tag] = release;
                 return Json(release, HttpStatusCode.Created);
             case ("PATCH", ["releases", var id]):
@@ -143,7 +143,8 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
     /// <param name="tag">The tag.</param>
     /// <param name="name">The title.</param>
     /// <param name="body">The notes.</param>
-    public sealed class Release(long id, string tag, string name, string body)
+    /// <param name="latest">Whether the release was created without <c>make_latest</c> set to <c>false</c>.</param>
+    public sealed class Release(long id, string tag, string name, string body, bool latest = true)
     {
         /// <summary>
         /// The release ID.
@@ -164,6 +165,11 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         /// The notes.
         /// </summary>
         public string Body { get; set; } = body;
+
+        /// <summary>
+        /// Whether GitHub may mark the release as the latest. False for a release created with <c>make_latest</c> set to <c>false</c>.
+        /// </summary>
+        public bool Latest { get; } = latest;
 
         /// <summary>
         /// The assets by name.

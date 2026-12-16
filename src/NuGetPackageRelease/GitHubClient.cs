@@ -172,12 +172,19 @@ public sealed partial class GitHubClient
     /// <param name="tag">The tag, which must already be on GitHub.</param>
     /// <param name="title">The title.</param>
     /// <param name="notes">The notes.</param>
+    /// <param name="latest">Whether GitHub may mark the release as the latest. False keeps the current latest release.</param>
     /// <returns>The release.</returns>
     /// <exception cref="ReleaseException">GitHub refused the release.</exception>
-    public GitHubRelease CreateRelease(string tag, string title, string notes)
+    public GitHubRelease CreateRelease(string tag, string title, string notes, bool latest = true)
     {
         var url = new Uri(Api, $"repos/{Repository}/releases");
-        using var response = Send(HttpMethod.Post, url, Payload(new Dictionary<string, object> { ["tag_name"] = tag, ["name"] = title, ["body"] = notes, ["draft"] = false, ["prerelease"] = false }));
+        var payload = new Dictionary<string, object> { ["tag_name"] = tag, ["name"] = title, ["body"] = notes, ["draft"] = false, ["prerelease"] = false };
+        if (!latest)
+        {
+            payload["make_latest"] = "false";
+        }
+
+        using var response = Send(HttpMethod.Post, url, Payload(payload));
         return ReadRelease(Check(response, HttpMethod.Post, url), url);
     }
 
@@ -231,14 +238,15 @@ public sealed partial class GitHubClient
     /// <param name="title">The title.</param>
     /// <param name="notes">The notes.</param>
     /// <param name="files">The files to attach.</param>
+    /// <param name="latest">Whether GitHub may mark a new release as the latest. An existing release keeps its state.</param>
     /// <returns>What changed.</returns>
     /// <exception cref="ReleaseException">GitHub failed or refused a change.</exception>
-    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files)
+    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest = true)
     {
         ArgumentNullException.ThrowIfNull(files);
         var release = FindRelease(tag);
         var created = release is null;
-        release ??= CreateRelease(tag, title, notes);
+        release ??= CreateRelease(tag, title, notes, latest);
         var updated = !created && (release.Name != title || release.Body != notes);
         if (updated)
         {

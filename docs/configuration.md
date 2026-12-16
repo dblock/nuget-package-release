@@ -28,10 +28,27 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. |
 | `github-release` | `true` | Whether to create a GitHub Release. |
 | `remote` | `origin` | The Git remote. |
-| `default-branch` | discovered | The branch to release from. |
+| `default-branch` | discovered | The default branch, which releases run from unless `branches` is set. |
+| `branches` | the default branch | The exact names of the branches that releases may run from. See [Maintenance Branches](#maintenance-branches). |
 | `github-repository` | discovered | The GitHub repository as `owner/name`. |
 | `verification-attempts` | `6` | How many times to look for the packages on nuget.org, from 1 to 60. |
 | `verification-delay-seconds` | `5` | The seconds between looks, from 0 to 60. |
 | `runner` | none | A command that runs npr with your own hooks. |
 
 `validation` runs your tests, and its commands may build. `pack` only creates the packages, which npr then installs in a temporary consumer before publishing. Unknown settings and wrong types are errors.
+
+## Maintenance Branches
+
+By default a release runs only from the default branch. To release patch versions of an older line, list the branches that may release in `branches`:
+
+```json
+{ "branches": ["master", "1-2-stable"] }
+```
+
+- The names are exact, not patterns.
+- The list replaces the default, so list the default branch to keep releasing from it.
+- npr reads `npr.json` from the checked-out branch, so the setting must be on the maintenance branch itself.
+
+A release from a listed branch other than the default branch stays on that branch. npr compares the checkout with that branch on the remote, and pushes the release commit, the tag, and the next development version to it. The default branch is not touched. The GitHub Release is created without becoming the latest release, so a patch to an older line never replaces the latest one. Mark it as latest on GitHub when the maintenance branch is the newest released line.
+
+In GitHub Actions, start the workflow on the maintenance branch, for example with `gh workflow run publish.yml --ref 1-2-stable`. Add the branch to the deployment branches of the `release` environment, and let the workflow push to it, as for the default branch in the [first release](../README.md#first-release).

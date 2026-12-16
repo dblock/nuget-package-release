@@ -2,6 +2,8 @@
 
 The reusable `release.yml` workflow releases a repository from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup.
 
+The workflow releases the branch it was started on. That is the default branch, unless the `branches` setting lists [maintenance branches](configuration.md#maintenance-branches).
+
 ## Inputs
 
 Call the workflow at a release tag, and pass the same tag as `tool-ref`.

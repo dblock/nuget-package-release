@@ -158,6 +158,14 @@ public sealed class GitHubClientTests : IDisposable
     }
 
     [Fact]
+    public void CreatesAReleaseThatIsNotTheLatest()
+    {
+        handler.Respond = request => FakeHandler.Json(Release(7, "Notes.", string.Empty), HttpStatusCode.Created);
+        Assert.Equal(7, client.CreateRelease("v1.2.3", "v1.2.3", "Notes.", latest: false).Id);
+        Assert.Equal("""{"tag_name":"v1.2.3","name":"v1.2.3","body":"Notes.","draft":false,"prerelease":false,"make_latest":"false"}""", handler.Requests.Single().Body);
+    }
+
+    [Fact]
     public void UpdatesARelease()
     {
         handler.Respond = request => FakeHandler.Json(Release(7, "New.", string.Empty));

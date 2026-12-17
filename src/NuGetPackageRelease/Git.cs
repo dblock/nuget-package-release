@@ -1,10 +1,15 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
 namespace NuGetPackageRelease;
 
 /// <summary>
 /// The Git operations a release needs, run with the <c>git</c> command line in one repository.
 /// </summary>
-public sealed class Git
+public sealed partial class Git
 {
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
     private readonly ProcessRunner runner;
     private readonly IReadOnlyList<string> identity;
 
@@ -178,11 +183,59 @@ public sealed class Git
     }
 
     /// <summary>
-    /// Creates an annotated tag at HEAD.
+    /// Creates an annotated tag at HEAD, with the message exactly as given.
     /// </summary>
     /// <param name="tag">The tag name.</param>
     /// <param name="message">The tag message.</param>
-    public void Tag(string tag, string message) => Run("tag", "--annotate", "--message", message, "--end-of-options", tag, "HEAD");
+    public void Tag(string tag, string message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+
+        // A file keeps long messages off the command line, and its UTF-8 bytes do not depend on the platform.
+        var file = Path.Combine(Path.GetTempPath(), $"npr-tag-{Guid.NewGuid():N}.txt");
+        File.WriteAllBytes(file, Utf8.GetBytes(message));
+        try
+        {
+            Run("tag", "--annotate", "--cleanup=verbatim", "--file", file, "--end-of-options", tag, "HEAD");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    /// <summary>
+    /// The message of an annotated tag, without a signature, or null for a lightweight or missing tag.
+    /// </summary>
+    /// <param name="tag">The tag name.</param>
+    /// <returns>The message.</returns>
+    public string? TagMessage(string tag)
+    {
+        var result = runner.Run(Command(["cat-file", "tag", $"refs/tags/{tag}"]), Root, null, null, Utf8);
+        if (!result.Succeeded)
+        {
+            return null;
+        }
+
+        // Git ends the headers with an empty line, even before an empty message. Like Git, the last signature header starts the signature.
+        var message = result.Output[(result.Output.IndexOf("\n\n", StringComparison.Ordinal) + 2)..];
+        var signature = SignaturePattern().Match(message);
+        return signature.Success ? message[..signature.Index] : message;
+    }
+
+    /// <summary>
+    /// The highest stable release tag, such as <c>v1.2.3</c>, that is reachable from a commit.
+    /// </summary>
+    /// <param name="commit">The commit.</param>
+    /// <returns>The tag, or null when there is none.</returns>
+    public string? LatestReleaseTag(string commit) =>
+        Run("tag", "--list", "--merged", commit, "--end-of-options", "v*")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(tag => (Tag: tag, Version: ReleaseVersion.TryParse(tag[1..])))
+            .Where(tag => tag.Version is not null)
+            .OrderByDescending(tag => tag.Version)
+            .Select(tag => tag.Tag)
+            .FirstOrDefault();
 
     /// <summary>
     /// The commit a local tag points to, or null when it does not exist.
@@ -238,4 +291,7 @@ public sealed class Git
     private ProcessResult Raw(params string[] arguments) => runner.Run(Command(arguments), Root);
 
     private List<string> Command(IEnumerable<string> arguments) => ["git", .. identity, .. arguments];
+
+    [GeneratedRegex("^-----BEGIN (?:PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----$", RegexOptions.Multiline | RegexOptions.RightToLeft | RegexOptions.CultureInvariant)]
+    private static partial Regex SignaturePattern();
 }

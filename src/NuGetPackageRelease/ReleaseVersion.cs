@@ -102,6 +102,21 @@ public sealed partial record ReleaseVersion : IComparable<ReleaseVersion>
     /// <inheritdoc />
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Major}.{Minor}.{Patch}");
 
+    /// <summary>
+    /// Parses a stable version, or returns null when the text is not one.
+    /// </summary>
+    internal static ReleaseVersion? TryParse(string text)
+    {
+        try
+        {
+            return Parse(text);
+        }
+        catch (ReleaseException)
+        {
+            return null;
+        }
+    }
+
     [GeneratedRegex(@"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z", RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }

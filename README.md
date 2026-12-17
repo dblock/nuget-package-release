@@ -8,7 +8,7 @@ Release NuGet packages with code written in .NET instead of a release script. `n
 
 - runs your tests,
 - packs your packages once and publishes those exact files to nuget.org,
-- updates the changelog (optional),
+- updates the changelog, or uses the release notes that GitHub generates from merged pull requests (optional),
 - creates a Git tag and a GitHub Release,
 - bumps the version for the next development iteration.
 

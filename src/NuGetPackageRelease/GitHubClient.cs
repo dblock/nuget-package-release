@@ -189,6 +189,38 @@ public sealed partial class GitHubClient
     }
 
     /// <summary>
+    /// Asks GitHub to generate release notes from the pull requests merged before a commit. Nothing is created.
+    /// </summary>
+    /// <param name="tag">The tag of the release, which need not exist yet.</param>
+    /// <param name="target">The commit the release is made from.</param>
+    /// <param name="previousTag">The tag of the previous release, or null to let GitHub choose.</param>
+    /// <returns>The generated notes.</returns>
+    /// <exception cref="ReleaseException">GitHub failed.</exception>
+    public string GenerateNotes(string tag, string target, string? previousTag)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        ArgumentNullException.ThrowIfNull(target);
+        var url = new Uri(Api, $"repos/{Repository}/releases/generate-notes");
+        var payload = new Dictionary<string, object> { ["tag_name"] = tag, ["target_commitish"] = target };
+        if (previousTag is not null)
+        {
+            payload["previous_tag_name"] = previousTag;
+        }
+
+        using var response = Send(HttpMethod.Post, url, Payload(payload));
+        Check(response, HttpMethod.Post, url);
+        try
+        {
+            using var document = JsonDocument.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            return document.RootElement.GetProperty("body").GetString() ?? throw new InvalidOperationException();
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new ReleaseException($"{url} did not return release notes.", exception);
+        }
+    }
+
+    /// <summary>
     /// Changes the title and notes of a release.
     /// </summary>
     /// <param name="id">The release ID.</param>

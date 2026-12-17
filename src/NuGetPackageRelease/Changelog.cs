@@ -27,6 +27,11 @@ public enum ChangelogFormat
     /// Never read or change a changelog.
     /// </summary>
     Disabled,
+
+    /// <summary>
+    /// Never read or change a changelog, and use the release notes that GitHub generates from merged pull requests.
+    /// </summary>
+    GitHubReleaseNotes,
 }
 
 /// <summary>
@@ -122,11 +127,15 @@ public abstract class Changelog
         };
     }
 
+    /// <summary>
+    /// Whether release notes have a line that is neither blank nor a heading.
+    /// </summary>
+    internal static bool HasNotes(string notes) => notes.Split('\n').Any(line => line.Trim().Length > 0 && !line.TrimStart().StartsWith('#'));
+
     private protected static string RequireNotes(MarkdownLines lines, int heading, ReleaseVersion version)
     {
         var notes = lines.Body(heading);
-        var meaningful = notes.Split('\n').Any(line => line.Trim().Length > 0 && !line.TrimStart().StartsWith('#'));
-        return meaningful ? notes : throw new ReleaseException($"The changelog has no notes for {version}. Add them before releasing.");
+        return HasNotes(notes) ? notes : throw new ReleaseException($"The changelog has no notes for {version}. Add them before releasing.");
     }
 }
 

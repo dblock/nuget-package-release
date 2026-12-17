@@ -238,13 +238,13 @@ public sealed record NprConfig
     }
 
     /// <summary>
-    /// Creates the changelog editor, or returns null when the changelog is disabled or absent.
+    /// Creates the changelog editor, or returns null when the changelog is disabled or absent, or when GitHub generates the release notes.
     /// </summary>
     /// <param name="root">The repository root.</param>
     /// <returns>The changelog editor and its path, or null.</returns>
     public (Changelog Editor, string Path)? ChangelogFor(string root)
     {
-        if (ChangelogFormat == ChangelogFormat.Disabled)
+        if (ChangelogFormat is ChangelogFormat.Disabled or ChangelogFormat.GitHubReleaseNotes)
         {
             return null;
         }
@@ -276,9 +276,14 @@ public sealed record NprConfig
 
     private NprConfig Validated(string name)
     {
-        if (ChangelogFormat is ChangelogFormat.Disabled or ChangelogFormat.KeepAChangelog && Placeholder is not null)
+        if (ChangelogFormat is ChangelogFormat.Disabled or ChangelogFormat.KeepAChangelog or ChangelogFormat.GitHubReleaseNotes && Placeholder is not null)
         {
             throw new ReleaseException($"{name} sets \"placeholder\", which only applies to Intridea changelogs.");
+        }
+
+        if (ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && !GitHubRelease)
+        {
+            throw new ReleaseException($"{name} sets \"changelog-format\" to \"github-release-notes\", which needs \"github-release\" to be true.");
         }
 
         if (Placeholder is not null)
@@ -350,7 +355,8 @@ public sealed record NprConfig
         "intridea" => ChangelogFormat.Intridea,
         "keep-a-changelog" => ChangelogFormat.KeepAChangelog,
         "disabled" => ChangelogFormat.Disabled,
-        _ => throw new ReleaseException($"{setting} must be \"automatic\", \"intridea\", \"keep-a-changelog\" or \"disabled\"."),
+        "github-release-notes" => ChangelogFormat.GitHubReleaseNotes,
+        _ => throw new ReleaseException($"{setting} must be \"automatic\", \"intridea\", \"keep-a-changelog\", \"disabled\" or \"github-release-notes\"."),
     };
 
     private static NextVersion Next(string value, string setting)

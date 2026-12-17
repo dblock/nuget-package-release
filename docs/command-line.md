@@ -2,7 +2,7 @@
 
 Install `npr` as a local .NET tool, as the [README](../README.md#installation) shows.
 
-`npr prepare` tests, packs, and creates the release commit and tag locally, without pushing or publishing. `npr release` also publishes to nuget.org, pushes, creates the GitHub Release, and advances the version.
+`npr prepare` tests, packs, and creates the release commit and tag locally, without pushing or publishing. With [GitHub Release Notes](configuration.md#github-release-notes), it also asks GitHub for the notes, which needs a GitHub token. `npr release` also publishes to nuget.org, pushes, creates the GitHub Release, and advances the version.
 
 ```sh
 dotnet npr prepare

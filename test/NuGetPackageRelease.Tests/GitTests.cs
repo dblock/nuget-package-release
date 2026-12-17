@@ -32,6 +32,59 @@ public class GitTests
     }
 
     [Fact]
+    public void KeepsTagMessagesExactly()
+    {
+        using var fixture = new GitFixture();
+        var message = "Release 1.2.3.\n\n## What's Changed\n# Not a comment ✓  \n\n\n";
+        fixture.Git.Tag("v1.2.3", message);
+        fixture.Git.Tag("v1.2.4", "Release 1.2.4.");
+        fixture.Run("tag", "v1.2.5");
+
+        Assert.Equal(message, fixture.Git.TagMessage("v1.2.3"));
+        Assert.Equal("Release 1.2.4.", fixture.Git.TagMessage("v1.2.4"));
+        Assert.Null(fixture.Git.TagMessage("v1.2.5"));
+        Assert.Null(fixture.Git.TagMessage("v9.9.9"));
+    }
+
+    [Fact]
+    public void ReadsATagMessageWithoutItsSignature()
+    {
+        using var fixture = new GitFixture();
+        var head = fixture.Git.Commit("HEAD");
+        var tag = fixture.Write("tag.txt", $"object {head}\ntype commit\ntag v1.2.3\ntagger Example <example@example.com> 1796644800 +0000\n\nRelease 1.2.3.\n\n- A change.\n-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n");
+        var id = fixture.Runner.Check(["git", "hash-object", "-t", "tag", "-w", tag], fixture.Path);
+        fixture.Run("update-ref", "refs/tags/v1.2.3", id);
+
+        Assert.Equal("Release 1.2.3.\n\n- A change.\n", fixture.Git.TagMessage("v1.2.3"));
+
+        // Like Git, the last signature header starts the signature, so the message may quote one.
+        var quoted = "Release 1.2.4.\n\n-----BEGIN PGP SIGNATURE-----\n- A quoted header.\n";
+        var signed = fixture.Write("signed.txt", $"object {head}\ntype commit\ntag v1.2.4\ntagger Example <example@example.com> 1796644800 +0000\n\n{quoted}-----BEGIN SSH SIGNATURE-----\nabc\n-----END SSH SIGNATURE-----\n");
+        fixture.Run("update-ref", "refs/tags/v1.2.4", fixture.Runner.Check(["git", "hash-object", "-t", "tag", "-w", signed], fixture.Path));
+        Assert.Equal(quoted, fixture.Git.TagMessage("v1.2.4"));
+    }
+
+    [Fact]
+    public void FindsTheHighestReachableReleaseTag()
+    {
+        using var fixture = new GitFixture();
+        var first = fixture.Git.Commit("HEAD")!;
+        Assert.Null(fixture.Git.LatestReleaseTag(first));
+        fixture.Run("tag", "v0.9.0");
+        fixture.Run("tag", "--annotate", "--message", "Release 0.10.0.", "v0.10.0");
+        fixture.Run("tag", "v1.0.0-beta");
+        fixture.Run("tag", "v");
+        fixture.Run("tag", "version-2");
+        fixture.Run("tag", "2.0.0");
+        fixture.Write("NEXT.md", "Next.\n");
+        var second = fixture.Git.CommitFiles("Next.", ["NEXT.md"]);
+        fixture.Run("tag", "v3.0.0");
+
+        Assert.Equal("v0.10.0", fixture.Git.LatestReleaseTag(first));
+        Assert.Equal("v3.0.0", fixture.Git.LatestReleaseTag(second));
+    }
+
+    [Fact]
     public void ReadsBranchesAndCommits()
     {
         using var fixture = new GitFixture();

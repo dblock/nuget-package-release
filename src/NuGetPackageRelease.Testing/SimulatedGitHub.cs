@@ -51,6 +51,16 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
     public List<string> Requests { get; } = [];
 
     /// <summary>
+    /// The pull requests that generated release notes list, as GitHub writes them. Empty means none was merged.
+    /// </summary>
+    public string PullRequestNotes { get; set; } = $"## What's Changed\n* Add a widget by @example in https://github.com/{repository}/pull/1\n";
+
+    /// <summary>
+    /// The body of each request for generated release notes, with <c>tag_name</c>, <c>target_commitish</c>, and <c>previous_tag_name</c> when it was given.
+    /// </summary>
+    public List<JsonObject> GeneratedNotesRequests { get; } = [];
+
+    /// <summary>
     /// A client for the simulated repository.
     /// </summary>
     /// <param name="http">An HTTP client that sends requests to this simulation.</param>
@@ -81,6 +91,8 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         {
             case ("GET", ["releases", "tags", var tag]):
                 return Releases.TryGetValue(tag, out var found) ? Json(found) : new HttpResponseMessage(HttpStatusCode.NotFound);
+            case ("POST", ["releases", "generate-notes"]):
+                return GenerateNotes(JsonNode.Parse(Body(request))!.AsObject());
             case ("POST", ["releases"]):
                 var created = JsonNode.Parse(Body(request))!;
                 var release = new Release(++ids, created["tag_name"]!.GetValue<string>(), created["name"]!.GetValue<string>(), created["body"]!.GetValue<string>(), created["make_latest"]?.GetValue<string>() != "false");
@@ -115,6 +127,18 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
 
     /// <inheritdoc/>
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(Send(request, cancellationToken));
+
+    // Like GitHub, the notes end with a comparison link, even when no pull request was merged.
+    private HttpResponseMessage GenerateNotes(JsonObject request)
+    {
+        GeneratedNotesRequests.Add(request);
+        var tag = request["tag_name"]!.GetValue<string>();
+        var previous = request["previous_tag_name"]?.GetValue<string>();
+        var comparison = previous is null ? $"commits/{tag}" : $"compare/{previous}...{tag}";
+        var notes = (PullRequestNotes.Length > 0 ? $"{PullRequestNotes}\n\n" : string.Empty) + $"**Full Changelog**: https://github.com/{Repository}/{comparison}";
+        var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["name"] = tag, ["body"] = notes });
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
 
     private Release Find(string id) => Releases.Values.Single(value => Id(value.Id) == id);
 

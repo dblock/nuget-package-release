@@ -18,6 +18,8 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
 The optional `NUGET_API_KEY` secret publishes with an API key instead of trusted publishing.
 
+The action passes its `github-token` input, which defaults to the workflow's token, to npr in every configuration, also when it only prepares a release. Preparation uses it for [GitHub Release Notes](configuration.md#github-release-notes), and needs no other permission than the `contents: write` that the GitHub Release already needs.
+
 ## Outputs
 
 | Output | Description |

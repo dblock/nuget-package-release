@@ -16,7 +16,7 @@ public enum ReleaseStep
     Validate,
 
     /// <summary>
-    /// Writes the release version and dates the changelog.
+    /// Writes the release version and dates the changelog, or generates the release notes.
     /// </summary>
     Prepare,
 
@@ -222,6 +222,11 @@ public sealed record ReleaseOptions
     public GitHubClient? GitHub { get; init; }
 
     /// <summary>
+    /// Generates the release notes instead of the changelog, or null to read the changelog. npr never reads or changes the changelog when this is set.
+    /// </summary>
+    public IReleaseNotesProvider? ReleaseNotes { get; init; }
+
+    /// <summary>
     /// The sources the consumer check uses for dependencies outside the release.
     /// </summary>
     public IReadOnlyList<string> ConsumerSources { get; init; } = PackageConsumer.NuGetOrg;
@@ -272,6 +277,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     public ReleaseResult Run(ReleaseMode mode)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (Config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && (options.ReleaseNotes is null || !Config.GitHubRelease))
+        {
+            throw new ReleaseException("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.");
+        }
+
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var artifacts = Path.GetFullPath(options.ArtifactDirectory);
@@ -303,15 +313,21 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         });
 
         string notes = $"Release {version}.";
+        string? generated = null;
         var commit = guard.ReleaseCommit;
         if (commit is null)
         {
-            Step(ReleaseStep.Prepare, () => notes = Prepare(root, versionFile) ?? notes, editable: true);
+            Step(ReleaseStep.Prepare, () =>
+            {
+                // Notes are generated from the commit the release starts from, before any file changes.
+                generated = Generate(guard.Source, tag);
+                notes = Prepare(root, versionFile) ?? generated ?? notes;
+            }, editable: true);
             Step(ReleaseStep.Commit, () => commit = git.CommitAll($"Release {version}."));
         }
         else
         {
-            notes = Notes(root) ?? notes;
+            notes = Retained(tag) ?? Notes(root) ?? notes;
             options.Progress($"Reusing the release commit {commit} of {tag}.");
         }
 
@@ -330,7 +346,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             if (guard.ReleaseCommit is null)
             {
-                git.Tag(tag, $"Release {version}.");
+                // The tag keeps generated notes, so publication and reruns reuse them without generating them again.
+                git.Tag(tag, generated is null ? $"Release {version}.\n" : $"Release {version}.\n\n{generated}\n");
             }
 
             git.Bundle(Path.Combine(artifacts, "release.bundle"), guard.Branch, tag);
@@ -364,7 +381,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         return Result(tag, commit!, outcomes, developmentCommit, status, attempts);
     }
 
-    private (string Branch, bool Latest, ReleaseVersion Version, string? ReleaseCommit) Guard(string root, string remote, VersionFile versionFile)
+    private (string Branch, bool Latest, ReleaseVersion Version, string Source, string? ReleaseCommit) Guard(string root, string remote, VersionFile versionFile)
     {
         var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
             ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {NprConfig.FileName}.");
@@ -411,7 +428,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         // A release from another branch patches an older line, so it must not replace the latest GitHub Release.
-        return (branch, branch == defaultBranch, released, localTag);
+        return (branch, branch == defaultBranch, released, head, localTag);
     }
 
     private string? Prepare(string root, VersionFile versionFile)
@@ -421,7 +438,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             File.WriteAllText(versionFile.Path, versionFile.WithVersion(version));
         }
 
-        if (Config.ChangelogFor(root) is not { } changelog)
+        if (ChangelogFile(root) is not { } changelog)
         {
             return null;
         }
@@ -431,9 +448,48 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         return release.Notes;
     }
 
-    private string? Notes(string root) => Config.ChangelogFor(root) is { } changelog
+    private string? Notes(string root) => ChangelogFile(root) is { } changelog
         ? changelog.Editor.Release(File.ReadAllText(changelog.Path), version, Config.ReleaseDate(options.Clock.GetUtcNow())).Notes
         : null;
+
+    // A release notes provider replaces the changelog, which is then never read or changed.
+    private (Changelog Editor, string Path)? ChangelogFile(string root) => options.ReleaseNotes is null ? Config.ChangelogFor(root) : null;
+
+    private string? Generate(string source, string tag)
+    {
+        if (options.ReleaseNotes is not { } provider)
+        {
+            return null;
+        }
+
+        var notes = provider.Generate(new ReleaseNotesRequest(version, tag, source, git.LatestReleaseTag(source)));
+        if (!Changelog.HasNotes(notes))
+        {
+            throw new ReleaseException($"The generated release notes of {tag} are empty.");
+        }
+
+        options.Progress($"Generated the release notes of {tag}.");
+        return notes;
+    }
+
+    // Generated notes follow the subject that npr writes and an empty line, and the tag message ends with one more line break.
+    private string? Retained(string tag)
+    {
+        var message = git.TagMessage(tag) ?? string.Empty;
+        var subject = $"Release {version}.\n\n";
+        var retained = message.StartsWith(subject, StringComparison.Ordinal) ? message[subject.Length..] : string.Empty;
+        retained = retained.EndsWith('\n') ? retained[..^1] : retained;
+        if (options.ReleaseNotes is null)
+        {
+            return retained.Length == 0
+                ? null
+                : throw new ReleaseException($"The tag {tag} keeps generated release notes, but no release notes provider is set. Set changelog-format to \"github-release-notes\" to release it.");
+        }
+
+        return retained.Length > 0
+            ? retained
+            : throw new ReleaseException($"The tag {tag} was prepared without generated release notes, and npr generates them only before the release commit. Release it with the changelog-format it was prepared with.");
+    }
 
     private void Publish(string downloads, Dictionary<string, string> outcomes)
     {
@@ -495,7 +551,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         // The hooks before this step may already have edited files, so the version file is read again.
         var versionFile = VersionFile.Find(root, versionPath);
         File.WriteAllText(versionFile.Path, versionFile.WithVersion(next!));
-        if (Config.ChangelogFor(root) is { } changelog)
+        if (ChangelogFile(root) is { } changelog)
         {
             File.WriteAllText(changelog.Path, changelog.Editor.Next(File.ReadAllText(changelog.Path), version, next!));
         }

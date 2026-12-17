@@ -48,6 +48,23 @@ public sealed class ReleaseTestProjectTests : IDisposable
     }
 
     [Fact]
+    public void ReleasesWithGitHubReleaseNotes()
+    {
+        source.Write("npr.json", "{\n  \"validation\": [],\n  \"changelog-format\": \"github-release-notes\",\n  \"pack\": [\"dotnet\", \"pack\", \"Widget\", \"--configuration\", \"Release\"]\n}\n");
+        project.CopyFiles(source.Path);
+        project.Commit();
+        project.GitHub.PullRequestNotes = "## What's Changed\n* A widget by @example in https://github.com/example/widget/pull/7\n";
+
+        Assert.True(project.Run("prepare").ExitCode == 0);
+        var run = project.Run("release");
+
+        Assert.True(run.ExitCode == 0, run.Error);
+        Assert.Equal("v2.0.0", Assert.Single(project.GitHub.GeneratedNotesRequests)["tag_name"]!.GetValue<string>());
+        Assert.Equal("## What's Changed\n* A widget by @example in https://github.com/example/widget/pull/7\n\n\n**Full Changelog**: https://github.com/example/widget/commits/v2.0.0", project.GitHub.Releases["v2.0.0"].Body);
+        Assert.Contains("## 2.0.0 (Next)", project.RemoteFile("master", "CHANGELOG.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void CopiesSelectedFilesWithoutBuildOutput()
     {
         project.CopyFiles(source.Path, "Widget", "npr.json", "Widget/Widget.cs");

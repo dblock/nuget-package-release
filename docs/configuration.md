@@ -6,7 +6,7 @@ Keep the version in one `<Version>` element, in `Directory.Build.props` or in th
 
 ## Changelog
 
-Keep a `CHANGELOG.md` with a `## 1.2.0 (Next)` or `## [Unreleased]` section, or no changelog at all. A release dates the section, uses it as the notes of the GitHub Release, and starts the next section.
+Keep a `CHANGELOG.md` with a `## 1.2.0 (Next)` or `## [Unreleased]` section, or no changelog at all. A release dates the section, uses it as the notes of the GitHub Release, and starts the next section. To use the notes that GitHub generates from merged pull requests instead, see [GitHub Release Notes](#github-release-notes).
 
 ## Settings
 
@@ -21,8 +21,8 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `validation` | `[["dotnet", "test", "--configuration", "Release"]]` | Commands that run before any change, in order. |
 | `pack` | `["dotnet", "pack", "--configuration", "Release"]` | The pack command. npr adds `--output`. |
 | `version-file` | discovered | The MSBuild file that sets `<Version>`. |
-| `changelog` | `CHANGELOG.md` | The changelog. A missing file is skipped, unless `changelog-format` or `placeholder` is set. |
-| `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, or `disabled`. |
+| `changelog` | `CHANGELOG.md` | The changelog. A missing file is skipped, unless `changelog-format` or `placeholder` is set. `disabled` and `github-release-notes` never read it. |
+| `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, `disabled`, or `github-release-notes`. See [GitHub Release Notes](#github-release-notes). |
 | `placeholder` | `- Your contribution here.` | The line that starts a new Intridea section. |
 | `timezone` | `UTC` | The IANA time zone of the release date. |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. |
@@ -36,6 +36,21 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `runner` | none | A command that runs npr with your own hooks. |
 
 `validation` runs your tests, and its commands may build. `pack` only creates the packages, which npr then installs in a temporary consumer before publishing. Unknown settings and wrong types are errors.
+
+## GitHub Release Notes
+
+To publish the release notes that GitHub generates from merged pull requests, instead of keeping a changelog, set `changelog-format`:
+
+```json
+{ "changelog-format": "github-release-notes" }
+```
+
+- npr never reads or changes the changelog file, and does not accept `placeholder`.
+- The version still comes from the version file, and the next version from `next-version`.
+- When npr prepares a release, it asks GitHub's [generated release notes](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes) API once. The notes cover the pull requests merged since the highest stable `vX.Y.Z` tag in the history of the released branch, or follow GitHub's default without such a tag. npr reads the tags of the checkout, so fetch them first when you prepare a release on your machine. Labels and `.github/release.yml` in your repository shape them as usual.
+- A GitHub error, or notes with no pull requests, stops the release before npr changes any file. GitHub always adds a `**Full Changelog**` link, so notes with only that link count as empty.
+- npr keeps the notes in the message of the release tag. `npr release` after `npr prepare`, and a rerun after a failure, reuse those notes without asking GitHub again, even when pull requests or tags change. A tag prepared with another format is refused, rather than generating notes for it.
+- Preparation needs a GitHub repository and a GitHub token, as the GitHub Release does, and `github-release` must stay `true`. The workflow and the action already pass the token.
 
 ## Maintenance Branches
 

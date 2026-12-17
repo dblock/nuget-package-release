@@ -17,4 +17,4 @@ Console.WriteLine(project.GitHub.Releases.Keys.Single());
 Console.WriteLine(project.RemoteFile("master", "CHANGELOG.md"));
 ```
 
-`project.Feed` and `project.GitHub` hold what the release published, and can delay or fail requests to test reruns.
+`project.Feed` and `project.GitHub` hold what the release published, and can delay or fail requests to test reruns. With [GitHub Release Notes](configuration.md#github-release-notes), set `project.GitHub.PullRequestNotes` to the notes that the simulated GitHub generates, and read its requests from `project.GitHub.GeneratedNotesRequests`.

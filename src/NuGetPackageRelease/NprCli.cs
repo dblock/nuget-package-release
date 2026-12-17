@@ -155,6 +155,7 @@ public static class NprCli
 
         var http = host.Http;
         var nuget = new NuGetClient(http, host.NuGetSource, host.NuGetFlatContainer);
+        var github = mode == ReleaseMode.Release || config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? GitHub(config, root, actions, http, host, error) : null;
         var options = new ReleaseOptions
         {
             Root = root,
@@ -165,7 +166,8 @@ public static class NprCli
             Version = version,
             NuGet = nuget,
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget),
-            GitHub = mode == ReleaseMode.Release ? GitHub(config, root, actions, http, host, error) : null,
+            GitHub = mode == ReleaseMode.Release ? github : null,
+            ReleaseNotes = config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!) : null,
             ConsumerSources = host.ConsumerSources,
             Clock = host.Clock,
             Sleep = host.Sleep,
@@ -216,6 +218,11 @@ public static class NprCli
         }
 
         var repository = config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner);
+        if (repository is null && config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes)
+        {
+            throw new ReleaseException($"{config.Remote} is not on GitHub, and changelog-format \"github-release-notes\" needs a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.");
+        }
+
         if (repository is null)
         {
             error.WriteLine($"{config.Remote} is not on GitHub, so the release has no GitHub Release.");

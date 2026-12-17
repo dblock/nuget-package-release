@@ -37,7 +37,13 @@ public sealed class ProcessRunner(IReadOnlyDictionary<string, string?>? environm
     /// <param name="progress">Receives each line of error output as it arrives, when given.</param>
     /// <returns>The result, whatever the exit code.</returns>
     /// <exception cref="ReleaseException">The program could not be started.</exception>
-    public ProcessResult Run(IReadOnlyList<string> command, string directory, IReadOnlyDictionary<string, string?>? environment = null, Action<string>? progress = null)
+    public ProcessResult Run(IReadOnlyList<string> command, string directory, IReadOnlyDictionary<string, string?>? environment = null, Action<string>? progress = null) =>
+        Run(command, directory, environment, progress, outputEncoding: null);
+
+    /// <summary>
+    /// Runs a command and reads its output with an encoding, or with the platform's default when null.
+    /// </summary>
+    internal ProcessResult Run(IReadOnlyList<string> command, string directory, IReadOnlyDictionary<string, string?>? environment, Action<string>? progress, Encoding? outputEncoding)
     {
         ArgumentNullException.ThrowIfNull(command);
         if (command.Count == 0)
@@ -51,6 +57,7 @@ public sealed class ProcessRunner(IReadOnlyDictionary<string, string?>? environm
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = true,
+            StandardOutputEncoding = outputEncoding,
             UseShellExecute = false,
         };
         foreach (var argument in command.Skip(1))

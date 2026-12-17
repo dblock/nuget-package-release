@@ -95,7 +95,7 @@ public class NprConfigTests
     [InlineData("""{"remote": 1}""", "npr.json setting \"remote\" must be a non-empty string.")]
     [InlineData("""{"remote": "--upload-pack=x"}""", "npr.json setting \"remote\" must be a Git remote name.")]
     [InlineData("""{"timezone": "Mars/Base"}""", "npr.json setting \"timezone\" must be a known time zone such as \"UTC\" or \"America/New_York\", not \"Mars/Base\".")]
-    [InlineData("""{"changelog-format": "auto"}""", "npr.json setting \"changelog-format\" must be \"automatic\", \"intridea\", \"keep-a-changelog\" or \"disabled\".")]
+    [InlineData("""{"changelog-format": "auto"}""", "npr.json setting \"changelog-format\" must be \"automatic\", \"intridea\", \"keep-a-changelog\", \"disabled\" or \"github-release-notes\".")]
     [InlineData("""{"next-version": "minor"}""", "npr.json setting \"next-version\" must be \"patch\", \"disabled\" or a version such as \"1.2.3\".")]
     [InlineData("""{"validation": "dotnet test"}""", "npr.json setting \"validation\" must be an array of commands, such as [[\"dotnet\", \"test\"]].")]
     [InlineData("""{"validation": [["dotnet"], []]}""", "npr.json setting \"validation\" item 2 must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]

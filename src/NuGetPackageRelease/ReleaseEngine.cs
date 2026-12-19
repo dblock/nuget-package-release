@@ -712,7 +712,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var head = git.Commit("HEAD")!;
         var remoteTip = git.RemoteBranch(remote, branch) ?? throw new ReleaseException($"{remote} has no branch {branch}.");
         git.Fetch(remote, branch);
-        var released = options.Version ?? versionFile.Version;
+        var released = Config.Workflow == ReleaseWorkflow.Semantic ? Semantic(versionFile, head) : options.Version ?? versionFile.Version;
         var tag = $"v{released}";
         var localTag = git.LocalTag(tag);
         if (localTag is not null && localTag != head)
@@ -738,6 +738,40 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         // A release from another branch patches an older line, so it must not replace the latest GitHub Release.
         return (branch, branch == defaultBranch, released, head, localTag);
+    }
+
+    // A rerun on a release commit keeps its version. Otherwise the commits since the last release tag choose it, unless a version is given.
+    private ReleaseVersion Semantic(VersionFile versionFile, string head)
+    {
+        var rerun = options.Version ?? versionFile.Version;
+        if (git.LocalTag($"v{rerun}") == head)
+        {
+            return rerun;
+        }
+
+        // A shallow clone has no tags, which would look like a first release.
+        git.RequireFullHistory();
+
+        // The first release has no tag to compare with, so it releases the version file, as a numeric release does.
+        if (git.LatestReleaseTag(head) is not { } previous)
+        {
+            options.Progress($"Found no release tag, so the first release is the version in {versionFile.RelativePath}.");
+            return rerun;
+        }
+
+        var previousVersion = ReleaseVersion.Parse(previous[1..]);
+        if (options.Version is { } given)
+        {
+            return given > previousVersion
+                ? given
+                : throw new ReleaseException($"The version {given} must be greater than the last release {previousVersion}.");
+        }
+
+        var commits = git.CommitsSince(previous, head);
+        var version = ConventionalCommits.Next(previousVersion, commits)
+            ?? throw new ReleaseException($"No commit since {previous} is a feature, a fix, or a breaking change, so there is nothing to release. Use Conventional Commits, such as \"fix: ...\", or pass a version.");
+        options.Progress($"Chose {version} from {commits.Count} {(commits.Count == 1 ? "commit" : "commits")} since {previous}.");
+        return version;
     }
 
     private string? Prepare(string root, VersionFile versionFile)

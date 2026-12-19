@@ -25,6 +25,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, `disabled`, or `github-release-notes`. See [GitHub Release Notes](#github-release-notes). |
 | `placeholder` | `- Your contribution here.` | The line that starts a new Intridea section. |
 | `timezone` | `UTC` | The IANA time zone of the release date. |
+| `workflow` | `numeric` | `numeric` releases the version file, and `semantic` chooses the version from commit messages. See [Semantic Releases](#semantic-releases). |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. |
 | `github-release` | `true` | Whether to create a GitHub Release. |
 | `remote` | `origin` | The Git remote. |
@@ -152,6 +153,31 @@ The globs match paths inside the package, with forward slashes, decoded and case
 The success command runs after the last step, when the release is complete. When it fails, npr reports that the release succeeded but the command failed, and exits with 1 without a JSON result. A rerun then reconciles the release and runs the callbacks again. When the failure command fails, npr reports it, keeps the error of the release, and exits with 1.
 
 The callbacks cover the release steps. A failure before the first step runs no callback, such as an invalid `npr.json` or command line, a runner that does not start, a GitHub setup that fails, or a workflow step before npr, such as setting up .NET. To run C# code instead, use the `OnSuccess` and `OnFailure` [hooks](hooks.md).
+
+## Semantic Releases
+
+By default a release publishes the version in the version file. A semantic release chooses it from [Conventional Commits](https://www.conventionalcommits.org/) instead:
+
+```json
+{ "workflow": "semantic" }
+```
+
+| Commit | Version Change |
+| --- | --- |
+| `fix: correct the widget` | Patch |
+| `perf: draw faster` or `revert: undo the widget` | Patch |
+| `feat: add a widget` | Minor |
+| `feat!: change the widget format`, or a `BREAKING CHANGE:` or `BREAKING-CHANGE:` line | Major, also from `0.x` |
+| Only other commits, such as `docs:` or `chore:` | None. The release stops before it changes anything. |
+
+- npr reads the full messages of the commits since the highest stable `vX.Y.Z` tag that HEAD contains, including merge commits. Types are lowercase, and a breaking change line counts anywhere after the first line.
+- A commit and its revert, as `git revert` writes it, cancel each other. A revert of an older commit is a fix, unless its type makes it more.
+- Without a release tag, the first release is the version in the version file, as in a numeric release. Tag the last published version before switching an existing project.
+- A rerun on a release commit keeps its version.
+- A version passed with `--release-version`, or the `version` input in GitHub Actions, replaces the choice, and must be greater than the last release.
+- The next development version and the changelog work as in a numeric release, so keep a `## X.Y.Z (Next)` or `## [Unreleased]` section. The chosen version may be higher than its heading. With an explicit `next-version`, it may also be lower, which an Intridea changelog rejects, so keep `patch`.
+- The clone must have full history, and a shallow clone stops the release. The reusable workflow checks out with `fetch-depth: 0`.
+- `branches` is not supported, because a maintenance branch could choose a version that belongs to a newer line.
 
 ## Maintenance Branches
 

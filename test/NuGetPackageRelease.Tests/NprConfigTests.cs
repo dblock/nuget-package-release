@@ -80,6 +80,16 @@ public class NprConfigTests
         Assert.Equal(format, NprConfig.Parse($$"""{"changelog-format": "{{value}}"}""").ChangelogFormat);
 
     [Fact]
+    public void ReadsTheWorkflow()
+    {
+        Assert.Equal(ReleaseWorkflow.Numeric, NprConfig.Parse("{}").Workflow);
+        Assert.Equal(ReleaseWorkflow.Numeric, NprConfig.Parse("""{"workflow": "numeric"}""").Workflow);
+        Assert.Equal(ReleaseWorkflow.Semantic, NprConfig.Parse("""{"workflow": "semantic"}""").Workflow);
+        Assert.Equal("npr.json setting \"workflow\" must be \"numeric\" or \"semantic\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{"workflow": "calendar"}""")).Message);
+        Assert.Equal("npr.json sets \"branches\", which a semantic workflow does not support.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{"workflow": "semantic", "branches": ["master"]}""")).Message);
+    }
+
+    [Fact]
     public void ReadsOtherValues()
     {
         Assert.Equal(NextVersion.Patch, NprConfig.Parse("""{"next-version": "patch"}""").NextVersion);

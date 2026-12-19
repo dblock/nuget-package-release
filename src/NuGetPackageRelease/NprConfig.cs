@@ -112,6 +112,11 @@ public sealed record NprConfig
     public NextVersion NextVersion { get; init; } = NextVersion.Patch;
 
     /// <summary>
+    /// How a release chooses its version.
+    /// </summary>
+    public ReleaseWorkflow Workflow { get; init; } = ReleaseWorkflow.Numeric;
+
+    /// <summary>
     /// The validation commands, run in order before any change.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> Validation { get; init; } = [["dotnet", "test", "--configuration", "Release"]];
@@ -255,6 +260,7 @@ public sealed record NprConfig
                     "changelog-format" => config with { ChangelogFormat = Format(String(value, setting), setting) },
                     "placeholder" => config with { Placeholder = String(value, setting) },
                     "next-version" => config with { NextVersion = Next(String(value, setting), setting) },
+                    "workflow" => config with { Workflow = WorkflowName(String(value, setting), setting) },
                     "validation" => config with { Validation = Commands(value, setting) },
                     "pack" => config with { Pack = Command(value, setting) },
                     "runner" => config with { Runner = Command(value, setting) },
@@ -331,6 +337,12 @@ public sealed record NprConfig
         if (Placeholder is not null)
         {
             _ = new IntrideaChangelog(Placeholder);
+        }
+
+        // A maintenance branch could choose a version that belongs to a newer line.
+        if (Workflow == ReleaseWorkflow.Semantic && Branches is not null)
+        {
+            throw new ReleaseException($"{name} sets \"branches\", which a semantic workflow does not support.");
         }
 
         if (Assets.Count == 0 && (AssetsCommand is not null || ArtifactCheckCommand is not null))
@@ -466,6 +478,13 @@ public sealed record NprConfig
         "disabled" => ChangelogFormat.Disabled,
         "github-release-notes" => ChangelogFormat.GitHubReleaseNotes,
         _ => throw new ReleaseException($"{setting} must be \"automatic\", \"intridea\", \"keep-a-changelog\", \"disabled\" or \"github-release-notes\"."),
+    };
+
+    private static ReleaseWorkflow WorkflowName(string value, string setting) => value switch
+    {
+        "numeric" => ReleaseWorkflow.Numeric,
+        "semantic" => ReleaseWorkflow.Semantic,
+        _ => throw new ReleaseException($"{setting} must be \"numeric\" or \"semantic\"."),
     };
 
     private static NextVersion Next(string value, string setting)

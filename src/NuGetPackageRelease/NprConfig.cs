@@ -117,6 +117,16 @@ public sealed record NprConfig
     public ReleaseWorkflow Workflow { get; init; } = ReleaseWorkflow.Numeric;
 
     /// <summary>
+    /// Other files that hold the version of the package, set to the release version in the release commit and to the next version in the development commit.
+    /// </summary>
+    public IReadOnlyList<VersionReference> VersionReferences { get; init; } = [];
+
+    /// <summary>
+    /// Files that point at the latest release, such as an install command in the README, set to the release version in the release commit only.
+    /// </summary>
+    public IReadOnlyList<VersionReference> ReleaseReferences { get; init; } = [];
+
+    /// <summary>
     /// The validation commands, run in order before any change.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> Validation { get; init; } = [["dotnet", "test", "--configuration", "Release"]];
@@ -261,6 +271,8 @@ public sealed record NprConfig
                     "placeholder" => config with { Placeholder = String(value, setting) },
                     "next-version" => config with { NextVersion = Next(String(value, setting), setting) },
                     "workflow" => config with { Workflow = WorkflowName(String(value, setting), setting) },
+                    "version-references" => config with { VersionReferences = References(value, setting) },
+                    "release-references" => config with { ReleaseReferences = References(value, setting) },
                     "validation" => config with { Validation = Commands(value, setting) },
                     "pack" => config with { Pack = Command(value, setting) },
                     "runner" => config with { Runner = Command(value, setting) },
@@ -446,6 +458,11 @@ public sealed record NprConfig
         value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0
             ? [.. value.EnumerateArray().Select((item, index) => DownloadEntry.Parse(item, $"{setting} item {index + 1}"))]
             : throw new ReleaseException($"{setting} must be a non-empty array of downloads, such as [{{\"artifact\": \"binary-*\", \"into\": \"artifacts/downloads\"}}].");
+
+    private static IReadOnlyList<VersionReference> References(JsonElement value, string setting) =>
+        value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0
+            ? [.. value.EnumerateArray().Select((item, index) => VersionReference.Parse(item, $"{setting} item {index + 1}"))]
+            : throw new ReleaseException($"{setting} must be a non-empty array of references, such as [{{\"file\": \"README.md\", \"pattern\": \"--version (\\\\d+\\\\.\\\\d+\\\\.\\\\d+)\"}}].");
 
     private static string RemoteName(string value, string setting) =>
         value.StartsWith('-') || value.Any(char.IsWhiteSpace)

@@ -9,6 +9,15 @@ dotnet npr prepare
 dotnet npr release --release-version 1.2.0
 ```
 
+`npr release` can also run in two phases, which is how the [action](github-actions.md#release-artifact) runs it. `--phase prepare` stops after the local tag, like `npr prepare`, and writes `release.json` into the artifact directory, a manifest with the SHA-256 of every package, release asset, and the bundle. `--phase publish` continues in the same checkout from that artifact directory. It checks every file against the manifest, then publishes those files without packing again, pushes, creates the GitHub Release, and advances the version. Unlike `npr prepare`, a failing prepare phase runs the [failure callbacks](configuration.md#callbacks), and the publish phase runs the success or failure callbacks.
+
+```sh
+dotnet npr release --phase prepare --artifact-directory ../npr-release
+dotnet npr release --phase publish --artifact-directory ../npr-release
+```
+
+In GitHub Actions, where `GITHUB_ACTIONS` is `true`, the publish phase needs `--artifact-id ID`, and fails without it. It downloads the uploaded `npr-release-<run>-<attempt>` artifact through the REST API before anything is published. It must belong to the current run and attempt from `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`, not be expired, match the size and SHA-256 that GitHub lists, and hold exactly the files of the manifest with the same bytes. This needs the `actions: read` permission.
+
 `npr verify` checks later that nuget.org serves the packages that a release kept in its artifact directory, such as the downloaded workflow artifact.
 
 ```sh
@@ -39,4 +48,4 @@ A release writes a result like this one.
 {"operation":"release","version":"1.2.0","tag":"v1.2.0","packages":[{"id":"Example.Widget","file-name":"Example.Widget.1.2.0.nupkg","outcome":"published"}],"next-version":"1.2.1","verification":"verified"}
 ```
 
-With [release assets](configuration.md#release-assets), the result also lists each attached file under `assets`, with its `name`, `size`, and `sha256`, ending with the inventory.
+A phase adds `"phase":"prepare"` or `"phase":"publish"`. With [release assets](configuration.md#release-assets), the result also lists each attached file under `assets`, with its `name`, `size`, and `sha256`, ending with the inventory.

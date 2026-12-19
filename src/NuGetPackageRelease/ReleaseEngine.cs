@@ -75,6 +75,16 @@ public enum ReleaseMode
     /// Runs every step.
     /// </summary>
     Release,
+
+    /// <summary>
+    /// Runs the steps up to the local tag as the first phase of a release, and keeps the manifest of the prepared files. Unlike <see cref="Prepare"/>, a failure runs the failure callbacks.
+    /// </summary>
+    PreparePhase,
+
+    /// <summary>
+    /// Completes a release that <see cref="PreparePhase"/> prepared in the same checkout: checks the kept files against their manifest and the preserved artifact, then publishes them without packing again, pushes, hosts, advances, and verifies.
+    /// </summary>
+    PublishPhase,
 }
 
 /// <summary>
@@ -277,6 +287,16 @@ public sealed record ReleaseOptions
     public GitHubClient? GitHub { get; init; }
 
     /// <summary>
+    /// The release artifact that the publish phase downloads again and compares with the kept files before it publishes, or null to skip the check.
+    /// </summary>
+    public PreservedArtifact? PreservedArtifact { get; init; }
+
+    /// <summary>
+    /// Whether the publish phase fails without <see cref="PreservedArtifact"/>, as in GitHub Actions, where the workflow uploads the release artifact. The failure runs the failure callbacks.
+    /// </summary>
+    public bool RequirePreservedArtifact { get; init; }
+
+    /// <summary>
     /// Downloads the files of the <c>download</c> setting, or null when there are none.
     /// </summary>
     public FileDownloader? Downloader { get; init; }
@@ -332,7 +352,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     /// <summary>
     /// Runs the release.
     /// </summary>
-    /// <param name="mode">Whether to stop after the local tag.</param>
+    /// <param name="mode">Whether to run every step, stop after the local tag, or run one phase of a release.</param>
     /// <returns>The outcome.</returns>
     /// <exception cref="ReleaseException">A step failed.</exception>
     public ReleaseResult Run(ReleaseMode mode)
@@ -355,7 +375,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw;
         }
 
-        Succeeded(result);
+        // The prepare phase is only half of a release, so the publish phase runs the success callbacks.
+        if (mode != ReleaseMode.PreparePhase)
+        {
+            Succeeded(result);
+        }
+
         return result;
     }
 
@@ -448,6 +473,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw new ReleaseException($"The artifact directory {artifacts} must be outside the repository.");
         }
 
+        if (mode == ReleaseMode.PublishPhase)
+        {
+            return PublishPrepared(root, artifacts);
+        }
+
         if (Directory.Exists(artifacts) && Directory.EnumerateFileSystemEntries(artifacts).Any())
         {
             throw new ReleaseException($"The artifact directory {artifacts} must be empty.");
@@ -524,24 +554,72 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 git.Tag(tag, generated is null ? $"Release {version}.\n" : $"Release {version}.\n\n{generated}\n");
             }
 
-            git.Bundle(Path.Combine(artifacts, "release.bundle"), guard.Branch, tag);
+            git.Bundle(Path.Combine(artifacts, ReleaseAssets.Bundle), guard.Branch, tag);
+
+            // The manifest lets the publish phase check that it publishes exactly these files.
+            PreparedRelease.Write(artifacts, version, tag, commit!, guard.Branch, packages!, assets);
         });
 
-        var outcomes = packages!.All.ToDictionary(package => package.Path, package => "pending");
-        if (mode == ReleaseMode.Prepare)
+        if (mode != ReleaseMode.Release)
         {
-            return Result(tag, commit!, outcomes, null, VerificationStatus.Pending, 0);
+            return Result(tag, commit!, packages!.All.ToDictionary(package => package.Path, package => "pending"), null, VerificationStatus.Pending, 0);
         }
 
+        return Complete(root, artifacts, versionFile.RelativePath, guard.Branch, guard.Latest, tag, commit!, notes);
+    }
+
+    // The publish phase runs in the checkout of the prepare phase, where the release commit and the tag are local.
+    private ReleaseResult PublishPrepared(string root, string artifacts)
+    {
+        if (options.RequirePreservedArtifact && options.PreservedArtifact is null)
+        {
+            throw new ReleaseException("The publish phase in GitHub Actions needs the --artifact-id of the uploaded release artifact, so nothing is published. Check that the upload step succeeded.");
+        }
+
+        var versionFile = VersionFile.Find(root, Config.VersionFile);
+        var guard = Guard(root, Config.Remote, versionFile);
+        version = guard.Version;
+        next = Config.NextVersion.After(version);
+        var tag = $"v{version}";
+        if (guard.ReleaseCommit is not { } commit)
+        {
+            throw new ReleaseException($"The tag {tag} is not at HEAD. Run npr release --phase prepare in this checkout first.");
+        }
+
+        var prepared = PreparedRelease.Read(artifacts);
+        if (prepared.Version != version || prepared.Tag != tag || prepared.Commit != commit || prepared.Branch != guard.Branch)
+        {
+            throw new ReleaseException($"The artifact directory {artifacts} has {prepared.Tag} at {prepared.Commit} on {prepared.Branch}, not {tag} at {commit} on {guard.Branch}.");
+        }
+
+        prepared.Verify(artifacts);
+        packages = Packer.Read(Path.Combine(artifacts, PreparedRelease.PackagesDirectory), version);
+        assets = prepared.Assets(artifacts);
+        completed.AddRange([ReleaseStep.Guard, ReleaseStep.Validate, ReleaseStep.Prepare, ReleaseStep.Commit, ReleaseStep.Pack, ReleaseStep.Tag]);
+        if (options.PreservedArtifact is { } preserved)
+        {
+            preserved.Verify(artifacts, prepared.Paths, Path.Combine(artifacts, "preserved.zip"));
+            options.Progress($"Verified the artifact {PreservedArtifact.Name(preserved.Run, preserved.Attempt)} against the prepared files.");
+        }
+
+        options.Progress($"Publishing the prepared {tag} without packing again.");
+        var notes = Retained(tag) ?? Notes(root) ?? $"Release {version}.";
+        return Complete(root, artifacts, versionFile.RelativePath, guard.Branch, guard.Latest, tag, commit, notes);
+    }
+
+    private ReleaseResult Complete(string root, string artifacts, string versionPath, string branch, bool latest, string tag, string commit, string notes)
+    {
+        var remote = Config.Remote;
+        var outcomes = packages!.All.ToDictionary(package => package.Path, package => "pending");
         Step(ReleaseStep.Publish, () => Publish(Path.Combine(artifacts, "published"), outcomes));
-        Step(ReleaseStep.Push, () => Push(remote, guard.Branch, tag, commit!));
+        Step(ReleaseStep.Push, () => Push(remote, branch, tag, commit));
         if (options.GitHub is { } github && Config.GitHubRelease)
         {
             Step(ReleaseStep.Host, () =>
             {
                 // The retained assets must still be the files that the artifact check saw.
                 assets?.Verify();
-                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], guard.Latest, assets is null ? null : [.. assets.Paths]);
+                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], latest, assets is null ? null : [.. assets.Paths]);
                 options.Progress($"{(result.Created ? "Created" : "Reconciled")} the GitHub Release {tag}.");
             });
         }
@@ -549,12 +627,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         string? developmentCommit = null;
         if (next is not null)
         {
-            Step(ReleaseStep.Next, () => developmentCommit = Next(root, versionFile.RelativePath, remote, guard.Branch), editable: true);
+            Step(ReleaseStep.Next, () => developmentCommit = Next(root, versionPath, remote, branch), editable: true);
         }
 
         var (status, attempts) = (VerificationStatus.Pending, 0);
         Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
-        return Result(tag, commit!, outcomes, developmentCommit, status, attempts);
+        return Result(tag, commit, outcomes, developmentCommit, status, attempts);
     }
 
     /// <summary>

@@ -125,6 +125,7 @@ jobs:
           test "$(git tag --list)" = v1.0.0
           test "$(git log -1 --format=%an)" = 'github-actions[bot]'
           test "$(jq -r '.packages[0]["file-name"]' <<< "$RESULT")" = Example.Widget.1.0.0.nupkg
+          test "$(jq -r .tag "$RUNNER_TEMP/npr-release/release.json")" = v1.0.0
           grep --quiet '^## 1.0.0 (' CHANGELOG.md
   benchmarks:
     name: Run Benchmarks

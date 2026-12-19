@@ -381,13 +381,36 @@ public sealed partial class GitHubClient
     /// <returns>The artifacts.</returns>
     /// <exception cref="ReleaseException">GitHub failed.</exception>
     public IReadOnlyList<GitHubArtifact> RunArtifacts(long run) =>
-        Pages($"repos/{Repository}/actions/runs/{run}/artifacts", document => document.GetProperty("artifacts"), artifact => new GitHubArtifact(
-            artifact.GetProperty("id").GetInt64(),
-            artifact.GetProperty("name").GetString()!,
-            artifact.GetProperty("size_in_bytes").GetInt64(),
-            artifact.GetProperty("expired").GetBoolean(),
-            artifact.TryGetProperty("digest", out var digest) ? digest.GetString() : null,
-            artifact.GetProperty("workflow_run").GetProperty("id").GetInt64()));
+        Pages($"repos/{Repository}/actions/runs/{run}/artifacts", document => document.GetProperty("artifacts"), ReadArtifact);
+
+    /// <summary>
+    /// Gets one workflow artifact of the repository.
+    /// </summary>
+    /// <param name="id">The artifact ID.</param>
+    /// <returns>The artifact.</returns>
+    /// <exception cref="ReleaseException">GitHub failed, or has no such artifact.</exception>
+    public GitHubArtifact Artifact(long id)
+    {
+        var url = new Uri(Api, $"repos/{Repository}/actions/artifacts/{id}");
+        using var response = Check(Send(HttpMethod.Get, url), HttpMethod.Get, url);
+        try
+        {
+            using var document = JsonDocument.Parse(response.Content.ReadAsStream());
+            return ReadArtifact(document.RootElement);
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            throw new ReleaseException($"GET {url} returned an artifact that is not valid JSON.", exception);
+        }
+    }
+
+    private static GitHubArtifact ReadArtifact(JsonElement artifact) => new(
+        artifact.GetProperty("id").GetInt64(),
+        artifact.GetProperty("name").GetString()!,
+        artifact.GetProperty("size_in_bytes").GetInt64(),
+        artifact.GetProperty("expired").GetBoolean(),
+        artifact.TryGetProperty("digest", out var digest) ? digest.GetString() : null,
+        artifact.GetProperty("workflow_run").GetProperty("id").GetInt64());
 
     /// <summary>
     /// Lists the assets of a release, 100 at a time.

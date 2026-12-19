@@ -542,6 +542,19 @@ public sealed class DownloadsTests : IDisposable
         Assert.Equal("https://api.example.com/repos/example/widget/actions/runs/1/artifacts?per_page=100&page=1 did not return a list.", error.Message);
     }
 
+    [Theory]
+    [InlineData("""{"id": 1}""")]
+    [InlineData("""{"id": 1.5}""")]
+    [InlineData("not json")]
+    public void RejectsAnInvalidArtifact(string json)
+    {
+        using var handler = new FakeHandler { Respond = request => FakeHandler.Json(json) };
+        using var client = new HttpClient(handler);
+        var github = new GitHubClient(client, "example/widget", "token", SimulatedGitHub.Api);
+        var error = Assert.Throws<ReleaseException>(() => github.Artifact(1));
+        Assert.Equal("GET https://api.example.com/repos/example/widget/actions/artifacts/1 returned an artifact that is not valid JSON.", error.Message);
+    }
+
     public void Dispose()
     {
         http.Dispose();

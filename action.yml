@@ -32,16 +32,16 @@ inputs:
 outputs:
   version:
     description: Released version
-    value: ${{ steps.release.outputs.version }}
+    value: ${{ steps.publish.outputs.version || steps.prepare.outputs.version }}
   tag:
     description: Release tag
-    value: ${{ steps.release.outputs.tag }}
+    value: ${{ steps.publish.outputs.tag || steps.prepare.outputs.tag }}
   verification:
     description: verified, not-visible, or pending when the release did not publish, and empty for a preflight
-    value: ${{ steps.release.outputs.verification }}
+    value: ${{ steps.publish.outputs.verification || steps.prepare.outputs.verification }}
   result:
     description: The JSON result of npr
-    value: ${{ steps.release.outputs.result }}
+    value: ${{ steps.publish.outputs.result || steps.prepare.outputs.result }}
 runs:
   using: composite
   steps:
@@ -56,8 +56,8 @@ runs:
       env:
         DOTNET_NOLOGO: 'true'
       run: dotnet build src/NuGetPackageRelease.Tool/NuGetPackageRelease.Tool.csproj --configuration Release --output "$RUNNER_TEMP/npr-tool" --verbosity quiet
-    - name: Run Release
-      id: release
+    - name: Prepare Release
+      id: prepare
       shell: bash
       env:
         DOTNET_NOLOGO: 'true'
@@ -69,16 +69,20 @@ runs:
         NUGET_USER: ${{ inputs.nuget-user }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+      # A release prepares first, so the workflow can keep the exact files before anything is published.
       run: |
         case "$NPR_COMMAND" in
-          prepare | release) arguments=("$NPR_COMMAND" --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
+          prepare) arguments=(prepare --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
+          release) arguments=(release --phase prepare --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
           preflight) arguments=(preflight --root "$NPR_ROOT") ;;
           *) echo "The command must be prepare, release, or preflight, not $NPR_COMMAND." >&2; exit 2 ;;
         esac
         if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
         if [[ -n "$NPR_VERSION" ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
-        result="$RUNNER_TEMP/npr-result.json"
+        result="$RUNNER_TEMP/npr-prepare.json"
         dotnet "$RUNNER_TEMP/npr-tool/npr.dll" "${arguments[@]}" > "$result"
+        # The outputs of a release come from the publish phase, so a failed release never reports a tag.
+        if [[ "$NPR_COMMAND" == release ]]; then exit 0; fi
         {
           echo "version=$(jq -r .version "$result")"
           echo "tag=$(jq -r .tag "$result")"
@@ -86,7 +90,8 @@ runs:
           echo "result=$(jq -c . "$result")"
         } >> "$GITHUB_OUTPUT"
     - name: Keep Release Artifacts
-      if: always() && steps.release.outcome != 'skipped' && inputs.command != 'preflight'
+      id: keep
+      if: always() && steps.prepare.outcome != 'skipped' && inputs.command != 'preflight'
       uses: actions/upload-artifact@v7.0.2
       with:
         name: npr-release-${{ github.run_id }}-${{ github.run_attempt }}
@@ -96,3 +101,31 @@ runs:
           ${{ runner.temp }}/npr-release/packages
           ${{ runner.temp }}/npr-release/assets
           ${{ runner.temp }}/npr-release/release.bundle
+          ${{ runner.temp }}/npr-release/release.json
+    - name: Verify Release Artifacts and Publish
+      id: publish
+      # It also runs when the upload failed, so that npr fails inside the release and runs the failure callbacks.
+      if: ${{ !cancelled() && inputs.command == 'release' && steps.prepare.outcome == 'success' }}
+      shell: bash
+      env:
+        DOTNET_NOLOGO: 'true'
+        NPR_ROOT: ${{ inputs.root }}
+        NPR_CONFIG: ${{ inputs.config }}
+        NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
+        NPR_ARTIFACT_ID: ${{ steps.keep.outputs.artifact-id }}
+        NUGET_USER: ${{ inputs.nuget-user }}
+        NUGET_API_KEY: ${{ inputs.nuget-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      # npr downloads the artifact again through the REST API, and publishes only when it matches the prepared files.
+      run: |
+        arguments=(release --phase publish --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS")
+        if [[ -n "$NPR_ARTIFACT_ID" ]]; then arguments+=(--artifact-id "$NPR_ARTIFACT_ID"); fi
+        if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
+        result="$RUNNER_TEMP/npr-result.json"
+        dotnet "$RUNNER_TEMP/npr-tool/npr.dll" "${arguments[@]}" > "$result"
+        {
+          echo "version=$(jq -r .version "$result")"
+          echo "tag=$(jq -r .tag "$result")"
+          echo "verification=$(jq -r '.verification // empty' "$result")"
+          echo "result=$(jq -c . "$result")"
+        } >> "$GITHUB_OUTPUT"

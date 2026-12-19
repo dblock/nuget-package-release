@@ -203,15 +203,9 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
                 // Like GitHub, the tag lookup finds only published releases.
                 return Releases.TryGetValue(Uri.UnescapeDataString(tag), out var found) && !found.Draft ? Json(found) : new HttpResponseMessage(HttpStatusCode.NotFound);
             case ("GET", ["actions", "runs", var run, "artifacts"]):
-                return Page(request, Artifacts.Where(artifact => Id(artifact.ListedRun) == run).Select(artifact => (object)new Dictionary<string, object?>
-                {
-                    ["id"] = artifact.Id,
-                    ["name"] = artifact.Name,
-                    ["size_in_bytes"] = artifact.Size,
-                    ["expired"] = artifact.Expired,
-                    ["digest"] = artifact.Digest,
-                    ["workflow_run"] = new Dictionary<string, object> { ["id"] = artifact.Run },
-                }), items => new Dictionary<string, object> { ["total_count"] = items.Count, ["artifacts"] = items });
+                return Page(request, Artifacts.Where(artifact => Id(artifact.ListedRun) == run).Select(artifact => (object)ArtifactJson(artifact)), items => new Dictionary<string, object> { ["total_count"] = items.Count, ["artifacts"] = items });
+            case ("GET", ["actions", "artifacts", var id]):
+                return Artifacts.FirstOrDefault(artifact => Id(artifact.Id) == id) is { } stored ? JsonBody(ArtifactJson(stored)) : new HttpResponseMessage(HttpStatusCode.NotFound);
             case ("GET", ["actions", "artifacts", var id, "zip"]):
                 return Artifacts.Any(artifact => Id(artifact.Id) == id) ? Redirect($"artifacts/{id}") : new HttpResponseMessage(HttpStatusCode.NotFound);
             case ("GET", ["releases", var id, "assets"]):
@@ -306,6 +300,16 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         };
         return bytes is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
     }
+
+    private static Dictionary<string, object?> ArtifactJson(Artifact artifact) => new()
+    {
+        ["id"] = artifact.Id,
+        ["name"] = artifact.Name,
+        ["size_in_bytes"] = artifact.Size,
+        ["expired"] = artifact.Expired,
+        ["digest"] = artifact.Digest,
+        ["workflow_run"] = new Dictionary<string, object> { ["id"] = artifact.Run },
+    };
 
     private static Dictionary<string, object?> AssetJson(string name, Asset asset) => new()
     {

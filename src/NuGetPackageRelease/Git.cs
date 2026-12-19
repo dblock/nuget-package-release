@@ -271,6 +271,23 @@ public sealed partial class Git
     public void Push(string remote, string branch) => Push(remote, "--end-of-options", remote, $"refs/heads/{branch}:refs/heads/{branch}");
 
     /// <summary>
+    /// The hash algorithm of the repository's objects, <c>sha1</c> or <c>sha256</c>.
+    /// </summary>
+    /// <returns>The object format.</returns>
+    public string ObjectFormat() => Run("rev-parse", "--show-object-format").Trim();
+
+    /// <summary>
+    /// The object IDs of every file in a commit, in all directories.
+    /// </summary>
+    /// <param name="commit">The commit.</param>
+    /// <returns>The blob IDs.</returns>
+    public HashSet<string> BlobIds(string commit) =>
+        [.. Run("ls-tree", "-r", "--full-tree", "-z", "--end-of-options", commit).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split('\t')[0].Split(' '))
+            .Where(fields => fields[1] == "blob")
+            .Select(fields => fields[2])];
+
+    /// <summary>
     /// Asks the remote whether it would accept HEAD as the branch and the tag, together, without sending anything.
     /// </summary>
     /// <param name="remote">The remote.</param>

@@ -137,6 +137,11 @@ public sealed record NprConfig
     public IReadOnlyList<string> Assets { get; init; } = [];
 
     /// <summary>
+    /// Globs of package paths, such as <c>build/*.props</c>, that the content audit allows although Git does not have their bytes.
+    /// </summary>
+    public IReadOnlyList<string> ContentAuditAllow { get; init; } = [];
+
+    /// <summary>
     /// Files to download after the release commit and before packing, from the current workflow run, this repository's releases, or the web.
     /// </summary>
     public IReadOnlyList<DownloadEntry> Download { get; init; } = [];
@@ -247,6 +252,7 @@ public sealed record NprConfig
                     "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
                     "assets" => config with { Assets = AssetPatterns(value, setting) },
                     "download" => config with { Download = Downloads(value, setting) },
+                    "content-audit-allow" => config with { ContentAuditAllow = PackagePatterns(value, setting) },
                     "github-release" => config with { GitHubRelease = Boolean(value, setting) },
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },
@@ -383,6 +389,27 @@ public sealed record NprConfig
             if (pattern.StartsWith('/') || pattern.Contains('\\', StringComparison.Ordinal) || pattern.Contains(':', StringComparison.Ordinal) || pattern.Split('/').Any(segment => segment is "" or "." or ".."))
             {
                 throw new ReleaseException($"{setting} must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"{pattern}\".");
+            }
+
+            _ = Glob.Parse(pattern, setting);
+        }
+
+        return patterns;
+    }
+
+    private static IReadOnlyList<string> PackagePatterns(JsonElement value, string setting)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0 || !value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && item.GetString()!.Length > 0))
+        {
+            throw new ReleaseException($"{setting} must be a non-empty array of package paths or globs, such as [\"build/*.props\"].");
+        }
+
+        var patterns = value.EnumerateArray().Select(item => item.GetString()!).ToList();
+        foreach (var pattern in patterns)
+        {
+            if (pattern.StartsWith('/') || pattern.Contains('\\', StringComparison.Ordinal) || pattern.Split('/').Any(segment => segment is "" or "." or ".."))
+            {
+                throw new ReleaseException($"{setting} must be paths inside the package with forward slashes, without . or .. segments, not \"{pattern}\".");
             }
 
             _ = Glob.Parse(pattern, setting);

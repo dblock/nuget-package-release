@@ -208,6 +208,14 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
                 return Artifacts.FirstOrDefault(artifact => Id(artifact.Id) == id) is { } stored ? JsonBody(ArtifactJson(stored)) : new HttpResponseMessage(HttpStatusCode.NotFound);
             case ("GET", ["actions", "artifacts", var id, "zip"]):
                 return Artifacts.Any(artifact => Id(artifact.Id) == id) ? Redirect($"artifacts/{id}") : new HttpResponseMessage(HttpStatusCode.NotFound);
+            case ("DELETE", ["releases", var id]):
+                if (Releases.Values.FirstOrDefault(value => Id(value.Id) == id) is not { } deleted)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                }
+
+                Releases.Remove(deleted.Tag);
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
             case ("GET", ["releases", var id, "assets"]):
                 return Page(request, Find(id).Assets.Select(asset => (object)AssetJson(asset.Key, asset.Value)), items => items);
             case ("GET", ["releases", "assets", var id]):
@@ -326,12 +334,19 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
 
     private static string Body(HttpRequestMessage request) => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
 
-    private static HttpResponseMessage Json(Release release, HttpStatusCode status = HttpStatusCode.OK)
+    private static HttpResponseMessage Json(Release release, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(JsonSerializer.Serialize(ReleaseJson(release)), Encoding.UTF8, "application/json") };
+
+    private static Dictionary<string, object> ReleaseJson(Release release) => new()
     {
-        var assets = release.Assets.Select(asset => AssetJson(asset.Key, asset.Value));
-        var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = release.Id, ["tag_name"] = release.Tag, ["name"] = release.Name, ["body"] = release.Body, ["draft"] = release.Draft, ["assets"] = assets });
-        return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-    }
+        ["id"] = release.Id,
+        ["tag_name"] = release.Tag,
+        ["name"] = release.Name,
+        ["body"] = release.Body,
+        ["draft"] = release.Draft,
+        ["prerelease"] = release.Prerelease,
+        ["assets"] = release.Assets.Select(asset => AssetJson(asset.Key, asset.Value)).ToList(),
+    };
 
     /// <summary>
     /// A release asset.

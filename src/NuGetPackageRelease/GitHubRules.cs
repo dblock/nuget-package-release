@@ -40,9 +40,10 @@ internal static class GitHubRules
     /// <param name="github">The GitHub client.</param>
     /// <param name="branch">The release branch, or null when the release pushes only its tag.</param>
     /// <param name="tag">The release tag.</param>
+    /// <param name="deletesTags">Whether the release also deletes older tags, like the tag, which the retention of a channel does.</param>
     /// <returns>The blocking rules, and warnings.</returns>
     /// <exception cref="ReleaseException">GitHub failed.</exception>
-    public static (IReadOnlyList<string> Blockers, IReadOnlyList<string> Warnings) Check(GitHubClient github, string? branch, string tag)
+    public static (IReadOnlyList<string> Blockers, IReadOnlyList<string> Warnings) Check(GitHubClient github, string? branch, string tag, bool deletesTags = false)
     {
         var rulesets = new Dictionary<long, GitHubRuleset>();
         GitHubRuleset Ruleset(long id) => rulesets.TryGetValue(id, out var found) ? found : rulesets[id] = github.Ruleset(id);
@@ -60,7 +61,7 @@ internal static class GitHubRules
         foreach (var id in github.TagRulesets())
         {
             var ruleset = Ruleset(id);
-            var types = ruleset.RuleTypes.Intersect(TagBlockers).ToList();
+            var types = ruleset.RuleTypes.Intersect(deletesTags ? [.. TagBlockers, "deletion"] : TagBlockers).ToList();
             if (ruleset.Enforcement == "active" && types.Count > 0 && Matches(ruleset, $"refs/tags/{tag}") && !Bypass.Contains(ruleset.CurrentUserCanBypass))
             {
                 blockers.Add($"The ruleset \"{ruleset.Name}\" of the tag {tag} restricts {string.Join(", ", types)}.");

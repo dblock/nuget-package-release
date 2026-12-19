@@ -51,6 +51,11 @@ public sealed record GitHubRelease(long Id, string TagName, string Name, string 
     /// Whether the release is a draft.
     /// </summary>
     public bool Draft { get; init; }
+
+    /// <summary>
+    /// Whether the release is a prerelease.
+    /// </summary>
+    public bool Prerelease { get; init; }
 }
 
 /// <summary>
@@ -277,6 +282,21 @@ public sealed partial class GitHubClient
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         using var response = Send(HttpMethod.Post, url, content);
         Check(response, HttpMethod.Post, url);
+    }
+
+    /// <summary>
+    /// Deletes a release. Its tag stays. A release that is already gone counts as deleted.
+    /// </summary>
+    /// <param name="id">The release ID.</param>
+    /// <exception cref="ReleaseException">GitHub refused the change.</exception>
+    public void DeleteRelease(long id)
+    {
+        var url = new Uri(Api, $"repos/{Repository}/releases/{id}");
+        using var response = Send(HttpMethod.Delete, url);
+        if (response.StatusCode != HttpStatusCode.NotFound)
+        {
+            Check(response, HttpMethod.Delete, url);
+        }
     }
 
     /// <summary>
@@ -511,17 +531,19 @@ public sealed partial class GitHubClient
         throw new ReleaseException($"{method} {url} failed with {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd() + "." + (body.Length > 0 ? $"\n{body}" : string.Empty));
     }
 
+    private static GitHubRelease Release(JsonElement root) =>
+        new(root.GetProperty("id").GetInt64(), root.GetProperty("tag_name").GetString()!, root.GetProperty("name").GetString() ?? string.Empty, root.GetProperty("body").GetString() ?? string.Empty, [.. root.GetProperty("assets").EnumerateArray().Select(Asset)])
+        {
+            Draft = root.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True,
+            Prerelease = root.TryGetProperty("prerelease", out var prerelease) && prerelease.ValueKind == JsonValueKind.True,
+        };
+
     private static GitHubRelease ReadRelease(HttpResponseMessage response, Uri url)
     {
         try
         {
             using var document = JsonDocument.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
-            var root = document.RootElement;
-            var assets = root.GetProperty("assets").EnumerateArray().Select(Asset).ToList();
-            return new GitHubRelease(root.GetProperty("id").GetInt64(), root.GetProperty("tag_name").GetString()!, root.GetProperty("name").GetString() ?? string.Empty, root.GetProperty("body").GetString() ?? string.Empty, assets)
-            {
-                Draft = root.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True,
-            };
+            return Release(document.RootElement);
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

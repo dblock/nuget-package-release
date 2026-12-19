@@ -233,7 +233,7 @@ The declaration alone changes nothing. A run releases a channel prerelease when 
 - GitHub generates the notes from the previous tag of the channel, or the last stable tag when that is higher, also when no pull request was merged. A remote that is not on GitHub, or `"github-release": false`, gets notes that list the commits since the last stable tag. The notes are kept in the tag.
 - With `nuget`, npr publishes the packages to nuget.org as prereleases, and verifies them, as for a release. nuget.org shows them only to users who ask for prereleases. Without `nuget`, the publish and verify steps do not run, so neither do their hooks. The packages then have the outcome `skipped`, and verification stays `pending`. The next step never runs.
 - [Callbacks](#callbacks) and hooks run as for a release, with the channel in `NPR_CHANNEL`.
-- Each build gets a new tag, and npr never moves one. When another run pushes the same tag first, the release fails and asks to run again. A channel pushes its tag before it publishes to nuget.org, because the tag reserves the number. A version on nuget.org then always has its tag. When publishing fails, the tag stays, and a channel with `github` has no GitHub Release yet. The next build takes the next number, and a rerun of the failed build finishes its version. A version that nuget.org rejects for good keeps its tag without packages.
+- Each build gets a new tag, and npr never moves one. Only `keep` deletes tags, of older builds. When another run pushes the same tag first, the release fails and asks to run again. A channel pushes its tag before it publishes to nuget.org, because the tag reserves the number. A version on nuget.org then always has its tag. When publishing fails, the tag stays, and a channel with `github` has no GitHub Release yet. The next build takes the next number, and a rerun of the failed build finishes its version. A version that nuget.org rejects for good keeps its tag without packages.
 - A rerun of a build whose tag is already on the remote finds that tag, because its release commit was built from the same commit. It reconciles the release like a rerun of a release: it reuses matching assets and never replaces a differing release asset.
 
 Each channel has these settings:
@@ -241,10 +241,21 @@ Each channel has these settings:
 | Channel setting | Default | Description |
 | --- | --- | --- |
 | `destinations` | `["github"]` | Where each build goes: `github` for a GitHub prerelease, and `nuget` to publish the packages to nuget.org. |
+| `keep` | all | How many builds of the channel to keep on GitHub, from 1 to 1000. It needs `github`. |
 
 ```json
-{ "channels": { "next": { "destinations": ["github", "nuget"] } } }
+{ "channels": { "next": { "destinations": ["github", "nuget"], "keep": 10 } } }
 ```
+
+With `keep`, each build prunes older builds of the channel after it succeeds, after the success callbacks:
+
+- It ranks the builds by the tags on the remote that are exactly builds of the channel, such as `v1.2.0-next.3`, and keeps the highest versions and the current build. Releases, release candidates, other channels, and releases without a tag stay.
+- For each older build, from the highest down, it deletes the GitHub Release when it is a prerelease, then the tag. A published release that is not a prerelease keeps its tag. A draft stays, but its tag goes.
+- It looks at 20 older builds per run at most. Later builds prune the rest, since the pruned tags are gone.
+- A channel with `nuget` keeps the tags, because the packages on nuget.org point at the tagged commits. It only ever looks at the 20 highest older builds, so when `keep` is added to a channel with more builds, delete the older prereleases by hand.
+- When a deletion fails, npr reports that the release succeeded but pruning failed, and exits with 1. The next build prunes again.
+- It needs a GitHub repository and `"github-release": true`, and otherwise npr skips it and says so. A preflight checks that no tag ruleset restricts deleting the tags.
+- Retention cleans only GitHub. Packages on nuget.org stay.
 
 Only a channel with `github` needs `"github-release": true`. A channel without `github` still builds and checks the release assets, but attaches them nowhere.
 
@@ -280,7 +291,7 @@ The concurrency group runs one build at a time. GitHub keeps only the newest pen
 
 The release job runs in the `release` environment, so its deployment branches must include the default branch, as for a release. Required reviewers of that environment would hold every build. The token needs `contents: write` to push the tag and create the GitHub Release, and `actions: read` to download the release artifact again before publishing. A channel with `nuget` also needs `id-token: write` and `nuget-user` for [trusted publishing](github-actions.md#inputs), or the `NUGET_API_KEY` secret.
 
-nuget.org keeps every version. An unlisted version is only hidden from search, so a channel with `nuget` adds a version for every build, which never goes away.
+nuget.org keeps every version. An unlisted version is only hidden from search, so a channel with `nuget` adds a version for every build, which never goes away, also with `keep`.
 
 ### Using Prerelease Builds
 

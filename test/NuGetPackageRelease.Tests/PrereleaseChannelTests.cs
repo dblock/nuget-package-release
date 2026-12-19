@@ -94,6 +94,165 @@ public sealed class PrereleaseChannelTests : IDisposable
     }
 
     [Fact]
+    public void ReadsTheRetention()
+    {
+        Assert.Null(NprConfig.Parse("""{ "channels": { "next": {} } }""").Channels["next"].Keep);
+        Assert.Equal(10, NprConfig.Parse("""{ "channels": { "next": { "keep": 10 } } }""").Channels["next"].Keep);
+        foreach (var invalid in new[] { "0", "1001", "1.5", "\"10\"" })
+        {
+            Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"keep\" must be a whole number from 1 to 1000.", Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{ "channels": { "next": { "keep": {{invalid}} } } }""")).Message);
+        }
+
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" sets \"keep\", which deletes GitHub prereleases, so its \"destinations\" must include \"github\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"], "keep": 2 } } }""")).Message);
+    }
+
+    [Fact]
+    public void KeepsTheNewestPrereleasesOfTheChannel()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 2 } } };
+        var head = fixture.Git.Git.Commit("HEAD")!;
+
+        // Releases that are not builds of this channel stay.
+        foreach (var (tag, prerelease, draft) in new[] { ("v1.2.3-nightly.1", true, false), ("v1.2.3-rc.1", true, false), ("v1.2.2", false, false), ("v1.2.3-next.0", true, false), ("v1.2.3-next.9", false, false), ("v1.2.3-next.8", true, true), ("v1.2.2-next.9", false, false) })
+        {
+            if (!tag.StartsWith("v1.2.3-next.", StringComparison.Ordinal))
+            {
+                Tag(tag, head);
+            }
+
+            fixture.GitHub.Releases[tag] = new SimulatedGitHub.Release(1000 + fixture.GitHub.Releases.Count, tag, tag, string.Empty, true) { Prerelease = prerelease, Draft = draft };
+        }
+
+        for (var build = 1; build <= 4; build++)
+        {
+            fixture.Git.Run("checkout", "--quiet", "master");
+            fixture.Commit($"{build}.md", $"{build}.\n");
+            Assert.Equal($"v1.2.3-next.{build}", Run(config: config).Tag);
+        }
+
+        Assert.Equal(["v1.2.2", "v1.2.2-next.9", "v1.2.3-next.0", "v1.2.3-next.3", "v1.2.3-next.4", "v1.2.3-next.8", "v1.2.3-next.9", "v1.2.3-nightly.1", "v1.2.3-rc.1"], fixture.GitHub.Releases.Keys.Order(StringComparer.Ordinal));
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.2"));
+        Assert.NotNull(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.3"));
+        Assert.NotNull(fixture.Git.Git.RemoteTag("origin", "v1.2.3-nightly.1"));
+        Assert.NotNull(fixture.Git.Git.RemoteTag("origin", "v1.2.2-next.9"));
+        Assert.Contains("Deleted the GitHub prerelease v1.2.3-next.2, keeping the highest 2 builds of the next channel.", fixture.Progress);
+        Assert.Contains("Deleted the tag v1.2.3-next.2 from origin.", fixture.Progress);
+    }
+
+    [Fact]
+    public void PrunesAgainAfterAFailure()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } };
+        var first = fixture.Git.Git.Commit("HEAD")!;
+        Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
+
+        // Retention runs last, so a failed deletion leaves a complete release.
+        fixture.GitHub.Fail = request => request.Method == HttpMethod.Delete ? System.Net.HttpStatusCode.InternalServerError : null;
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Commit("A.md", "A.\n");
+        var failures = new List<Exception>();
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options(config) with { Hooks = new ReleaseHooks().OnFailure(failures.Add) }).Run(ReleaseMode.Release));
+        Assert.StartsWith("The release of v1.2.3-next.2 succeeded, but pruning the older builds of the next channel failed. The next build prunes again.", error.Message, StringComparison.Ordinal);
+        Assert.Empty(failures);
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.2"].Prerelease);
+        Assert.NotNull(fixture.GitHub.Releases["v1.2.3-next.1"]);
+
+        // A rerun of the older build reconciles it and keeps the current build, as well as the highest one.
+        fixture.GitHub.Fail = _ => null;
+        fixture.Git.Run("checkout", "--quiet", "--detach", first);
+        Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
+        Assert.Equal(["v1.2.3-next.1", "v1.2.3-next.2"], fixture.GitHub.Releases.Keys.Order(StringComparer.Ordinal));
+
+        // The next build prunes both.
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Commit("B.md", "B.\n");
+        Assert.Equal("v1.2.3-next.3", Run(config: config).Tag);
+        Assert.Equal(["v1.2.3-next.3"], fixture.GitHub.Releases.Keys);
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.2"));
+    }
+
+    [Fact]
+    public void PrunesATagWithoutARelease()
+    {
+        // A tag whose release is gone, such as after its deletion failed halfway, goes too.
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } };
+        Tag("v1.2.3-next.1", fixture.Git.Git.Commit("HEAD")!);
+        fixture.Commit("A.md", "A.\n");
+
+        Assert.Equal("v1.2.3-next.2", Run(config: config).Tag);
+
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+    }
+
+    [Fact]
+    public void KeepsTheTagsOfBuildsOnNuGetOrg()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet], Keep = 1 } } };
+        Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Commit("A.md", "A.\n");
+
+        Assert.Equal("v1.2.3-next.2", Run(config: config).Tag);
+
+        Assert.Equal(["v1.2.3-next.2"], fixture.GitHub.Releases.Keys);
+        Assert.NotNull(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+        Assert.DoesNotContain(fixture.Progress, line => line.StartsWith("Deleted the tag", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void LooksOnlyAtTheHighestOlderBuildsOfAChannelOnNuGetOrg()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet], Keep = 1 } } };
+        var head = fixture.Git.Git.Commit("HEAD")!;
+        for (var build = 1; build <= 22; build++)
+        {
+            Tag($"v1.2.3-next.{build}", head);
+            fixture.GitHub.Releases[$"v1.2.3-next.{build}"] = new SimulatedGitHub.Release(1000 + build, $"v1.2.3-next.{build}", string.Empty, string.Empty, true) { Prerelease = true };
+        }
+
+        fixture.Commit("A.md", "A.\n");
+        Assert.Equal("v1.2.3-next.23", Run(config: config).Tag);
+
+        Assert.False(fixture.GitHub.Releases.ContainsKey("v1.2.3-next.3"));
+        Assert.True(fixture.GitHub.Releases.ContainsKey("v1.2.3-next.2"));
+        Assert.NotNull(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.3"));
+        Assert.Contains("Looked at the 20 highest older builds of the next channel, which keeps its tags for nuget.org, so retention looks no further.", fixture.Progress);
+    }
+
+    [Fact]
+    public void PrunesAtMostTwentyBuildsAtATime()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } };
+        var head = fixture.Git.Git.Commit("HEAD")!;
+        for (var build = 1; build <= 22; build++)
+        {
+            Tag($"v1.2.3-next.{build}", head);
+        }
+
+        fixture.Commit("A.md", "A.\n");
+        Assert.Equal("v1.2.3-next.23", Run(config: config).Tag);
+
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.22"));
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.3"));
+        Assert.NotNull(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.2"));
+        Assert.Contains("Left 2 older builds of the next channel for later builds, which prune 20 at most.", fixture.Progress);
+    }
+
+    [Fact]
+    public void ChecksTheTagDeletionRulesOfTheRetention()
+    {
+        fixture.GitHub.AddRuleset("Keep tags", "tag", ["refs/tags/v*"], "deletion");
+        var options = Options(Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } });
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options with { Rulesets = options.GitHub }).Preflight());
+
+        Assert.Contains("The ruleset \"Keep tags\" of the tag v1.2.3-next.1 restricts deletion.", error.Message, StringComparison.Ordinal);
+        Assert.Equal("v1.2.3-next.1", new ReleaseEngine(Options() with { Rulesets = options.GitHub }).Preflight().Tag);
+    }
+
+    [Fact]
     public void PublishesToNuGetOrg()
     {
         var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };

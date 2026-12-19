@@ -421,6 +421,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         if (mode != ReleaseMode.PreparePhase)
         {
             Succeeded(result);
+            Retain(result.Tag);
         }
 
         return result;
@@ -815,7 +816,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 return $"Skipped the GitHub rulesets, because {tag} already exists.";
             }
 
-            var (blockers, warnings) = GitHubRules.Check(github, channel is null ? guard.Branch : null, tag);
+            var (blockers, warnings) = GitHubRules.Check(github, channel is null ? guard.Branch : null, tag, deletesTags: channel is not null && Config.Channels[channel] is { Keep: not null } settings && !settings.Destinations.Contains(Destination.NuGet));
             failures.AddRange(blockers);
             foreach (var problem in blockers)
             {
@@ -1172,6 +1173,83 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     }
 
     private static string Taken(string tag, string remote, string other) => $"The tag {tag} appeared on {remote} at {other} while this release ran, so another channel prerelease took its number. Run the release again, and keep channel prereleases in one concurrency group.";
+
+    // Retention runs after the release succeeded, so a failed deletion leaves a complete release, and the next build prunes again.
+    private void Retain(string tag)
+    {
+        if (options.PrereleaseChannel is not { } channel || Config.Channels[channel].Keep is not { } keep)
+        {
+            return;
+        }
+
+        if (options.GitHub is not { } github || !Config.GitHubRelease)
+        {
+            options.Progress($"Skipped the retention of the {channel} channel, because {(Config.GitHubRelease ? "the release has no GitHub repository" : "\"github-release\" is false")}.");
+            return;
+        }
+
+        try
+        {
+            Prune(github, Config.Remote, channel, tag, keep);
+        }
+        catch (ReleaseException exception)
+        {
+            throw new ReleaseException($"The release of {tag} succeeded, but pruning the older builds of the {channel} channel failed. The next build prunes again. {exception.Message}", exception);
+        }
+    }
+
+    // The most builds that one run prunes, to stay below GitHub's limits on writes. Later builds prune the rest.
+    private const int MaximumPruned = 20;
+
+    // Retention ranks the builds of this channel by the tags on the remote, which also decide the next number, so the highest tags always stay, and so does the current build.
+    // It deletes the GitHub Release of an older build when it is a published prerelease, then the tag, unless the channel publishes to nuget.org, whose packages point at the tagged commit.
+    // A tag without a release is pruned again, so a failed tag deletion is retried by the next build.
+    private void Prune(GitHubClient github, string remote, string channel, string tag, int keep)
+    {
+        var keepsTags = Config.Channels[channel].Destinations.Contains(Destination.NuGet);
+        var older = git.RemoteTags(remote, "v*").Keys
+            .Select(name => (Tag: name, Build: PrereleaseChannel.Parse(name, channel)))
+            .Where(build => build.Build is not null)
+            .OrderByDescending(build => build.Build!.Value.Stable)
+            .ThenByDescending(build => build.Build!.Value.Number)
+            .Skip(keep)
+            .Where(build => build.Tag != tag)
+            .Select(build => build.Tag)
+            .ToList();
+
+        // From the highest down. A channel without nuget.org deletes the tags it prunes, so later builds reach the rest. A channel with nuget.org keeps them, so it only ever looks at the highest older builds, where each build prunes the one that fell off the end.
+        for (var index = 0; index < older.Count; index++)
+        {
+            var name = older[index];
+            if (index == MaximumPruned)
+            {
+                options.Progress(keepsTags
+                    ? $"Looked at the {MaximumPruned} highest older builds of the {channel} channel, which keeps its tags for nuget.org, so retention looks no further."
+                    : $"Left {older.Count - index} older builds of the {channel} channel for later builds, which prune {MaximumPruned} at most.");
+                return;
+            }
+
+            var release = github.FindRelease(name);
+
+            // A published release that is no prerelease is no build to prune, and keeps its tag.
+            if (release is { Prerelease: false })
+            {
+                continue;
+            }
+
+            if (release is not null)
+            {
+                github.DeleteRelease(release.Id);
+                options.Progress($"Deleted the GitHub prerelease {name}, keeping the highest {keep} builds of the {channel} channel.");
+            }
+
+            if (!keepsTags)
+            {
+                git.DeleteRemoteTag(remote, name);
+                options.Progress($"Deleted the tag {name} from {remote}.");
+            }
+        }
+    }
 
     // Each build gets a new tag. A tag that another run pushed meanwhile stops this one, and a rerun finds its own tag there.
     private void PushChannel(string remote, string tag, string commit)

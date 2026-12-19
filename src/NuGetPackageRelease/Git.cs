@@ -408,6 +408,14 @@ public sealed partial class Git
     public void PushTag(string remote, string tag) => Push(remote, "--end-of-options", remote, $"refs/tags/{tag}:refs/tags/{tag}");
 
     /// <summary>
+    /// Deletes a tag from a remote. Only the retention of a channel deletes tags.
+    /// </summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="tag">The tag.</param>
+    /// <exception cref="ReleaseException">The remote rejected the push.</exception>
+    public void DeleteRemoteTag(string remote, string tag) => Push(remote, "--end-of-options", remote, $":refs/tags/{tag}");
+
+    /// <summary>
     /// Asks the remote whether it would accept HEAD as a new tag, without sending anything.
     /// </summary>
     /// <param name="remote">The remote.</param>

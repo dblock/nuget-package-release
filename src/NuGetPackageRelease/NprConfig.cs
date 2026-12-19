@@ -408,7 +408,7 @@ public sealed record NprConfig
         _ => throw new ReleaseException($"{setting} must be true or false."),
     };
 
-    private static int Integer(JsonElement value, string setting, int minimum, int maximum) =>
+    internal static int Integer(JsonElement value, string setting, int minimum, int maximum) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= minimum && number <= maximum
             ? number
             : throw new ReleaseException($"{setting} must be a whole number from {minimum} to {maximum}.");
@@ -577,6 +577,11 @@ public sealed record ChannelSettings
     /// </summary>
     public IReadOnlyList<Destination> Destinations { get; init; } = [Destination.GitHub];
 
+    /// <summary>
+    /// How many builds of the channel to keep on GitHub, written <c>"keep": 10</c>, or null to keep all. Each build deletes the GitHub prereleases of older builds, and their tags unless the channel publishes to nuget.org.
+    /// </summary>
+    public int? Keep { get; init; }
+
     internal static ChannelSettings Parse(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Object)
@@ -590,8 +595,14 @@ public sealed record ChannelSettings
             settings = property.Name switch
             {
                 "destinations" => settings with { Destinations = DestinationList(property.Value, $"{setting} setting \"destinations\"") },
+                "keep" => settings with { Keep = NprConfig.Integer(property.Value, $"{setting} setting \"keep\"", 1, 1000) },
                 _ => throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\"."),
             };
+        }
+
+        if (settings.Keep is not null && !settings.Destinations.Contains(Destination.GitHub))
+        {
+            throw new ReleaseException($"{setting} sets \"keep\", which deletes GitHub prereleases, so its \"destinations\" must include \"github\".");
         }
 
         return settings;

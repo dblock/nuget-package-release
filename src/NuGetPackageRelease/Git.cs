@@ -264,6 +264,41 @@ public sealed partial class Git
             .FirstOrDefault();
 
     /// <summary>
+    /// The full messages of the commits after a base, oldest first, including merges.
+    /// </summary>
+    /// <param name="since">The base commit, or null for all history.</param>
+    /// <param name="commit">The last commit.</param>
+    /// <returns>The commits.</returns>
+    /// <exception cref="ReleaseException">The clone is shallow, so the history is incomplete.</exception>
+    public IReadOnlyList<CommitMessage> CommitsSince(string? since, string commit)
+    {
+        RequireFullHistory();
+        var range = since is null ? commit : $"{since}..{commit}";
+
+        // A message cannot hold a NUL, so NULs separate the IDs and the messages. Topological order keeps a revert after the commit it reverts.
+        var fields = Run("log", "--reverse", "--topo-order", "--format=%H%x00%B%x00", range, "--").Split('\0');
+        var commits = new List<CommitMessage>();
+        for (var index = 0; index + 1 < fields.Length; index += 2)
+        {
+            commits.Add(new CommitMessage(fields[index].Trim(), fields[index + 1].TrimEnd()));
+        }
+
+        return commits;
+    }
+
+    /// <summary>
+    /// Fails when the clone is shallow, so that its history and tags are incomplete.
+    /// </summary>
+    /// <exception cref="ReleaseException">The clone is shallow.</exception>
+    public void RequireFullHistory()
+    {
+        if (Run("rev-parse", "--is-shallow-repository").Trim() == "true")
+        {
+            throw new ReleaseException("The clone is shallow, so its commits and tags are incomplete. Fetch the full history, with fetch-depth: 0 in actions/checkout.");
+        }
+    }
+
+    /// <summary>
     /// The commit a local tag points to, or null when it does not exist.
     /// </summary>
     /// <param name="tag">The tag name.</param>

@@ -28,6 +28,17 @@ public sealed class NprCliRunnerTests : IDisposable
     }
 
     [Fact]
+    public void PassesThePhaseAndTheArtifactToTheRunner()
+    {
+        UseRunner();
+
+        var (code, _, error) = fixture.Cli("release", "--phase", "publish", "--artifact-directory", "../cli-artifacts", "--artifact-id", "5");
+
+        Assert.Equal(3, code);
+        Assert.Equal($"runner 1: release --root {fixture.Git.Path} --phase publish --artifact-directory ../cli-artifacts --artifact-id 5", error.ReplaceLineEndings("\n").Split('\n')[1].TrimEnd());
+    }
+
+    [Fact]
     public void ReleasesInsideTheRunner()
     {
         UseRunner();

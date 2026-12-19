@@ -30,7 +30,7 @@ The reusable workflow requests these permissions. A called workflow gets only th
 
 | Permission | Purpose |
 | --- | --- |
-| `actions: read` | Download the artifacts of other jobs with [`download`](configuration.md#download-files-built-elsewhere). |
+| `actions: read` | Download the [release artifact](#release-artifact) again before publishing, and the artifacts of other jobs with [`download`](configuration.md#download-files-built-elsewhere). |
 | `contents: write` | Push the release commit, the tag, and the next version, and create the GitHub Release. |
 | `id-token: write` | Request the OpenID Connect token for nuget.org trusted publishing. |
 
@@ -109,7 +109,11 @@ Then run `gh workflow run publish.yml -f dry-run=true`. Use a release of the wor
 
 ## Release Artifact
 
-The packages, the [release assets](configuration.md#release-assets) with their inventory, and a Git bundle of each run are kept as the `npr-release-<run>-<attempt>` workflow artifact, to recover a failed release. A failed run can be started again. It reuses packages that nuget.org already has, and does not publish twice.
+The packages, the [release assets](configuration.md#release-assets) with their inventory, a Git bundle, and the `release.json` manifest of each run are kept as the `npr-release-<run>-<attempt>` workflow artifact, to recover a failed release. A failed run can be started again. It reuses packages that nuget.org already has, and does not publish twice.
+
+A release runs in [two phases](command-line.md) around the upload. The action first runs `npr release --phase prepare`, which validates, packs, checks, builds the release assets, and creates the release commit and tag locally, without publishing. The upload step then keeps the files. Finally `npr release --phase publish --artifact-id ID` downloads the uploaded artifact again through the GitHub REST API, and checks that it belongs to this run and attempt, matches the size and digest that GitHub lists, and holds exactly the prepared files with the same bytes. Only then does it publish those files, without packing again. An artifact that is missing, expired, or different publishes nothing. When the upload fails, the publish step still runs, fails without publishing, and runs the [failure callbacks](configuration.md#callbacks). The artifact may be at most 1 GiB, with the packages, the release assets, and the Git bundle together.
+
+The `version`, `tag`, `verification`, and `result` outputs of a release come from the publish phase, so they stay empty when a release fails.
 
 ## Release Files Built by Other Jobs
 
@@ -175,4 +179,4 @@ Use a release of the workflow that has `download`. With this `npr.json`, the rel
 
 ## Action
 
-To run the steps inside your own job instead, use the `dblock/nuget-package-release@v0.1.0` action with the same inputs, after checking out the repository with `fetch-depth: 0`. Give the job `contents: write` and `id-token: write`, and `actions: read` when it downloads artifacts.
+To run the steps inside your own job instead, use the `dblock/nuget-package-release@v0.1.0` action with the same inputs, after checking out the repository with `fetch-depth: 0`. Give the job `actions: read`, `contents: write`, and `id-token: write`, since a release downloads its release artifact again before it publishes.

@@ -12,7 +12,7 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--root PATH] [--config FILE].\n       npr --help|--version.";
+    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase publish --artifact-directory PATH [--artifact-id ID] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--root PATH] [--config FILE].\n       npr --help|--version.";
 
     /// <summary>
     /// The exit code of a usage error.
@@ -24,7 +24,7 @@ public static class NprCli
     /// </summary>
     public const string RunnerVariable = "NPR_RUNNER";
 
-    private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version"];
+    private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version", "--phase", "--artifact-id"];
 
     /// <summary>
     /// Runs npr with the given arguments and returns the process exit code.
@@ -112,6 +112,46 @@ public static class NprCli
             return Fail(error, "preflight writes no files and takes no --artifact-directory.");
         }
 
+        if (values.TryGetValue("--phase", out var phase))
+        {
+            if (args[0] != "release")
+            {
+                return Fail(error, "Only release takes --phase.");
+            }
+
+            mode = phase switch
+            {
+                "prepare" => ReleaseMode.PreparePhase,
+                "publish" => ReleaseMode.PublishPhase,
+                _ => null,
+            };
+            if (mode is null)
+            {
+                return Fail(error, $"--phase must be prepare or publish, not {phase}.");
+            }
+        }
+
+        if (mode == ReleaseMode.PublishPhase && (version is not null || !values.ContainsKey("--artifact-directory")))
+        {
+            return Fail(error, "release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version.");
+        }
+
+        long? artifactId = null;
+        if (values.TryGetValue("--artifact-id", out var id))
+        {
+            if (mode != ReleaseMode.PublishPhase)
+            {
+                return Fail(error, "Only release --phase publish takes --artifact-id.");
+            }
+
+            if (!long.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) || parsed <= 0)
+            {
+                return Fail(error, $"--artifact-id must be a positive number, not {id}.");
+            }
+
+            artifactId = parsed;
+        }
+
         if (args[0] == "verify" && (version is null || !values.ContainsKey("--artifact-directory")))
         {
             return Fail(error, "verify needs --release-version and --artifact-directory.");
@@ -133,7 +173,7 @@ public static class NprCli
 
             return config.Runner is { } runner && host.Environment(RunnerVariable) != "1"
                 ? Dispatch(runner, args[0], root, values, output, error, host)
-                : Release(mode.Value, root, config, values, version, output, error, host);
+                : Release(mode.Value, root, config, values, version, artifactId, output, error, host);
         }
         catch (Exception exception) when (exception is ReleaseException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
@@ -156,7 +196,7 @@ public static class NprCli
         return result.ExitCode;
     }
 
-    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, TextWriter output, TextWriter error, NprHost host)
+    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, long? artifactId, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var artifacts = values.TryGetValue("--artifact-directory", out var directory)
@@ -165,7 +205,8 @@ public static class NprCli
 
         var http = host.Http;
         var nuget = new NuGetClient(http, host.NuGetSource, host.NuGetFlatContainer);
-        var github = mode == ReleaseMode.Release || config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? GitHub(config, root, actions, http, host, error) : null;
+        var publishes = mode is ReleaseMode.Release or ReleaseMode.PublishPhase;
+        var github = publishes || config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? GitHub(config, root, actions, http, host, error) : null;
         var options = new ReleaseOptions
         {
             Root = root,
@@ -176,7 +217,9 @@ public static class NprCli
             Version = version,
             NuGet = nuget,
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget),
-            GitHub = mode == ReleaseMode.Release ? github : null,
+            GitHub = publishes ? github : null,
+            PreservedArtifact = artifactId is { } artifact ? Preserved(artifact, root, host) : null,
+            RequirePreservedArtifact = actions,
             ReleaseNotes = config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!) : null,
             Downloader = config.Download.Count > 0 ? Downloader(config, root, actions, host) : null,
             ConsumerSources = host.ConsumerSources,
@@ -187,7 +230,7 @@ public static class NprCli
         };
 
         var result = new ReleaseEngine(options).Run(mode);
-        output.WriteLine(Json(mode == ReleaseMode.Prepare ? "prepare" : "release", result, artifacts).ToJsonString());
+        output.WriteLine(Json(mode == ReleaseMode.Prepare ? "prepare" : "release", result, artifacts, mode switch { ReleaseMode.PreparePhase => "prepare", ReleaseMode.PublishPhase => "publish", _ => null }).ToJsonString());
         return 0;
     }
 
@@ -297,13 +340,27 @@ public static class NprCli
                 : throw new ReleaseException("Artifact downloads need a GitHub Actions run, with GITHUB_RUN_ID and GITHUB_REPOSITORY."));
     }
 
+    // The artifact belongs to the workflow run that npr runs in.
+    private static PreservedArtifact Preserved(long id, string root, NprHost host)
+    {
+        if (Present(host.Environment("GITHUB_REPOSITORY")) is not { } repository
+            || !long.TryParse(host.Environment("GITHUB_RUN_ID"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var run) || run <= 0
+            || !int.TryParse(host.Environment("GITHUB_RUN_ATTEMPT"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var attempt) || attempt <= 0)
+        {
+            throw new ReleaseException("--artifact-id needs a GitHub Actions run, with GITHUB_REPOSITORY, GITHUB_RUN_ID, and GITHUB_RUN_ATTEMPT.");
+        }
+
+        var github = new GitHubClient(host.DownloadHttp, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads);
+        return new PreservedArtifact(github, id, run, attempt);
+    }
+
     private static string? RemoteRepository(string remote, string root, ProcessRunner runner)
     {
         var result = runner.Run(["git", "remote", "get-url", remote], root);
         return result.Succeeded ? GitHubClient.RepositoryFromUrl(result.Output.Trim()) : null;
     }
 
-    private static JsonObject Json(string operation, ReleaseResult result, string artifacts)
+    private static JsonObject Json(string operation, ReleaseResult result, string artifacts, string? phase = null)
     {
         var json = new JsonObject
         {
@@ -324,6 +381,11 @@ public static class NprCli
             ["attempts"] = result.Attempts,
             ["artifact-directory"] = artifacts,
         };
+        if (phase is not null)
+        {
+            json["phase"] = phase;
+        }
+
         if (result.Assets.Count > 0)
         {
             json["assets"] = new JsonArray([.. result.Assets.Select(asset => new JsonObject

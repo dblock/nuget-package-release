@@ -15,7 +15,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - `action.yml` builds `npr` from its own checkout and passes every input through environment variables, never by expanding expressions inside `run` scripts. `release.yml` checks out the release tool without credentials. Run `actionlint` after changing workflows.
 - A configured runner starts with `NPR_RUNNER=1`, and npr releases in process when it sees that variable, so a runner never starts itself again. Keep the runner's standard output and exit code passing through unchanged.
 - Verify registry visibility against the released version and the retained packages, never against the advanced development version.
-- Tests never contact nuget.org or GitHub. Use real `git` with isolated bare remotes and real `dotnet pack`, and simulate nuget.org and the GitHub API. Never run the real `gh auth token` in a test.
+- Tests never contact nuget.org or GitHub. Use real `git` with isolated bare remotes and real `dotnet pack`, and simulate nuget.org and the GitHub API. Never run the real `gh auth token` or `gh attestation verify` in a test.
 - Aim for close to full line and branch coverage of runtime code, including subprocess runs of `npr`, and report gaps with reasons.
 - npr releases itself with `.github/workflows/publish.yml`, which calls the local `release.yml` with `tool-ref` set to the dispatched commit. Keep it working with the defaults, without an `npr.json`.
 - Keep the README to what a first release needs: the version file, the workflow, and the setup steps. Settings, hooks, testing, command details, and limitations go in `docs/`, linked from the README.

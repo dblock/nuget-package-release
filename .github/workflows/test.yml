@@ -96,6 +96,8 @@ jobs:
           command: preflight
           root: ${{ runner.temp }}/example
           nuget-api-key: unused
+          # The attest step is skipped in a preflight, so this checks only that the input is read.
+          attestations: "build-provenance,\n build-provenance"
       - name: Check the Preflight
         env:
           TAG: ${{ steps.preflight.outputs.tag }}

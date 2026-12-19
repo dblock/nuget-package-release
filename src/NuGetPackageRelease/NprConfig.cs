@@ -368,9 +368,9 @@ public sealed record NprConfig
             throw new ReleaseException($"{name} sets \"next-version\" to the prerelease {prerelease}, and a semantic workflow releases only stable versions.");
         }
 
-        if (Channels.Count > 0 && !GitHubRelease)
+        if (Channels.Where(channel => channel.Value.Destinations.Contains(Destination.GitHub)).Select(channel => channel.Key).FirstOrDefault() is { } github && !GitHubRelease)
         {
-            throw new ReleaseException($"{name} sets \"channels\", which needs \"github-release\" to be true, since a channel prerelease is a GitHub prerelease.");
+            throw new ReleaseException($"{name} sets the channel \"{github}\", which releases on GitHub, so it needs \"github-release\" to be true, or the \"destinations\" [\"nuget\"].");
         }
 
         if (Assets.Count == 0 && (AssetsCommand is not null || ArtifactCheckCommand is not null))
@@ -568,10 +568,15 @@ public sealed record NprConfig
 }
 
 /// <summary>
-/// The settings of a prerelease channel in <c>npr.json</c>, such as <c>"channels": { "next": {} }</c>. An empty object releases GitHub prereleases and keeps them all.
+/// The settings of one channel in <c>channels</c> of <c>npr.json</c>.
 /// </summary>
 public sealed record ChannelSettings
 {
+    /// <summary>
+    /// Where the channel releases, written <c>"destinations": ["github", "nuget"]</c>. The default is GitHub only.
+    /// </summary>
+    public IReadOnlyList<Destination> Destinations { get; init; } = [Destination.GitHub];
+
     internal static ChannelSettings Parse(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Object)
@@ -582,9 +587,41 @@ public sealed record ChannelSettings
         var settings = new ChannelSettings();
         foreach (var property in value.EnumerateObject())
         {
-            throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\".");
+            settings = property.Name switch
+            {
+                "destinations" => settings with { Destinations = DestinationList(property.Value, $"{setting} setting \"destinations\"") },
+                _ => throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\"."),
+            };
         }
 
         return settings;
+    }
+
+    internal static IReadOnlyList<Destination> DestinationList(JsonElement value, string setting)
+    {
+        var message = $"{setting} must list one or more of \"nuget\" and \"github\", such as [\"github\"].";
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+        {
+            throw new ReleaseException(message);
+        }
+
+        var destinations = new List<Destination>();
+        foreach (var item in value.EnumerateArray())
+        {
+            var destination = item.ValueKind != JsonValueKind.String ? throw new ReleaseException(message) : item.GetString() switch
+            {
+                "nuget" => Destination.NuGet,
+                "github" => Destination.GitHub,
+                _ => throw new ReleaseException(message),
+            };
+            if (destinations.Contains(destination))
+            {
+                throw new ReleaseException($"{setting} lists \"{item.GetString()}\" more than once.");
+            }
+
+            destinations.Add(destination);
+        }
+
+        return destinations;
     }
 }

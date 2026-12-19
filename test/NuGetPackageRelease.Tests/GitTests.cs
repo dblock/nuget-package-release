@@ -79,6 +79,7 @@ public class GitTests
         fixture.Write("NEXT.md", "Next.\n");
         var second = fixture.Git.CommitFiles("Next.", ["NEXT.md"]);
         fixture.Run("tag", "v3.0.0");
+        fixture.Run("tag", "v3.1.0-rc.1");
 
         Assert.Equal("v0.10.0", fixture.Git.LatestReleaseTag(first));
         Assert.Equal("v3.0.0", fixture.Git.LatestReleaseTag(second));

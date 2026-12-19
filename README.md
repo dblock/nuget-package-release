@@ -46,7 +46,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Optional explicit stable release version
+        description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1
         required: false
         default: ''
 

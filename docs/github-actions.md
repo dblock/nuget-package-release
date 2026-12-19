@@ -11,7 +11,7 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 | Input | Default | Description |
 | --- | --- | --- |
 | `tool-ref` | required | The nuget-package-release tag, the same as the tag of the workflow. |
-| `version` | the version file | An explicit stable version to release. |
+| `version` | the version file | An explicit version to release, which may be a [prerelease](configuration.md#prereleases). |
 | `config` | `npr.json` | The path of the settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |

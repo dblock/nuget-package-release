@@ -28,7 +28,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `version-references` | none | Other files that hold the package version. See [Version References](#version-references). |
 | `release-references` | none | Files that point at the latest release, such as an install command. See [Version References](#version-references). |
 | `workflow` | `numeric` | `numeric` releases the version file, and `semantic` chooses the version from commit messages. See [Semantic Releases](#semantic-releases). |
-| `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. |
+| `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. After a [prerelease](#prereleases), `patch` is the next prerelease. |
 | `github-release` | `true` | Whether to create a GitHub Release. |
 | `remote` | `origin` | The Git remote. |
 | `default-branch` | discovered | The default branch, which releases run from unless `branches` is set. |
@@ -198,6 +198,18 @@ By default a release publishes the version in the version file. A semantic relea
 - The next development version and the changelog work as in a numeric release, so keep a `## X.Y.Z (Next)` or `## [Unreleased]` section. The chosen version may be higher than its heading. With an explicit `next-version`, it may also be lower, which an Intridea changelog rejects, so keep `patch`.
 - The clone must have full history, and a shallow clone stops the release. The reusable workflow checks out with `fetch-depth: 0`.
 - `branches` is not supported, because a maintenance branch could choose a version that belongs to a newer line.
+
+## Prereleases
+
+A version with a SemVer prerelease, such as `1.2.0-rc.1` or `1.2.0-beta`, releases a prerelease. Set it in the version file, or pass it with `--release-version` or the `version` input. Use lowercase identifiers, since nuget.org compares versions without case, and npr compares them as SemVer does, with case.
+
+- nuget.org lists the packages as prereleases, so clients install them only when asked to, for example with `--prerelease` or an exact version.
+- The GitHub Release is marked as a prerelease and never becomes the latest release.
+- The tag is `v1.2.0-rc.1`, and the changelog gets its own `## 1.2.0-rc.1 (2026/12/07)` or `## [1.2.0-rc.1] - 2026-12-07` section. An Intridea `## 1.2.0 (Next)` section works too, and becomes the `1.2.0-rc.1` section.
+- The next development version is the next prerelease: `1.2.0-rc.2` after `1.2.0-rc.1`, and `1.2.0-beta.1` after `1.2.0-beta`. Its `(Next)` section follows the released one.
+- To release the final version, set the version file to `1.2.0` and rename the `## 1.2.0-rc.2 (Next)` heading to `## 1.2.0 (Next)`. A release of `1.2.0` dates whatever `(Next)` heading is pending, so the rename is only for readers until then.
+- The highest stable `vX.Y.Z` tag stays the base for [GitHub Release Notes](#github-release-notes), so the notes of a prerelease cover everything since the last stable release.
+- The [semantic workflow](#semantic-releases) releases only stable versions. It fails when the version file or the given version is a prerelease, and `npr.json` may not set a prerelease `next-version` with it.
 
 ## Maintenance Branches
 

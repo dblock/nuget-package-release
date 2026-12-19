@@ -218,7 +218,7 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
                 return GenerateNotes(JsonNode.Parse(Body(request))!.AsObject());
             case ("POST", ["releases"]):
                 var created = JsonNode.Parse(Body(request))!;
-                var release = new Release(++ids, created["tag_name"]!.GetValue<string>(), created["name"]!.GetValue<string>(), created["body"]!.GetValue<string>(), created["make_latest"]?.GetValue<string>() != "false");
+                var release = new Release(++ids, created["tag_name"]!.GetValue<string>(), created["name"]!.GetValue<string>(), created["body"]!.GetValue<string>(), created["make_latest"]?.GetValue<string>() != "false") { Prerelease = created["prerelease"]?.GetValue<bool>() == true };
                 Releases[release.Tag] = release;
                 return Json(release, HttpStatusCode.Created);
             case ("PATCH", ["releases", var id]):
@@ -512,6 +512,11 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         /// Whether the release is a draft, which the tag lookup does not find.
         /// </summary>
         public bool Draft { get; set; }
+
+        /// <summary>
+        /// Whether the release was created as a prerelease.
+        /// </summary>
+        public bool Prerelease { get; set; }
 
         /// <summary>
         /// The assets by name.

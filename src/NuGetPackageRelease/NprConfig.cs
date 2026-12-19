@@ -357,6 +357,11 @@ public sealed record NprConfig
             throw new ReleaseException($"{name} sets \"branches\", which a semantic workflow does not support.");
         }
 
+        if (Workflow == ReleaseWorkflow.Semantic && NextVersion.Explicit is { IsPrerelease: true } prerelease)
+        {
+            throw new ReleaseException($"{name} sets \"next-version\" to the prerelease {prerelease}, and a semantic workflow releases only stable versions.");
+        }
+
         if (Assets.Count == 0 && (AssetsCommand is not null || ArtifactCheckCommand is not null))
         {
             throw new ReleaseException($"{name} sets \"{(AssetsCommand is not null ? "assets-command" : "artifact-check-command")}\" without \"assets\".");

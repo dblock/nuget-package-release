@@ -658,7 +658,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             {
                 // The retained assets must still be the files that the artifact check saw.
                 assets?.Verify();
-                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], latest, assets is null ? null : [.. assets.Paths]);
+                // A prerelease is never the latest GitHub Release.
+                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], latest && !version.IsPrerelease, assets is null ? null : [.. assets.Paths], version.IsPrerelease);
                 options.Progress($"{(result.Created ? "Created" : "Reconciled")} the GitHub Release {tag}.");
             });
         }
@@ -880,6 +881,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private ReleaseVersion Semantic(VersionFile versionFile, string head)
     {
         var rerun = options.Version ?? versionFile.Version;
+        if (rerun.IsPrerelease)
+        {
+            throw new ReleaseException($"The semantic workflow releases only stable versions, not {rerun}. Set a stable version in {versionFile.RelativePath}, or release prereleases with the numeric workflow.");
+        }
+
         if (git.LocalTag($"v{rerun}") == head)
         {
             return rerun;

@@ -34,7 +34,7 @@ public class NprCliTests
     [InlineData("--config is given more than once.", "release", "--config", "a.json", "--config", "b.json")]
     [InlineData("verify needs --release-version and --artifact-directory.", "verify", "--release-version", "1.2.3")]
     [InlineData("verify needs --release-version and --artifact-directory.", "verify", "--artifact-directory", "artifacts")]
-    [InlineData("\"1.2\" is not a stable MAJOR.MINOR.PATCH version.", "release", "--release-version", "1.2")]
+    [InlineData("\"1.2\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1.", "release", "--release-version", "1.2")]
     [InlineData("Only release takes --phase.", "prepare", "--phase", "prepare")]
     [InlineData("--phase must be prepare or publish, not tag.", "release", "--phase", "tag")]
     [InlineData("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version.", "release", "--phase", "publish")]

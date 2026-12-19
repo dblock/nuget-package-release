@@ -31,7 +31,7 @@ The action passes its `github-token` input, which defaults to the workflow's tok
 
 ## Release Artifact
 
-The packages and a Git bundle of each run are kept as the `npr-release-<run>-<attempt>` workflow artifact, to recover a failed release. A failed run can be started again. It reuses packages that nuget.org already has, and does not publish twice.
+The packages, the [release assets](configuration.md#release-assets) with their inventory, and a Git bundle of each run are kept as the `npr-release-<run>-<attempt>` workflow artifact, to recover a failed release. A failed run can be started again. It reuses packages that nuget.org already has, and does not publish twice.
 
 ## Action
 

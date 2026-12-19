@@ -239,25 +239,39 @@ public static class NprCli
         return result.Succeeded ? GitHubClient.RepositoryFromUrl(result.Output.Trim()) : null;
     }
 
-    private static JsonObject Json(string operation, ReleaseResult result, string artifacts) => new()
+    private static JsonObject Json(string operation, ReleaseResult result, string artifacts)
     {
-        ["operation"] = operation,
-        ["version"] = result.Version.ToString(),
-        ["tag"] = result.Tag,
-        ["commit"] = result.Commit,
-        ["packages"] = new JsonArray([.. result.Packages.Select(package => new JsonObject
+        var json = new JsonObject
         {
-            ["id"] = package.Id,
-            ["file-name"] = package.FileName,
-            ["content-digest"] = package.ContentDigest,
-            ["outcome"] = package.Outcome,
-        })]),
-        ["next-version"] = result.NextVersion?.ToString(),
-        ["development-commit"] = result.DevelopmentCommit,
-        ["verification"] = JsonNamingPolicy.KebabCaseLower.ConvertName(result.Verification.ToString()),
-        ["attempts"] = result.Attempts,
-        ["artifact-directory"] = artifacts,
-    };
+            ["operation"] = operation,
+            ["version"] = result.Version.ToString(),
+            ["tag"] = result.Tag,
+            ["commit"] = result.Commit,
+            ["packages"] = new JsonArray([.. result.Packages.Select(package => new JsonObject
+            {
+                ["id"] = package.Id,
+                ["file-name"] = package.FileName,
+                ["content-digest"] = package.ContentDigest,
+                ["outcome"] = package.Outcome,
+            })]),
+            ["next-version"] = result.NextVersion?.ToString(),
+            ["development-commit"] = result.DevelopmentCommit,
+            ["verification"] = JsonNamingPolicy.KebabCaseLower.ConvertName(result.Verification.ToString()),
+            ["attempts"] = result.Attempts,
+            ["artifact-directory"] = artifacts,
+        };
+        if (result.Assets.Count > 0)
+        {
+            json["assets"] = new JsonArray([.. result.Assets.Select(asset => new JsonObject
+            {
+                ["name"] = asset.Name,
+                ["size"] = asset.Size,
+                ["sha256"] = asset.Sha256,
+            })]);
+        }
+
+        return json;
+    }
 
     private static string? Present(string? value) => string.IsNullOrEmpty(value) ? null : value;
 

@@ -58,15 +58,15 @@ public sealed class ReleaseTests : IDisposable
     }
 
     [Fact]
-    public void NotifiesWhenTheCommandIsWrong()
+    public void DoesNotNotifyForAWrongCommand()
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
 
         var code = ReleaseRunner.Run(["nonsense"], output, error, notices.Add, project.Host());
 
-        Assert.NotEqual(0, code);
-        Assert.StartsWith("The release failed: ", Assert.Single(notices), StringComparison.Ordinal);
+        Assert.Equal(NprCli.UsageError, code);
+        Assert.Empty(notices);
     }
 
     public void Dispose() => project.Dispose();

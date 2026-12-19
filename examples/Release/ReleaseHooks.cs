@@ -32,8 +32,9 @@ public static class ExampleHooks
     });
 
     /// <summary>
-    /// Tells the team when the release is verified on nuget.org.
+    /// Tells the team when the release succeeds, after it is verified on nuget.org, or when it fails.
     /// </summary>
-    public static ReleaseHooks WithSuccessNotice(this ReleaseHooks hooks, Action<string> notify) => hooks.After(ReleaseStep.Verify, context =>
-        notify($"Released {string.Join(", ", context.Packages!.Packages.Select(package => $"{package.Id} {package.Version}"))}."));
+    public static ReleaseHooks WithNotices(this ReleaseHooks hooks, Action<string> notify) => hooks
+        .OnSuccess(result => notify($"Released {string.Join(", ", result.Packages.Where(package => package.FileName.EndsWith(".nupkg", StringComparison.Ordinal)).Select(package => $"{package.Id} {result.Version}"))}."))
+        .OnFailure(error => notify($"The release failed: {error.Message}"));
 }

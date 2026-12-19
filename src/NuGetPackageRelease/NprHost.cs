@@ -27,6 +27,14 @@ public sealed record NprHost
 
     private static readonly HttpClient SharedHttp = new();
 
+    // Downloads follow redirects themselves, so that a token never reaches signed storage and every hop stays on HTTPS.
+    private static readonly HttpClient SharedDownloadHttp = new(new SocketsHttpHandler { AllowAutoRedirect = false });
+
+    /// <summary>
+    /// The HTTP client for downloads: <see cref="Http"/>, or for the shared default a client that does not follow redirects by itself.
+    /// </summary>
+    internal HttpClient DownloadHttp => ReferenceEquals(Http, SharedHttp) ? SharedDownloadHttp : Http;
+
     /// <summary>
     /// The nuget.org push source.
     /// </summary>

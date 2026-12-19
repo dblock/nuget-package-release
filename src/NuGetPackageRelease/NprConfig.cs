@@ -137,6 +137,11 @@ public sealed record NprConfig
     public IReadOnlyList<string> Assets { get; init; } = [];
 
     /// <summary>
+    /// Files to download after the release commit and before packing, from the current workflow run, this repository's releases, or the web.
+    /// </summary>
+    public IReadOnlyList<DownloadEntry> Download { get; init; } = [];
+
+    /// <summary>
     /// The command of a project that runs npr with its own hooks, or null to run npr itself. npr appends its own arguments.
     /// </summary>
     public IReadOnlyList<string>? Runner { get; init; }
@@ -241,6 +246,7 @@ public sealed record NprConfig
                     "assets-command" => config with { AssetsCommand = Command(value, setting) },
                     "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
                     "assets" => config with { Assets = AssetPatterns(value, setting) },
+                    "download" => config with { Download = Downloads(value, setting) },
                     "github-release" => config with { GitHubRelease = Boolean(value, setting) },
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },
@@ -314,9 +320,9 @@ public sealed record NprConfig
             throw new ReleaseException($"{name} sets \"{(AssetsCommand is not null ? "assets-command" : "artifact-check-command")}\" without \"assets\".");
         }
 
-        if (Assets.Count > 0 && AssetsCommand is null)
+        if (Assets.Count > 0 && AssetsCommand is null && Download.Count == 0)
         {
-            throw new ReleaseException($"{name} sets \"assets\" without \"assets-command\", which builds them.");
+            throw new ReleaseException($"{name} sets \"assets\" without \"assets-command\" or \"download\", which provide them.");
         }
 
         if (Assets.Count > 0 && ArtifactCheckCommand is null)
@@ -384,6 +390,11 @@ public sealed record NprConfig
 
         return patterns;
     }
+
+    private static IReadOnlyList<DownloadEntry> Downloads(JsonElement value, string setting) =>
+        value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0
+            ? [.. value.EnumerateArray().Select((item, index) => DownloadEntry.Parse(item, $"{setting} item {index + 1}"))]
+            : throw new ReleaseException($"{setting} must be a non-empty array of downloads, such as [{{\"artifact\": \"binary-*\", \"into\": \"artifacts/downloads\"}}].");
 
     private static string RemoteName(string value, string setting) =>
         value.StartsWith('-') || value.Any(char.IsWhiteSpace)

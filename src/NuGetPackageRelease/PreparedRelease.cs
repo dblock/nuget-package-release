@@ -40,18 +40,23 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
     public const string AssetsDirectory = "assets";
 
     /// <summary>
+    /// The prerelease channel of a channel prerelease, whose release commit is on no branch, or null for a release of the version file.
+    /// </summary>
+    public string? Channel { get; init; }
+
+    /// <summary>
     /// Every file that the release artifact must hold: the listed files and the manifest.
     /// </summary>
     public IEnumerable<string> Paths => Files.Select(file => file.Path).Append(FileName);
 
-    internal static PreparedRelease Write(string artifacts, ReleaseVersion version, string tag, string commit, string branch, PackedPackages packages, ReleaseAssets? assets)
+    internal static PreparedRelease Write(string artifacts, ReleaseVersion version, string tag, string commit, string branch, string? channel, PackedPackages packages, ReleaseAssets? assets)
     {
         var files = packages.All.Select(package => package.Path)
             .Concat(assets?.Paths ?? [])
             .Append(Path.Combine(artifacts, ReleaseAssets.Bundle))
             .Select(path => Describe(artifacts, path))
             .ToList();
-        var prepared = new PreparedRelease(version, tag, commit, branch, assets is null ? null : Relative(artifacts, assets.Inventory), files);
+        var prepared = new PreparedRelease(version, tag, commit, branch, assets is null ? null : Relative(artifacts, assets.Inventory), files) { Channel = channel };
         File.WriteAllBytes(Path.Combine(artifacts, FileName), prepared.Json());
         return prepared;
     }
@@ -85,7 +90,10 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
                 root.GetProperty("commit").GetString()!,
                 root.GetProperty("branch").GetString()!,
                 inventory,
-                files);
+                files)
+            {
+                Channel = root.TryGetProperty("channel", out var channel) && channel.ValueKind == JsonValueKind.String ? channel.GetString() : null,
+            };
             prepared.CheckPaths();
             return prepared;
         }
@@ -176,6 +184,11 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
             writer.WriteString("tag", Tag);
             writer.WriteString("commit", Commit);
             writer.WriteString("branch", Branch);
+            if (Channel is not null)
+            {
+                writer.WriteString("channel", Channel);
+            }
+
             if (Inventory is not null)
             {
                 writer.WriteString("inventory", Inventory);

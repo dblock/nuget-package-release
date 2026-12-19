@@ -144,6 +144,11 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
     /// The release assets and the inventory that lists them, or empty without assets.
     /// </summary>
     public IReadOnlyList<ReleaseAsset> Assets { get; init; } = [];
+
+    /// <summary>
+    /// The prerelease channel of a channel prerelease, or null for a release of the version file.
+    /// </summary>
+    public string? PrereleaseChannel { get; init; }
 }
 
 /// <summary>
@@ -279,6 +284,12 @@ public sealed record ReleaseOptions
     public string? DefaultBranch { get; init; }
 
     /// <summary>
+    /// The prerelease channel, such as <c>next</c>, to release a channel prerelease of the checked-out commit instead of the version file, or null. It must be one of the <c>channels</c> of the configuration.
+    /// A channel prerelease is <c>X.Y.Z-channel.N</c>, where <c>X.Y.Z</c> is the next stable version and <c>N</c> follows the highest tag of the channel on the remote. Its release commit is on no branch, and only its tag is pushed.
+    /// </summary>
+    public string? PrereleaseChannel { get; init; }
+
+    /// <summary>
     /// The nuget.org client.
     /// </summary>
     public required NuGetClient NuGet { get; init; }
@@ -372,6 +383,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private PackedPackages? packages;
     private ReleaseAssets? assets;
     private List<ReleaseAsset> attested = [];
+
+    // A long history lists only the newest commits in the notes of a channel prerelease.
+    private const int MaximumNoteCommits = 50;
 
     private NprConfig Config => options.Config;
 
@@ -470,6 +484,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                     ["NPR_STATUS"] = "failure",
                     ["NPR_RELEASE_VERSION"] = version?.ToString() ?? string.Empty,
                     ["NPR_NEXT_VERSION"] = next?.ToString() ?? string.Empty,
+                    ["NPR_CHANNEL"] = options.PrereleaseChannel ?? string.Empty,
                     ["NPR_ERROR"] = error.Message,
                 });
             }
@@ -512,11 +527,18 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         var remote = Config.Remote;
+        var channel = CheckChannel();
         var versionFile = VersionFile.Find(root, Config.VersionFile);
-        var guard = Guard(root, remote, versionFile);
+        var guard = channel is null ? Guard(root, remote, versionFile) : ChannelGuard(remote, versionFile, channel, checkout: true);
         version = guard.Version;
-        next = Config.NextVersion.After(version);
+        next = channel is null ? Config.NextVersion.After(version) : null;
         var tag = $"v{version}";
+
+        // A channel release commit is on no branch, so neither a hook nor the release commit moves one.
+        if (channel is not null)
+        {
+            git.Detach();
+        }
 
         GuardStep(root);
         Step(ReleaseStep.Validate, () =>
@@ -539,14 +561,14 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Step(ReleaseStep.Prepare, () =>
             {
                 // Notes are generated from the commit the release starts from, before any file changes.
-                generated = Generate(guard.Source, tag);
-                notes = Prepare(root, versionFile) ?? generated ?? notes;
+                generated = channel is null ? Generate(guard.Source, tag) : ChannelNotes(guard.Source, tag, channel, guard.Previous);
+                notes = (channel is null ? Prepare(root, versionFile) : PrepareChannel(root, versionFile)) ?? generated ?? notes;
             }, editable: true);
             Step(ReleaseStep.Commit, () => commit = git.CommitAll($"Release {version}."));
         }
         else
         {
-            notes = Retained(tag) ?? Notes(root) ?? notes;
+            notes = (channel is null ? Retained(tag) ?? Notes(root) : ChannelRetained(tag)) ?? notes;
             options.Progress($"Reusing the release commit {commit} of {tag}.");
         }
 
@@ -582,10 +604,17 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 git.Tag(tag, generated is null ? $"Release {version}.\n" : $"Release {version}.\n\n{generated}\n");
             }
 
-            git.Bundle(Path.Combine(artifacts, ReleaseAssets.Bundle), guard.Branch, tag);
+            if (channel is null)
+            {
+                git.Bundle(Path.Combine(artifacts, ReleaseAssets.Bundle), guard.Branch, tag);
+            }
+            else
+            {
+                git.Bundle(Path.Combine(artifacts, ReleaseAssets.Bundle), tag);
+            }
 
             // The manifest lets the publish phase check that it publishes exactly these files.
-            PreparedRelease.Write(artifacts, version, tag, commit!, guard.Branch, packages!, assets);
+            PreparedRelease.Write(artifacts, version, tag, commit!, guard.Branch, channel, packages!, assets);
         });
 
         if (mode != ReleaseMode.Release)
@@ -604,17 +633,23 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw new ReleaseException("The publish phase in GitHub Actions needs the --artifact-id of the uploaded release artifact, so nothing is published. Check that the upload step succeeded.");
         }
 
+        var channel = CheckChannel();
         var versionFile = VersionFile.Find(root, Config.VersionFile);
-        var guard = Guard(root, Config.Remote, versionFile);
+        var guard = channel is null ? Guard(root, Config.Remote, versionFile) : ChannelGuard(Config.Remote, versionFile, channel, checkout: false);
         version = guard.Version;
-        next = Config.NextVersion.After(version);
+        next = channel is null ? Config.NextVersion.After(version) : null;
         var tag = $"v{version}";
-        if (guard.ReleaseCommit is not { } commit)
+        if (guard.ReleaseCommit is not { } commit || commit != git.Commit("HEAD"))
         {
             throw new ReleaseException($"The tag {tag} is not at HEAD. Run npr release --phase prepare in this checkout first.");
         }
 
         var prepared = PreparedRelease.Read(artifacts);
+        if (prepared.Channel != channel)
+        {
+            throw new ReleaseException($"The artifact directory {artifacts} was prepared {(prepared.Channel is null ? "without a channel" : $"for the channel {prepared.Channel}")}, so publish it {(prepared.Channel is null ? "without the channel" : $"with --release-version {prepared.Channel}")}.");
+        }
+
         if (prepared.Version != version || prepared.Tag != tag || prepared.Commit != commit || prepared.Branch != guard.Branch)
         {
             throw new ReleaseException($"The artifact directory {artifacts} has {prepared.Tag} at {prepared.Commit} on {prepared.Branch}, not {tag} at {commit} on {guard.Branch}.");
@@ -642,16 +677,34 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         options.Progress($"Publishing the prepared {tag} without packing again.");
-        var notes = Retained(tag) ?? Notes(root) ?? $"Release {version}.";
+        var notes = (channel is null ? Retained(tag) ?? Notes(root) : ChannelRetained(tag)) ?? $"Release {version}.";
         return Complete(root, artifacts, versionFile.RelativePath, guard.Branch, guard.Latest, tag, commit, notes);
     }
 
     private ReleaseResult Complete(string root, string artifacts, string versionPath, string branch, bool latest, string tag, string commit, string notes)
     {
         var remote = Config.Remote;
-        var outcomes = packages!.All.ToDictionary(package => package.Path, package => "pending");
-        Step(ReleaseStep.Publish, () => Publish(Path.Combine(artifacts, "published"), outcomes));
-        Step(ReleaseStep.Push, () => Push(remote, branch, tag, commit));
+        var channel = options.PrereleaseChannel;
+
+        // A channel prerelease is published only on GitHub.
+        var publishes = channel is null;
+        var outcomes = packages!.All.ToDictionary(package => package.Path, package => publishes ? "pending" : "skipped");
+        if (publishes)
+        {
+            Step(ReleaseStep.Publish, () => Publish(Path.Combine(artifacts, "published"), outcomes));
+        }
+
+        Step(ReleaseStep.Push, () =>
+        {
+            if (channel is null)
+            {
+                Push(remote, branch, tag, commit);
+            }
+            else
+            {
+                PushChannel(remote, tag, commit);
+            }
+        });
         if (options.GitHub is { } github && Config.GitHubRelease)
         {
             Step(ReleaseStep.Host, () =>
@@ -671,7 +724,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         var (status, attempts) = (VerificationStatus.Pending, 0);
-        Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
+        if (publishes)
+        {
+            Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
+        }
+
         return Result(tag, commit, outcomes, developmentCommit, status, attempts);
     }
 
@@ -687,8 +744,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var remote = Config.Remote;
+        var channel = CheckChannel();
         var versionFile = VersionFile.Find(root, Config.VersionFile);
-        var guard = Guard(root, remote, versionFile);
+        var guard = channel is null ? Guard(root, remote, versionFile) : ChannelGuard(remote, versionFile, channel, checkout: false);
         version = guard.Version;
         var tag = $"v{version}";
         var checks = new List<string>();
@@ -715,18 +773,34 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             // A preflight runs no hooks, so it checks the download directories and the references without the Guard step.
             FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
             CheckReferences(root);
-            return $"{guard.Branch} is clean and at the tip of {remote}/{guard.Branch}, and {tag} is not taken." + (Config.Download.Count > 0 ? " The download directories are ignored by Git and empty." : string.Empty);
+            var state = channel is null ? $"{guard.Branch} is clean and at the tip of {remote}/{guard.Branch}, and {tag} is not taken."
+                : guard.ReleaseCommit is null ? $"The checkout is clean and on {remote}/{guard.Branch}, and the next prerelease of the {channel} channel is {tag}."
+                : $"The checkout is clean and on {remote}/{guard.Branch}.";
+            return state + (Config.Download.Count > 0 ? " The download directories are ignored by Git and empty." : string.Empty);
         });
-        Check(() => guard.ReleaseCommit is not null ? $"{tag} is already at HEAD, so a release reuses its commit."
+        Check(() => guard.ReleaseCommit is not null ? $"{tag} {(channel is null ? "is already at HEAD" : "was already released from HEAD")}, so a release reuses its commit."
+            : channel is not null ? "A channel prerelease leaves the changelog unchanged."
             : options.ReleaseNotes is not null ? "GitHub generates the release notes when the release runs."
             : Notes(root) is null ? "There is no changelog to release."
             : $"The changelog has notes for {version}.");
         Check(() =>
         {
+            if (channel is not null && guard.ReleaseCommit is { } released && git.RemoteTag(remote, tag) == released)
+            {
+                return $"{remote} already has {tag}, so a release pushes nothing.";
+            }
+
+            if (channel is not null)
+            {
+                git.PushTagDryRun(remote, tag);
+                return $"{remote} would accept pushing {tag}.";
+            }
+
             git.PushDryRun(remote, guard.Branch, tag);
             return $"{remote} would accept pushing {guard.Branch} and {tag}.";
         });
-        Check(() => options.CredentialsCheck is { } credentials ? credentials() : "Skipped the nuget.org credentials, because no check is configured.");
+        Check(() => channel is not null ? "A channel prerelease publishes nothing to nuget.org, so it needs no nuget.org credentials."
+            : options.CredentialsCheck is { } credentials ? credentials() : "Skipped the nuget.org credentials, because no check is configured.");
         Check(() =>
         {
             if (options.Rulesets is not { } github)
@@ -734,7 +808,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 return $"Skipped the GitHub rulesets, because {remote} is not on GitHub.";
             }
 
-            var (blockers, warnings) = GitHubRules.Check(github, guard.Branch, tag);
+            if (channel is not null && guard.ReleaseCommit is not null)
+            {
+                return $"Skipped the GitHub rulesets, because {tag} already exists.";
+            }
+
+            var (blockers, warnings) = GitHubRules.Check(github, channel is null ? guard.Branch : null, tag);
             failures.AddRange(blockers);
             foreach (var problem in blockers)
             {
@@ -747,7 +826,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 options.Progress(warning);
             }
 
-            return blockers.Count == 0 ? $"No ruleset of {github.Repository} blocks pushing {guard.Branch} or creating {tag}." : null;
+            return blockers.Count == 0 ? $"No ruleset of {github.Repository} blocks {(channel is null ? $"pushing {guard.Branch} or " : string.Empty)}creating {tag}." : null;
         });
 
         if (failures.Count > 0)
@@ -827,7 +906,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
     }
 
-    private (string Branch, bool Latest, ReleaseVersion Version, string Source, string? ReleaseCommit) Guard(string root, string remote, VersionFile versionFile)
+    private GuardResult Guard(string root, string remote, VersionFile versionFile)
     {
         var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
             ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {NprConfig.FileName}.");
@@ -874,7 +953,249 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         // A release from another branch patches an older line, so it must not replace the latest GitHub Release.
-        return (branch, branch == defaultBranch, released, head, localTag);
+        return new(branch, branch == defaultBranch, released, head, localTag, null);
+    }
+
+    // A channel release needs the configured channel, and its version comes from the channel, never from an option.
+    private string? CheckChannel()
+    {
+        if (options.PrereleaseChannel is not { } channel)
+        {
+            return null;
+        }
+
+        if (!Config.Channels.ContainsKey(channel))
+        {
+            throw new ReleaseException(Config.Channels.Count == 0
+                ? $"{NprConfig.FileName} declares no channels, so npr releases no {channel} prereleases. Add \"channels\": {{\"{channel}\": {{}}}} to opt in."
+                : $"{NprConfig.FileName} declares no channel {channel}. The declared channels are {string.Join(", ", Config.Channels.Keys.Order(StringComparer.Ordinal))}.");
+        }
+
+        return options.Version is null
+            ? channel
+            : throw new ReleaseException($"A {channel} prerelease chooses its own version, so it takes no release version.");
+    }
+
+    // A channel prerelease builds a commit of the release branch, and never pushes to a branch.
+    private GuardResult ChannelGuard(string remote, VersionFile versionFile, string channel, bool checkout)
+    {
+        var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
+            ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {NprConfig.FileName}.");
+
+        // A workflow checks out the commit that CI tested, with a detached HEAD, which must be on the default branch.
+        var current = git.CurrentBranch();
+        if (current is not null && (Config.Branches is { } branches ? !branches.Contains(current, StringComparer.Ordinal) : current != defaultBranch))
+        {
+            throw new ReleaseException($"Channel prereleases run on {(Config.Branches is { } list ? $"the branches {string.Join(", ", list)}" : $"the default branch {defaultBranch}")}, not on {current}.");
+        }
+
+        if (current is null && Config.Branches is { } listed && !listed.Contains(defaultBranch, StringComparer.Ordinal))
+        {
+            throw new ReleaseException($"Channel prereleases run on the branches {string.Join(", ", listed)}, and a detached HEAD builds the default branch {defaultBranch}, which is not listed.");
+        }
+
+        var branch = current ?? defaultBranch;
+        git.RequireClean();
+        var head = git.Commit("HEAD")!;
+        var remoteTip = git.RemoteBranch(remote, branch) ?? throw new ReleaseException($"{remote} has no branch {branch}.");
+        git.Fetch(remote, branch);
+
+        // The release commit of a prepare phase in this checkout is HEAD, with its tag, and the commit it was built from is its parent.
+        var prepared = git.TagsAt(head, "v*").FirstOrDefault(tag => PrereleaseChannel.Parse(tag, channel) is not null);
+        var source = prepared is null ? head : git.Commit($"{head}^") ?? head;
+        if (!git.IsAncestor(source, remoteTip))
+        {
+            throw new ReleaseException($"{source} is not on {remote}/{branch}. A channel prerelease releases only commits that {branch} already has.");
+        }
+
+        var tags = git.RemoteTags(remote, "v*");
+        var channelTags = tags.Select(tag => (tag.Key, Commit: tag.Value, Parsed: PrereleaseChannel.Parse(tag.Key, channel)))
+            .Where(tag => tag.Parsed is not null)
+            .Select(tag => (Tag: tag.Key, tag.Commit, tag.Parsed!.Value.Stable, tag.Parsed!.Value.Number))
+            .ToList();
+        if (prepared is not null)
+        {
+            var preparedVersion = ReleaseVersion.Parse(prepared[1..]);
+            if (versionFile.Version != preparedVersion)
+            {
+                throw new ReleaseException($"The tag {prepared} is at HEAD, but {versionFile.RelativePath} has version {versionFile.Version}.");
+            }
+
+            if (tags.TryGetValue(prepared, out var taken) && taken != head)
+            {
+                throw new ReleaseException(Taken(prepared, remote, taken));
+            }
+
+            return new(branch, false, preparedVersion, source, head, Previous(channelTags.Select(tag => tag.Tag), preparedVersion, source));
+        }
+
+        var stable = ChannelBase(versionFile, source);
+        var line = channelTags.Where(tag => tag.Stable == stable).OrderByDescending(tag => tag.Number).ToList();
+        var newest = channelTags.OrderByDescending(tag => tag.Stable).ThenByDescending(tag => tag.Number).Take(1).ToList();
+
+        // A rerun after the tag was pushed finds the tag of a release commit that was built from the same commit, and reconciles that release.
+        git.FetchTagCommits(remote, line.Concat(newest).Select(tag => tag.Tag).Distinct(StringComparer.Ordinal));
+        var parents = git.Parents(line.Concat(newest).Select(tag => tag.Commit));
+        foreach (var tag in line.Where(tag => parents.GetValueOrDefault(tag.Commit) == source))
+        {
+            var reused = PrereleaseChannel.Version(stable, channel, tag.Number);
+            if (checkout)
+            {
+                if (git.LocalTag(tag.Tag) is null)
+                {
+                    git.FetchTag(remote, tag.Tag);
+                }
+
+                if (git.LocalTag(tag.Tag) != tag.Commit)
+                {
+                    throw new ReleaseException($"The local tag {tag.Tag} is not the tag on {remote}. Delete it with git tag -d {tag.Tag}.");
+                }
+
+                git.Detach(tag.Commit);
+                options.Progress($"{remote} already has {tag.Tag}, which a previous run released from {source}, so this run reconciles it.");
+            }
+
+            return new(branch, false, reused, source, tag.Commit, Previous(channelTags.Select(tag => tag.Tag), reused, source));
+        }
+
+        if (tags.ContainsKey($"v{stable}") || git.LocalTag($"v{stable}") is not null)
+        {
+            throw new ReleaseException($"v{stable} is already released, and its prereleases would sort before it. Set {versionFile.RelativePath} to the next version.");
+        }
+
+        // The highest channel version must be the newest build, so a late run of an older commit does not take a higher one.
+        if (newest.Count > 0 && parents.GetValueOrDefault(newest[0].Commit) is { } built && !git.IsAncestor(built, source))
+        {
+            throw new ReleaseException($"{newest[0].Tag} was built from {built}, which {source} does not contain, so a prerelease of {source} would be numbered after newer code. Release a newer commit.");
+        }
+
+        var created = PrereleaseChannel.Version(stable, channel, line.Count == 0 ? 1 : line[0].Number + 1);
+        if (git.LocalTag($"v{created}") is not null)
+        {
+            throw new ReleaseException($"The local tag v{created} is not on {remote}. Delete it with git tag -d v{created}.");
+        }
+
+        return new(branch, false, created, source, null, Previous(channelTags.Select(tag => tag.Tag), created, source));
+    }
+
+    // The next stable version: the version file, or the version that the commits choose in the semantic workflow.
+    private ReleaseVersion ChannelBase(VersionFile versionFile, string source)
+    {
+        var current = versionFile.Version;
+        if (current.IsPrerelease)
+        {
+            throw new ReleaseException($"A channel prerelease needs a stable version in {versionFile.RelativePath}, not {current}.");
+        }
+
+        if (Config.Workflow != ReleaseWorkflow.Semantic)
+        {
+            return current;
+        }
+
+        git.RequireFullHistory();
+        if (git.LatestReleaseTag(source) is not { } previous)
+        {
+            return current;
+        }
+
+        // Commits without a feature or a fix still build, as prereleases of the next patch version.
+        var previousVersion = ReleaseVersion.Parse(previous[1..]);
+        return ConventionalCommits.Next(previousVersion, git.CommitsSince(previous, source)) ?? previousVersion.NextPatch;
+    }
+
+    // The previous tag of any kind: the highest channel tag before this version, or the highest stable tag, whichever is higher.
+    private string? Previous(IEnumerable<string> channelTags, ReleaseVersion created, string source) =>
+        channelTags.Append(git.LatestReleaseTag(source))
+            .OfType<string>()
+            .Select(tag => (Tag: tag, Version: ReleaseVersion.Parse(tag[1..])))
+            .Where(tag => tag.Version < created)
+            .OrderByDescending(tag => tag.Version)
+            .Select(tag => tag.Tag)
+            .FirstOrDefault();
+
+    // Only the version file and the version references change: the changelog and the release references describe stable releases.
+    private string? PrepareChannel(string root, VersionFile versionFile)
+    {
+        File.WriteAllText(versionFile.Path, versionFile.WithVersion(version));
+        foreach (var reference in Config.VersionReferences)
+        {
+            reference.Apply(root, version, "version-references");
+        }
+
+        return null;
+    }
+
+    // The notes of a channel prerelease come from the provider, or else list the commits since the last stable release.
+    private string ChannelNotes(string source, string tag, string channel, string? previous)
+    {
+        string notes;
+        if (options.ReleaseNotes is { } provider)
+        {
+            notes = provider.Generate(new ReleaseNotesRequest(version, tag, source, previous));
+        }
+        else
+        {
+            var stable = git.LatestReleaseTag(source);
+            var commits = git.CommitsSince(stable, source);
+            var lines = commits.AsEnumerable().Reverse().Take(MaximumNoteCommits)
+                .Select(commit => $"- {commit.Message.Split('\n')[0].Trim()} ({commit.Id[..Math.Min(7, commit.Id.Length)]})")
+                .ToList();
+            if (commits.Count > MaximumNoteCommits)
+            {
+                lines.Add($"- And {commits.Count - MaximumNoteCommits} more.");
+            }
+
+            notes = lines.Count == 0
+                ? $"A {channel} prerelease of {source}."
+                : $"A {channel} prerelease of {source}, with the commits since {stable ?? "the first commit"}:\n\n{string.Join("\n", lines)}";
+        }
+
+        if (!Changelog.HasNotes(notes))
+        {
+            throw new ReleaseException($"The generated release notes of {tag} are empty.");
+        }
+
+        options.Progress($"Generated the release notes of {tag}.");
+        return notes;
+    }
+
+    // A channel release always keeps its notes in its tag.
+    private string? ChannelRetained(string tag)
+    {
+        var message = git.TagMessage(tag) ?? string.Empty;
+        var subject = $"Release {version}.\n\n";
+        var retained = message.StartsWith(subject, StringComparison.Ordinal) ? message[subject.Length..] : string.Empty;
+        retained = retained.EndsWith('\n') ? retained[..^1] : retained;
+        return retained.Length > 0 ? retained : null;
+    }
+
+    private static string Taken(string tag, string remote, string other) => $"The tag {tag} appeared on {remote} at {other} while this release ran, so another channel prerelease took its number. Run the release again, and keep channel prereleases in one concurrency group.";
+
+    // Each build gets a new tag. A tag that another run pushed meanwhile stops this one, and a rerun finds its own tag there.
+    private void PushChannel(string remote, string tag, string commit)
+    {
+        var remoteTag = git.RemoteTag(remote, tag);
+        if (remoteTag == commit)
+        {
+            options.Progress($"{remote} already has {tag}.");
+            return;
+        }
+
+        if (remoteTag is not null)
+        {
+            throw new ReleaseException(Taken(tag, remote, remoteTag));
+        }
+
+        try
+        {
+            git.PushTag(remote, tag);
+        }
+        catch (ReleaseException exception) when (git.RemoteTag(remote, tag) is { } other && other != commit)
+        {
+            throw new ReleaseException(Taken(tag, remote, other), exception);
+        }
+
+        options.Progress($"Pushed {tag} to {remote}, without pushing a branch.");
     }
 
     // A rerun on a release commit keeps its version. Otherwise the commits since the last release tag choose it, unless a version is given.
@@ -1102,6 +1423,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     {
         ["NPR_RELEASE_VERSION"] = version.ToString(),
         ["NPR_NEXT_VERSION"] = next?.ToString() ?? string.Empty,
+        ["NPR_CHANNEL"] = options.PrereleaseChannel ?? string.Empty,
     };
 
     private ReleaseResult Result(string tag, string commit, Dictionary<string, string> outcomes, string? developmentCommit, VerificationStatus status, int attempts) =>
@@ -1110,6 +1432,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Assets = assets is null ? [] : [.. assets.Files, new ReleaseAsset(Path.GetFileName(assets.Inventory), new FileInfo(assets.Inventory).Length, assets.InventorySha256)],
             Attestation = attested.Count > 0 ? options.Attestation : null,
             AttestedFiles = attested,
+            PrereleaseChannel = options.PrereleaseChannel,
         };
 
     // Git reports real paths, so this also catches a path that reaches the repository through a symbolic link.
@@ -1130,4 +1453,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var relative = Path.GetRelativePath(root, path);
         return relative == "." || (!relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative));
     }
+
+    // What the guard found: the branch, whether the release may become the latest, the version, the commit the release starts from, the release commit when it exists, and the previous tag of a channel prerelease.
+    private sealed record GuardResult(string Branch, bool Latest, ReleaseVersion Version, string Source, string? ReleaseCommit, string? Previous);
 }

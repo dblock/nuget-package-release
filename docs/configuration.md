@@ -28,6 +28,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `version-references` | none | Other files that hold the package version. See [Version References](#version-references). |
 | `release-references` | none | Files that point at the latest release, such as an install command. See [Version References](#version-references). |
 | `workflow` | `numeric` | `numeric` releases the version file, and `semantic` chooses the version from commit messages. See [Semantic Releases](#semantic-releases). |
+| `channels` | none | Channels, such as `{"next": {}}`, that release a prerelease of every passing build. See [Prerelease Channels](#prerelease-channels). |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. After a [prerelease](#prereleases), `patch` is the next prerelease. |
 | `github-release` | `true` | Whether to create a GitHub Release. |
 | `remote` | `origin` | The Git remote. |
@@ -147,9 +148,10 @@ The globs match paths inside the package, with forward slashes, decoded and case
 | `NPR_STATUS` | `success` | `failure` |
 | `NPR_RELEASE_VERSION` | The released version. | The version, or empty when the release failed before it was known. |
 | `NPR_NEXT_VERSION` | The next development version, or empty. | The same. |
+| `NPR_CHANNEL` | The [channel](#prerelease-channels) of a channel prerelease, or empty. | The same. |
 | `NPR_TAG` | The tag. | Not set. |
 | `NPR_RELEASE_COMMIT` | The release commit. | Not set. |
-| `NPR_VERIFICATION` | `verified` or `not-visible`. | Not set. |
+| `NPR_VERIFICATION` | `verified` or `not-visible`, or `pending` for a channel prerelease that publishes nothing to nuget.org. | Not set. |
 | `NPR_ERROR` | Not set. | The error of the release. |
 
 The success command runs after the last step, when the release is complete. When it fails, npr reports that the release succeeded but the command failed, and exits with 1 without a JSON result. A rerun then reconciles the release and runs the callbacks again. When the failure command fails, npr reports it, keeps the error of the release, and exits with 1.
@@ -210,6 +212,72 @@ A version with a SemVer prerelease, such as `1.2.0-rc.1` or `1.2.0-beta`, releas
 - To release the final version, set the version file to `1.2.0` and rename the `## 1.2.0-rc.2 (Next)` heading to `## 1.2.0 (Next)`. A release of `1.2.0` dates whatever `(Next)` heading is pending, so the rename is only for readers until then.
 - The highest stable `vX.Y.Z` tag stays the base for [GitHub Release Notes](#github-release-notes), so the notes of a prerelease cover everything since the last stable release.
 - The [semantic workflow](#semantic-releases) releases only stable versions. It fails when the version file or the given version is a prerelease, and `npr.json` may not set a prerelease `next-version` with it.
+
+## Prerelease Channels
+
+A channel releases a prerelease from each passing CI build of the default branch, through the same reusable workflow as a release. Declare it in `channels`, by a name of lowercase letters, digits, and hyphens that starts with a letter and is not `major`, `minor`, or `patch`:
+
+```json
+{ "channels": { "next": {} } }
+```
+
+The declaration alone changes nothing. A run releases a channel prerelease when its version is the name of the channel, with `--release-version next` or `version: next` in the workflow. An undeclared name fails and lists the declared channels.
+
+- The version is the next stable version, followed by the channel and a build number, such as `1.2.0-next.14`. The tag is `v1.2.0-next.14`.
+- The next stable version is the version file. In the [semantic workflow](#semantic-releases), it is the version that the commits since the last release choose, or the next patch version when no commit is a feature or a fix.
+- The number is one more than the highest `v1.2.0-next.N` tag on the remote, starting at 1. Tags of other channels, manual prereleases, and stable tags do not count.
+- The version file must hold a stable version that is not released yet, since `1.2.0-next.1` sorts before `1.2.0`.
+- npr builds the checked-out commit, which must be on the default branch, or on a listed [maintenance branch](#maintenance-branches) when that branch is checked out. A detached HEAD, as when the workflow checks out the commit that CI tested, must be on the default branch. A commit older than the newest build of the channel is refused, so a higher version always means newer code.
+- npr detaches HEAD, sets the version file and the [version references](#version-references) to the channel version, commits, and tags that commit. It pushes only the tag, so nothing is committed to a branch. The changelog and the release references stay unchanged.
+- The GitHub Release is a prerelease that never becomes the latest. It has the packages and the [release assets](#release-assets).
+- GitHub generates the notes from the previous tag of the channel, or the last stable tag when that is higher, also when no pull request was merged. A remote that is not on GitHub gets notes that list the commits since the last stable tag. The notes are kept in the tag.
+- Nothing is published to nuget.org. The publish, verify, and next steps do not run, so neither do their hooks. The packages have the outcome `skipped`, and verification stays `pending`.
+- [Callbacks](#callbacks) and hooks run as for a release, with the channel in `NPR_CHANNEL`.
+- Each build gets a new tag, and npr never moves one. When another run pushes the same tag first, the release fails and asks to run again.
+- A rerun of a build whose tag is already on the remote finds that tag, because its release commit was built from the same commit. It reconciles the release like a rerun of a release: it reuses matching assets and never replaces a differing release asset.
+
+For example, this workflow releases a `next` prerelease after each successful run of the `Test` workflow for a push to the default branch. The reusable workflow checks out the commit that the `Test` run tested, not the newest commit.
+
+```yaml
+name: Next
+
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: next-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  next:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.2.0
+    with:
+      tool-ref: v0.2.0
+      version: next
+```
+
+The concurrency group runs one build at a time. GitHub keeps only the newest pending run of a group and cancels older pending ones, so a burst of pushes may skip builds in between, and the next build includes their commits.
+
+The release job runs in the `release` environment, so its deployment branches must include the default branch, as for a release. Required reviewers of that environment would hold every build. The token needs `contents: write` to push the tag and create the GitHub Release, and `actions: read` to download the release artifact again before publishing.
+
+### Using Prerelease Builds
+
+Each channel build is a GitHub prerelease with the packages attached. GitHub's latest release, `/releases/latest`, skips prereleases. Find the newest build of the channel with `gh`, download its packages into a folder, and add that folder as a package source:
+
+```sh
+tag=$(gh release list --repo example/widget --json tagName --jq '[.[] | select(.tagName | test("-next\\.[0-9]+$"))][0].tagName')
+gh release download "$tag" --repo example/widget --pattern '*.nupkg' --dir packages
+dotnet nuget add source "$PWD/packages" --name widget-next
+dotnet add package Example.Widget --version "${tag#v}"
+```
 
 ## Maintenance Branches
 

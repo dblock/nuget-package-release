@@ -1,0 +1,739 @@
+using System.Text.Json;
+
+namespace NuGetPackageRelease.Tests;
+
+/// <summary>
+/// Channel prereleases, such as <c>1.2.3-next.4</c>: built from a commit of the default branch, tagged on a release commit that is on no branch, published only as a GitHub prerelease, and never committed back.
+/// </summary>
+public sealed class PrereleaseChannelTests : IDisposable
+{
+    private static readonly NprConfig Channel = new() { Validation = [], Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() } };
+
+    private readonly ReleaseFixture fixture = new();
+
+    [Theory]
+    [InlineData("next", true)]
+    [InlineData("nightly-2", true)]
+    [InlineData("a", true)]
+    [InlineData("Next", false)]
+    [InlineData("2next", false)]
+    [InlineData("-next", false)]
+    [InlineData("next.1", false)]
+    [InlineData("next_1", false)]
+    [InlineData("major", false)]
+    [InlineData("minor", false)]
+    [InlineData("patch", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void ChecksChannelNames(string? name, bool valid) => Assert.Equal(valid, PrereleaseChannel.IsValidName(name));
+
+    [Fact]
+    public void BuildsChannelVersions()
+    {
+        Assert.Equal("0.2.0-next.14", PrereleaseChannel.Version(ReleaseVersion.Parse("0.2.0"), "next", 14).ToString());
+        Assert.Equal("A channel prerelease needs a stable base version, not 0.2.0-rc.1.", Assert.Throws<ReleaseException>(() => PrereleaseChannel.Version(ReleaseVersion.Parse("0.2.0-rc.1"), "next", 1)).Message);
+        Assert.Equal("The prerelease channel \"Next\" must be lowercase letters, digits, and hyphens, starting with a letter, and not major, minor, patch.", Assert.Throws<ReleaseException>(() => PrereleaseChannel.Version(ReleaseVersion.Parse("0.2.0"), "Next", 1)).Message);
+        Assert.Throws<ArgumentOutOfRangeException>(() => PrereleaseChannel.Version(ReleaseVersion.Parse("0.2.0"), "next", 0));
+    }
+
+    [Theory]
+    [InlineData("v0.2.0-next.14", "0.2.0", 14)]
+    [InlineData("v10.20.30-next.1", "10.20.30", 1)]
+    [InlineData("v0.2.0", null, 0)]
+    [InlineData("v0.2.0-rc.1", null, 0)]
+    [InlineData("v0.2.0-nightly.1", null, 0)]
+    [InlineData("v0.2.0-next-2.1", null, 0)]
+    [InlineData("v0.2.0-next.0", null, 0)]
+    [InlineData("v0.2.0-next.01", null, 0)]
+    [InlineData("v0.2.0-next.1.2", null, 0)]
+    [InlineData("v0.2.0-next", null, 0)]
+    [InlineData("0.2.0-next.1", null, 0)]
+    [InlineData("v0.2.0-next.1 ", null, 0)]
+    [InlineData("v0.2.0-next.99999999999", null, 0)]
+    [InlineData("v99999999999.2.0-next.1", null, 0)]
+    public void ReadsChannelTags(string tag, string? stable, int number)
+    {
+        var parsed = PrereleaseChannel.Parse(tag, "next");
+
+        Assert.Equal(stable, parsed?.Stable.ToString());
+        Assert.Equal(number, parsed?.Number ?? 0);
+    }
+
+    [Fact]
+    public void ReadsNoTagsOfAnInvalidChannel() => Assert.Null(PrereleaseChannel.Parse("v0.2.0-Next.1", "Next"));
+
+    [Fact]
+    public void ReadsTheChannels()
+    {
+        Assert.Equal(["next", "nightly"], NprConfig.Parse("""{ "channels": { "next": {}, "nightly": {} } }""").Channels.Keys);
+        Assert.Empty(NprConfig.Parse("{}").Channels);
+        Assert.Equal("npr.json setting \"channels\" has the channel \"Next\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not major, minor, patch.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "Next": {} } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" has the channel \"patch\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not major, minor, patch.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "patch": {} } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" has the channel \"next\" more than once.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {}, "next": {} } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" must be an object of channels, such as {\"next\": {}}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": ["next"] }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" must be an object, such as {}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": true } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" has an unknown setting \"latest\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "latest": true } } }""")).Message);
+        Assert.Equal("npr.json sets \"channels\", which needs \"github-release\" to be true, since a channel prerelease is a GitHub prerelease.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {} }, "github-release": false }""")).Message);
+    }
+
+    [Fact]
+    public void ReleasesTheFirstChannelPrerelease()
+    {
+        var source = fixture.Git.Git.Commit("HEAD")!;
+
+        var result = Run();
+
+        Assert.Equal("1.2.3-next.1", result.Version.ToString());
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal("next", result.PrereleaseChannel);
+        Assert.Null(result.NextVersion);
+        Assert.Null(result.DevelopmentCommit);
+        Assert.Equal(VerificationStatus.Pending, result.Verification);
+        Assert.Equal(["Example.Widget.1.2.3-next.1.nupkg", "Example.Widget.1.2.3-next.1.snupkg"], result.Packages.Select(package => package.FileName));
+        Assert.All(result.Packages, package => Assert.Equal("skipped", package.Outcome));
+
+        // Nothing goes to nuget.org, and the GitHub Release is a prerelease that is never the latest.
+        Assert.Empty(fixture.Feed.Packages);
+        Assert.Equal(0, fixture.ApiKeyCalls);
+        var release = fixture.GitHub.Releases["v1.2.3-next.1"];
+        Assert.True(release.Prerelease);
+        Assert.False(release.Latest);
+        Assert.Equal(["Example.Widget.1.2.3-next.1.nupkg", "Example.Widget.1.2.3-next.1.snupkg"], release.Assets.Keys.Order(StringComparer.Ordinal));
+
+        // The tag is on a release commit with the channel version, whose parent is the source, and no branch moved.
+        Assert.Equal(result.Commit, fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+        Assert.Equal(source, fixture.Git.Git.Commit($"{result.Commit}^"));
+        Assert.Equal(source, fixture.Git.Git.RemoteBranch("origin", "master"));
+        Assert.Equal(source, fixture.Git.Git.Commit("refs/heads/master"));
+        Assert.Equal(["master"], fixture.Git.Runner.Check(["git", "--git-dir", fixture.Git.Remote, "branch", "--format=%(refname:short)"], fixture.Git.Temporary).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("<Version>1.2.3-next.1</Version>", fixture.Remote("v1.2.3-next.1", "Directory.Build.props"), StringComparison.Ordinal);
+        Assert.Equal("Release 1.2.3-next.1.", fixture.Subject("v1.2.3-next.1"));
+
+        // The changelog is never rewritten.
+        Assert.Equal(ReleaseFixture.Changelog.TrimEnd(), fixture.Remote("v1.2.3-next.1", "CHANGELOG.md"));
+        Assert.Equal(ReleaseFixture.Changelog.TrimEnd(), fixture.Remote("master", "CHANGELOG.md"));
+        Assert.Contains("Pushed v1.2.3-next.1 to origin, without pushing a branch.", fixture.Progress);
+    }
+
+    [Fact]
+    public void NumbersAfterTheHighestTagOfTheChannel()
+    {
+        var head = fixture.Git.Git.Commit("HEAD")!;
+        foreach (var tag in new[] { "v1.2.3-next.1", "v1.2.3-next.4", "v1.2.3-nightly.9", "v1.2.3-rc.1", "v1.2.3-next.4.1", "v1.2.2", "v1.2.2-next.12", "v1.2.4-next.20" })
+        {
+            Tag(tag, head);
+        }
+
+        var result = Run();
+
+        Assert.Equal("v1.2.3-next.5", result.Tag);
+        Assert.True(fixture.GitHub.Releases.ContainsKey("v1.2.3-next.5"));
+    }
+
+    [Fact]
+    public void ListsTheCommitsSinceTheLastStableRelease()
+    {
+        StableTag("v1.2.2");
+        fixture.Commit("A.md", "A.\n");
+        fixture.Commit("B.md", "B.\n");
+
+        Run();
+
+        var notes = fixture.GitHub.Releases["v1.2.3-next.1"].Body;
+        var source = fixture.Git.Git.RemoteBranch("origin", "master")!;
+        Assert.StartsWith($"A next prerelease of {source}, with the commits since v1.2.2:\n\n- Add B.md. ({source[..7]})\n- Add A.md. (", notes, StringComparison.Ordinal);
+        Assert.Equal(4, notes.Split('\n').Length);
+        Assert.Equal($"Release 1.2.3-next.1.\n\n{notes}\n", fixture.Git.Git.TagMessage("v1.2.3-next.1"));
+    }
+
+    [Fact]
+    public void ListsOnlyTheNewestCommits()
+    {
+        for (var index = 0; index < 51; index++)
+        {
+            fixture.Git.Run("commit", "--quiet", "--allow-empty", "-m", $"Change {index}.");
+        }
+
+        fixture.Git.Git.Push("origin", "master");
+        var count = int.Parse(fixture.Git.Run("rev-list", "--count", "HEAD"), System.Globalization.CultureInfo.InvariantCulture);
+
+        Run();
+
+        var notes = fixture.GitHub.Releases["v1.2.3-next.1"].Body;
+        Assert.Contains("with the commits since the first commit:\n\n- Change 50. (", notes, StringComparison.Ordinal);
+        Assert.EndsWith($"\n- And {count - 50} more.", notes, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DescribesABuildOfTheLastStableRelease()
+    {
+        fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("1.2.3", "1.2.4", StringComparison.Ordinal));
+        StableTag("v1.2.3");
+
+        Run();
+
+        Assert.Equal($"A next prerelease of {fixture.Git.Git.RemoteBranch("origin", "master")}.", fixture.GitHub.Releases["v1.2.4-next.1"].Body);
+    }
+
+    [Fact]
+    public void GeneratesGitHubNotesSinceThePreviousChannelOrStableTag()
+    {
+        var head = fixture.Git.Git.Commit("HEAD")!;
+        StableTag("v1.2.2");
+        Tag("v1.2.3-next.2", head);
+        Tag("v1.2.3-rc.1", head);
+        fixture.Commit("A.md", "A.\n");
+        fixture.GitHub.PullRequestNotes = string.Empty;
+        var options = Options();
+
+        new ReleaseEngine(options with { ReleaseNotes = new GitHubReleaseNotes(options.GitHub!, requirePullRequests: false) }).Run(ReleaseMode.Release);
+
+        var request = Assert.Single(fixture.GitHub.GeneratedNotesRequests);
+        Assert.Equal("v1.2.3-next.3", request["tag_name"]!.GetValue<string>());
+        Assert.Equal(fixture.Git.Git.RemoteBranch("origin", "master"), request["target_commitish"]!.GetValue<string>());
+        Assert.Equal("v1.2.3-next.2", request["previous_tag_name"]!.GetValue<string>());
+        Assert.Equal("**Full Changelog**: https://github.com/example/widget/compare/v1.2.3-next.2...v1.2.3-next.3", fixture.GitHub.Releases["v1.2.3-next.3"].Body);
+    }
+
+    [Fact]
+    public void GeneratesGitHubNotesSinceTheLastStableRelease()
+    {
+        var head = fixture.Git.Git.Commit("HEAD")!;
+        StableTag("v1.2.2");
+        Tag("v1.2.2-next.7", head);
+        var options = Options();
+
+        new ReleaseEngine(options with { ReleaseNotes = new GitHubReleaseNotes(options.GitHub!, requirePullRequests: false) }).Run(ReleaseMode.Release);
+
+        Assert.Equal("v1.2.2", Assert.Single(fixture.GitHub.GeneratedNotesRequests)["previous_tag_name"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void RejectsEmptyNotes()
+    {
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { ReleaseNotes = new EmptyNotes() }).Run(ReleaseMode.Release));
+
+        Assert.Equal("The generated release notes of v1.2.3-next.1 are empty.", error.Message);
+    }
+
+    [Fact]
+    public void SetsVersionReferencesButNotReleaseReferences()
+    {
+        fixture.Commit("README.md", "Version 1.2.3.\nInstall 1.2.2.\n");
+        var config = Channel with
+        {
+            VersionReferences = [VersionReference.Parse(JsonDocument.Parse("""{ "file": "README.md", "pattern": "Version (\\S+)\\." }""").RootElement, "test")],
+            ReleaseReferences = [VersionReference.Parse(JsonDocument.Parse("""{ "file": "README.md", "pattern": "Install (\\S+)\\." }""").RootElement, "test")],
+        };
+
+        Run(config: config);
+
+        Assert.Equal("Version 1.2.3-next.1.\nInstall 1.2.2.", fixture.Remote("v1.2.3-next.1", "README.md"));
+        Assert.Equal("Version 1.2.3.\nInstall 1.2.2.", fixture.Remote("master", "README.md"));
+    }
+
+    [Fact]
+    public void ReleasesTheCommitThatCiTestedWhenTheBranchMoved()
+    {
+        var tested = fixture.Git.Git.Commit("HEAD")!;
+        var newer = fixture.Git.PushElsewhere();
+        fixture.Git.Run("checkout", "--quiet", "--detach", tested);
+
+        var result = Run();
+
+        Assert.Equal(tested, fixture.Git.Git.Commit($"{result.Commit}^"));
+        Assert.Equal(newer, fixture.Git.Git.RemoteBranch("origin", "master"));
+    }
+
+    [Fact]
+    public void ReleasesFromAListedMaintenanceBranch()
+    {
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+
+        var result = Run(config: Channel with { Branches = ["master", "1-2-stable"] });
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal(fixture.Git.Git.Commit("refs/heads/1-2-stable"), fixture.Git.Git.Commit($"{result.Commit}^"));
+    }
+
+    [Fact]
+    public void RefusesOtherBranches()
+    {
+        fixture.Git.Run("switch", "--quiet", "-c", "feature");
+        fixture.Git.Git.Push("origin", "feature");
+
+        Assert.Equal("Channel prereleases run on the default branch master, not on feature.", Fails().Message);
+        Assert.Equal("Channel prereleases run on the branches master, 1-2-stable, not on feature.", Fails(Channel with { Branches = ["master", "1-2-stable"] }).Message);
+    }
+
+    [Fact]
+    public void RefusesACommitThatIsNotOnTheDefaultBranch()
+    {
+        fixture.Git.Run("commit", "--quiet", "--allow-empty", "-m", "Not pushed.");
+        var head = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Git.Run("checkout", "--quiet", "--detach");
+
+        Assert.Equal($"{head} is not on origin/master. A channel prerelease releases only commits that master already has.", Fails().Message);
+        Assert.Empty(fixture.GitHub.Releases);
+    }
+
+    [Fact]
+    public void RefusesAProjectWithoutTheChannel()
+    {
+        Assert.Equal("npr.json declares no channels, so npr releases no next prereleases. Add \"channels\": {\"next\": {}} to opt in.", Fails(new NprConfig { Validation = [] }).Message);
+        Assert.Equal("npr.json declares no channel next. The declared channels are beta, nightly.", Fails(Channel with { Channels = new Dictionary<string, ChannelSettings> { ["nightly"] = new(), ["beta"] = new() } }).Message);
+        Assert.Equal("A next prerelease chooses its own version, so it takes no release version.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Version = ReleaseVersion.Parse("1.2.3") }).Run(ReleaseMode.Release)).Message);
+    }
+
+    [Fact]
+    public void RefusesAPrereleaseVersionFile()
+    {
+        fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("1.2.3", "1.2.3-rc.1", StringComparison.Ordinal));
+
+        Assert.Equal("A channel prerelease needs a stable version in Directory.Build.props, not 1.2.3-rc.1.", Fails().Message);
+    }
+
+    [Fact]
+    public void RefusesAReleasedVersion()
+    {
+        Tag("v1.2.3", fixture.Git.Git.Commit("HEAD")!);
+
+        Assert.Equal("v1.2.3 is already released, and its prereleases would sort before it. Set Directory.Build.props to the next version.", Fails().Message);
+    }
+
+    [Fact]
+    public void RefusesAStaleLocalTag()
+    {
+        fixture.Git.Run("tag", "v1.2.3-next.1", fixture.Git.Run("commit-tree", "HEAD^{tree}", "-m", "Elsewhere.").Trim());
+
+        Assert.Equal("The local tag v1.2.3-next.1 is not on origin. Delete it with git tag -d v1.2.3-next.1.", Fails().Message);
+    }
+
+    [Fact]
+    public void RefusesAChannelTagAtHeadOfAnotherVersion()
+    {
+        fixture.Git.Run("tag", "v1.2.3-next.1");
+
+        Assert.Equal("The tag v1.2.3-next.1 is at HEAD, but Directory.Build.props has version 1.2.3.", Fails().Message);
+    }
+
+    [Fact]
+    public void FailsWhenAnotherRunTookTheTag()
+    {
+        var hooks = new ReleaseHooks().Before(ReleaseStep.Push, _ => Tag("v1.2.3-next.1", fixture.Git.Git.Commit("refs/heads/master")!));
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Hooks = hooks }).Run(ReleaseMode.Release));
+
+        Assert.Equal($"The tag v1.2.3-next.1 appeared on origin at {fixture.Git.Git.Commit("refs/heads/master")} while this release ran, so another channel prerelease took its number. Run the release again, and keep channel prereleases in one concurrency group.", error.Message);
+        Assert.Empty(fixture.GitHub.Releases);
+    }
+
+    [Fact]
+    public void FailsWhenTheRemoteRejectsATakenTag()
+    {
+        // The hook pushes the tag after the check and before the push, as a concurrent run would.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Git for Windows runs the hook with its own shell.");
+        var master = fixture.Git.Git.Commit("refs/heads/master")!;
+        var hook = Path.Combine(fixture.Git.Remote, "hooks", "pre-receive");
+        File.WriteAllText(hook, $"#!/bin/sh\nunset GIT_QUARANTINE_PATH\ngit update-ref refs/tags/v1.2.3-next.1 {master}\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var error = Fails();
+
+        Assert.StartsWith($"The tag v1.2.3-next.1 appeared on origin at {master} while this release ran", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReconcilesARerunAfterTheTagWasPushed()
+    {
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        fixture.GitHub.Fail = request => request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/releases", StringComparison.Ordinal) ? System.Net.HttpStatusCode.InternalServerError : null;
+        Assert.Throws<ReleaseException>(() => Run());
+        var tagged = fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1");
+
+        // A rerun starts from a fresh checkout of the same commit.
+        fixture.GitHub.Fail = _ => null;
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "-d", "v1.2.3-next.1");
+        var result = Run();
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal(tagged, result.Commit);
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.2"));
+        Assert.Contains($"origin already has v1.2.3-next.1, which a previous run released from {source}, so this run reconciles it.", fixture.Progress);
+        Assert.Contains("origin already has v1.2.3-next.1.", fixture.Progress);
+        Assert.StartsWith($"A next prerelease of {source}", fixture.GitHub.Releases["v1.2.3-next.1"].Body, StringComparison.Ordinal);
+
+        // The next build of a new commit takes the next number.
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Commit("A.md", "A.\n");
+        Assert.Equal("v1.2.3-next.2", Run().Tag);
+    }
+
+    [Fact]
+    public void RefusesADifferentLocalTagOnARerun()
+    {
+        Run();
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "-f", "v1.2.3-next.1", fixture.Git.Run("commit-tree", "master^{tree}", "-m", "Elsewhere.").Trim());
+
+        Assert.Equal("The local tag v1.2.3-next.1 is not the tag on origin. Delete it with git tag -d v1.2.3-next.1.", Fails().Message);
+    }
+
+    [Fact]
+    public void FetchesTheTagCommitsOfAnotherClone()
+    {
+        // The other clone released a prerelease of the same commit, and this clone has none of its objects.
+        var other = Path.Combine(fixture.Git.Temporary, "other");
+        fixture.Git.Runner.Check(["git", "clone", "--quiet", fixture.Git.Remote, other], fixture.Git.Temporary);
+        new ReleaseEngine(Options() with { Root = other }).Run(ReleaseMode.Release);
+
+        var result = Run();
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"), result.Commit);
+    }
+
+    [Fact]
+    public void ReconcilesATagWithoutNotes()
+    {
+        // Another tool tagged a release commit of the same commit without notes.
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Write("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("1.2.3", "1.2.3-next.1", StringComparison.Ordinal));
+        fixture.Git.Run("commit", "--quiet", "--all", "-m", "Release 1.2.3-next.1.");
+        Tag("v1.2.3-next.1", fixture.Git.Git.Commit("HEAD")!);
+        fixture.Git.Run("reset", "--quiet", "--hard", source);
+
+        var result = Run();
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal("Release 1.2.3-next.1.", fixture.GitHub.Releases["v1.2.3-next.1"].Body);
+    }
+
+    [Fact]
+    public void RefusesAMissingBranch()
+    {
+        fixture.Git.Run("checkout", "--quiet", "--detach");
+
+        Assert.Equal("origin has no branch main.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { DefaultBranch = "main" }).Run(ReleaseMode.Release)).Message);
+    }
+
+    [Fact]
+    public void ReleasesInTwoPhases()
+    {
+        Run(ReleaseMode.PreparePhase);
+        var artifacts = fixture.Artifacts;
+        Assert.Contains("\"channel\": \"next\"", File.ReadAllText(Path.Combine(artifacts, PreparedRelease.FileName)), StringComparison.Ordinal);
+        Assert.Equal("next", PreparedRelease.Read(artifacts).Channel);
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+
+        var result = new ReleaseEngine(Options() with { ArtifactDirectory = artifacts }).Run(ReleaseMode.PublishPhase);
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+        Assert.Equal(result.Commit, fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+    }
+
+    [Fact]
+    public void RefusesToPublishAReleaseOfTheVersionFileAsAChannel()
+    {
+        // A manual prerelease that happens to have the version of a channel prerelease.
+        fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("1.2.3", "1.2.3-next.1", StringComparison.Ordinal));
+        fixture.Run(ReleaseMode.PreparePhase, Channel);
+        var artifacts = fixture.Artifacts;
+        fixture.Git.Run("checkout", "--quiet", "--detach");
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { ArtifactDirectory = artifacts }).Run(ReleaseMode.PublishPhase));
+
+        Assert.Equal($"The artifact directory {artifacts} was prepared without a channel, so publish it without the channel.", error.Message);
+    }
+
+    [Fact]
+    public void RefusesToPublishAChannelPrereleaseAsARelease()
+    {
+        Run(ReleaseMode.PreparePhase);
+        var artifacts = fixture.Artifacts;
+        Assert.Equal("Releases run on the default branch master, not on a detached HEAD.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { ArtifactDirectory = artifacts, PrereleaseChannel = null }).Run(ReleaseMode.PublishPhase)).Message);
+        fixture.Git.Run("checkout", "--quiet", "-B", "master");
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { ArtifactDirectory = artifacts, PrereleaseChannel = null }).Run(ReleaseMode.PublishPhase));
+
+        Assert.Equal($"The artifact directory {artifacts} was prepared for the channel next, so publish it with --release-version next.", error.Message);
+    }
+
+    [Fact]
+    public void ReleasesAPreparedChannelPrerelease()
+    {
+        Run(ReleaseMode.Prepare);
+        var prepared = fixture.Git.Git.Commit("HEAD");
+
+        var result = Run();
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal(prepared, result.Commit);
+        Assert.Contains($"Reusing the release commit {prepared} of v1.2.3-next.1.", fixture.Progress);
+    }
+
+    [Fact]
+    public void RefusesAPreparedTagThatIsTaken()
+    {
+        Run(ReleaseMode.Prepare);
+        Tag("v1.2.3-next.1", fixture.Git.Git.Commit("refs/heads/master")!);
+
+        Assert.StartsWith($"The tag v1.2.3-next.1 appeared on origin at {fixture.Git.Git.Commit("refs/heads/master")} while this release ran", Fails().Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ChoosesTheBaseFromConventionalCommits()
+    {
+        var config = Channel with { Workflow = ReleaseWorkflow.Semantic };
+        Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
+        fixture.Git.Run("checkout", "--quiet", "master");
+        StableTag("v1.2.2");
+        fixture.Commit("A.md", "A.\n");
+        Assert.Equal("v1.2.3-next.2", Run(config: config).Tag);
+
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Write("B.md", "B.\n");
+        fixture.Git.Run("add", "B.md");
+        fixture.Git.Run("commit", "--quiet", "-m", "feat: add B");
+        fixture.Git.Git.Push("origin", "master");
+        Assert.Equal("v1.3.0-next.1", Run(config: config).Tag);
+    }
+
+    [Fact]
+    public void ChecksAChannelPrereleaseWithoutChangingAnything()
+    {
+        fixture.GitHub.AddRuleset("Protect master", "branch", ["~DEFAULT_BRANCH"], "pull_request");
+        Tag("v1.2.3-next.2", fixture.Git.Git.Commit("HEAD")!);
+        var head = fixture.Git.Git.Commit("HEAD");
+
+        var options = Options();
+        var result = new ReleaseEngine(options with { Rulesets = options.GitHub, CredentialsCheck = () => throw new InvalidOperationException("A channel checks no credentials.") }).Preflight();
+
+        Assert.Equal("v1.2.3-next.3", result.Tag);
+        Assert.Equal(
+            [
+                "The checkout is clean and on origin/master, and the next prerelease of the next channel is v1.2.3-next.3.",
+                "A channel prerelease leaves the changelog unchanged.",
+                "origin would accept pushing v1.2.3-next.3.",
+                "A channel prerelease publishes nothing to nuget.org, so it needs no nuget.org credentials.",
+                "No ruleset of example/widget blocks creating v1.2.3-next.3.",
+            ],
+            result.Checks);
+        Assert.Equal(head, fixture.Git.Git.Commit("HEAD"));
+        Assert.Equal("master", fixture.Git.Git.CurrentBranch());
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3-next.3"));
+        Assert.Empty(fixture.Git.Git.Status());
+    }
+
+    [Fact]
+    public void ChecksARerun()
+    {
+        Run();
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "-d", "v1.2.3-next.1");
+
+        var result = new ReleaseEngine(Options()).Preflight();
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Contains("The checkout is clean and on origin/master.", result.Checks);
+        Assert.Contains("v1.2.3-next.1 was already released from HEAD, so a release reuses its commit.", result.Checks);
+        Assert.Contains("origin already has v1.2.3-next.1, so a release pushes nothing.", result.Checks);
+        Assert.Equal("master", fixture.Git.Git.CurrentBranch());
+    }
+
+    [Fact]
+    public void ChecksAClosedRemote()
+    {
+        fixture.Git.Run("config", "remote.origin.pushurl", Path.Combine(fixture.Git.Temporary, "missing.git"));
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options()).Preflight());
+
+        Assert.Contains("origin would reject pushing v1.2.3-next.1. A channel prerelease pushes its tag", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RefusesAnOlderCommitThanTheNewestBuild()
+    {
+        var older = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Commit("A.md", "A.\n");
+        Run();
+        fixture.Git.Run("checkout", "--quiet", "--detach", older);
+
+        var error = Fails();
+
+        Assert.Equal($"v1.2.3-next.1 was built from {fixture.Git.Git.RemoteBranch("origin", "master")}, which {older} does not contain, so a prerelease of {older} would be numbered after newer code. Release a newer commit.", error.Message);
+    }
+
+    [Fact]
+    public void RefusesAnOlderCommitThanTheNewestBuildOfAHigherBase()
+    {
+        var older = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("1.2.3", "1.3.0", StringComparison.Ordinal));
+        Assert.Equal("v1.3.0-next.1", Run().Tag);
+        fixture.Git.Run("checkout", "--quiet", "--detach", older);
+
+        Assert.StartsWith("v1.3.0-next.1 was built from ", Fails().Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReconcilesARerunAfterTheStableRelease()
+    {
+        fixture.GitHub.Fail = request => request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/releases", StringComparison.Ordinal) ? System.Net.HttpStatusCode.InternalServerError : null;
+        Assert.Throws<ReleaseException>(() => Run());
+        fixture.GitHub.Fail = _ => null;
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "-d", "v1.2.3-next.1");
+        StableTag("v1.2.3");
+
+        Assert.Equal("v1.2.3-next.1", Run().Tag);
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+    }
+
+    [Fact]
+    public void ReconcilesARerunInTwoPhases()
+    {
+        fixture.GitHub.Fail = request => request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/releases", StringComparison.Ordinal) ? System.Net.HttpStatusCode.InternalServerError : null;
+        Assert.Throws<ReleaseException>(() => Run());
+        var tagged = fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1");
+        fixture.GitHub.Fail = _ => null;
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "-d", "v1.2.3-next.1");
+
+        Run(ReleaseMode.PreparePhase);
+        var artifacts = fixture.Artifacts;
+        Assert.Equal(tagged, fixture.Git.Git.Commit("HEAD"));
+        var result = new ReleaseEngine(Options() with { ArtifactDirectory = artifacts }).Run(ReleaseMode.PublishPhase);
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal(tagged, result.Commit);
+        Assert.Equal(tagged, fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.2"));
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+    }
+
+    [Fact]
+    public void RefusesADetachedHeadWhenTheDefaultBranchIsNotListed()
+    {
+        fixture.Git.Run("checkout", "--quiet", "--detach");
+
+        Assert.Equal("Channel prereleases run on the branches 1-2-stable, and a detached HEAD builds the default branch master, which is not listed.", Fails(Channel with { Branches = ["1-2-stable"] }).Message);
+    }
+
+    [Fact]
+    public void RunsHooksAndCallbacksOnNoBranchWithTheChannel()
+    {
+        var log = Path.Combine(fixture.Git.Temporary, "callback.txt");
+        string? branch = "unknown";
+        var hooks = new ReleaseHooks().Before(ReleaseStep.Prepare, _ => branch = fixture.Git.Git.CurrentBranch());
+        var config = Channel with { SuccessCommand = ["git", "-c", $"alias.record=!f() {{ echo \"$NPR_CHANNEL $NPR_RELEASE_VERSION\" > '{log.Replace('\\', '/')}'; }}; f", "record"] };
+
+        new ReleaseEngine(Options(config) with { Hooks = hooks }).Run(ReleaseMode.Release);
+
+        Assert.Null(branch);
+        Assert.Equal("next 1.2.3-next.1", File.ReadAllText(log).Trim());
+        Assert.Equal(fixture.Git.Git.RemoteBranch("origin", "master"), fixture.Git.Git.Commit("refs/heads/master"));
+    }
+
+    [Fact]
+    public void ReleasesThroughTheCommandLine()
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
+
+        var (code, output, error) = fixture.Cli("release", "--release-version", "next", "--artifact-directory", Path.Combine(fixture.Git.Temporary, "cli"));
+
+        Assert.True(code == 0, error);
+        using var json = JsonDocument.Parse(output);
+        Assert.Equal("next", json.RootElement.GetProperty("channel").GetString());
+        Assert.Equal("v1.2.3-next.1", json.RootElement.GetProperty("tag").GetString());
+        Assert.Equal("pending", json.RootElement.GetProperty("verification").GetString());
+        Assert.Null(json.RootElement.GetProperty("next-version").GetString());
+        Assert.All(json.RootElement.GetProperty("packages").EnumerateArray(), package => Assert.Equal("skipped", package.GetProperty("outcome").GetString()));
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+
+        // GitHub generates the notes, also without a merged pull request.
+        Assert.Single(fixture.GitHub.GeneratedNotesRequests);
+    }
+
+    [Fact]
+    public void ChecksThroughTheCommandLine()
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+        fixture.Environment["NUGET_API_KEY"] = null;
+
+        var (code, output, error) = fixture.Cli("preflight", "--release-version", "next");
+
+        Assert.True(code == 0, error);
+        using var json = JsonDocument.Parse(output);
+        Assert.Equal("next", json.RootElement.GetProperty("channel").GetString());
+        Assert.Equal("v1.2.3-next.1", json.RootElement.GetProperty("tag").GetString());
+        Assert.Contains("A channel prerelease publishes nothing to nuget.org, so it needs no nuget.org credentials.", json.RootElement.GetProperty("checks").EnumerateArray().Select(check => check.GetString()));
+    }
+
+    [Fact]
+    public void PublishesInTwoPhasesThroughTheCommandLine()
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {}, "nightly": {} } }""");
+        var artifacts = Path.Combine(fixture.Git.Temporary, "cli");
+        var (prepareCode, _, prepareError) = fixture.Cli("release", "--phase", "prepare", "--release-version", "next", "--artifact-directory", artifacts);
+        Assert.True(prepareCode == 0, prepareError);
+
+        // The release commit of next is no build of nightly, so the publish phase of nightly refuses it.
+        Assert.Equal(1, fixture.Cli("release", "--phase", "publish", "--release-version", "nightly", "--artifact-directory", artifacts).Code);
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+
+        var (code, output, error) = fixture.Cli("release", "--phase", "publish", "--release-version", "next", "--artifact-directory", artifacts);
+
+        Assert.True(code == 0, error);
+        using var json = JsonDocument.Parse(output);
+        Assert.Equal("next", json.RootElement.GetProperty("channel").GetString());
+        Assert.Equal("v1.2.3-next.1", json.RootElement.GetProperty("tag").GetString());
+        Assert.Equal(json.RootElement.GetProperty("commit").GetString(), fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+    }
+
+    [Fact]
+    public void ListsRemoteTags()
+    {
+        var head = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Git.Run("tag", "--annotate", "-m", "Annotated.", "v1.0.0");
+        fixture.Git.Run("push", "--quiet", "origin", "refs/tags/v1.0.0");
+        Tag("v1.0.1", head);
+        Tag("other", head);
+
+        var tags = fixture.Git.Git.RemoteTags("origin", "v*");
+
+        Assert.Equal(new Dictionary<string, string> { ["v1.0.0"] = head, ["v1.0.1"] = head }, tags.OrderBy(tag => tag.Key, StringComparer.Ordinal).ToDictionary());
+        fixture.Git.Git.FetchTagCommits("origin", []);
+    }
+
+    public void Dispose() => fixture.Dispose();
+
+    private ReleaseOptions Options(NprConfig? config = null) => fixture.Options(config ?? Channel) with { PrereleaseChannel = "next" };
+
+    private ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, NprConfig? config = null) => new ReleaseEngine(Options(config)).Run(mode);
+
+    private ReleaseException Fails(NprConfig? config = null) => Assert.Throws<ReleaseException>(() => Run(config: config));
+
+    // Creates a lightweight tag on the remote only, as another clone would.
+    private void Tag(string tag, string commit) => fixture.Git.Run("push", "--quiet", "origin", $"{commit}:refs/tags/{tag}");
+
+    // Creates a stable tag at HEAD, locally and on the remote, as a release does.
+    private void StableTag(string tag)
+    {
+        fixture.Git.Run("tag", tag);
+        fixture.Git.Run("push", "--quiet", "origin", $"refs/tags/{tag}");
+    }
+
+    private sealed class EmptyNotes : IReleaseNotesProvider
+    {
+        public string Generate(ReleaseNotesRequest request) => " ";
+    }
+}

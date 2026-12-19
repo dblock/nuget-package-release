@@ -11,6 +11,7 @@
 - [#30](https://github.com/dblock/nuget-package-release/pull/30): Add `npr preflight` and the `dry-run` input of `release.yml`, which check the guard, the changelog, push access, nuget.org trusted publishing, and GitHub rulesets without changing anything - [@dblock](https://github.com/dblock).
 - [#31](https://github.com/dblock/nuget-package-release/pull/31): Audit each package against Git at the release commit: every file that is neither build output nor NuGet metadata must be committed or downloaded, or listed in `content-audit-allow`, and `["**"]` turns the audit off - [@dblock](https://github.com/dblock).
 - [#32](https://github.com/dblock/nuget-package-release/pull/32): Add `success-command` and `failure-command`, and the `OnSuccess` and `OnFailure` hooks, which run once after a release succeeds or fails - [@dblock](https://github.com/dblock).
+- [#33](https://github.com/dblock/nuget-package-release/pull/33): Stop a release when validation leaves files in the checkout, which the release commit would include, and name the `.gitignore` lines to add - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

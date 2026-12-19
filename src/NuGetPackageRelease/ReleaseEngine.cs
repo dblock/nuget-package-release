@@ -468,6 +468,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 options.Progress($"Running {ProcessRunner.Display(command)}.");
                 options.Runner.Check(command, root, Variables());
             }
+
+            // The release and development commits add every file, so validation output must be ignored.
+            CleanCheckout.Require(git.StatusEntries());
         });
 
         string notes = $"Release {version}.";

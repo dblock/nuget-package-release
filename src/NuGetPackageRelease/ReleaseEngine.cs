@@ -594,8 +594,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         Check(() =>
         {
-            // A preflight runs no hooks, so it checks the download directories without the Guard step.
+            // A preflight runs no hooks, so it checks the download directories and the references without the Guard step.
             FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
+            CheckReferences(root);
             return $"{guard.Branch} is clean and at the tip of {remote}/{guard.Branch}, and {tag} is not taken." + (Config.Download.Count > 0 ? " The download directories are ignored by Git and empty." : string.Empty);
         });
         Check(() => guard.ReleaseCommit is not null ? $"{tag} is already at HEAD, so a release reuses its commit."
@@ -648,7 +649,25 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     }
 
     // A misconfigured download directory fails before validation. The Pack step checks again before it downloads.
-    private void GuardStep(string root) => Step(ReleaseStep.Guard, () => FileDownloader.CheckDirectories(root, Config.Download, options.Runner));
+    private void GuardStep(string root) => Step(ReleaseStep.Guard, () =>
+    {
+        FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
+        CheckReferences(root);
+    });
+
+    // A renamed file or a reworded line stops the release before any change.
+    private void CheckReferences(string root)
+    {
+        foreach (var reference in Config.VersionReferences)
+        {
+            reference.Check(root, "version-references");
+        }
+
+        foreach (var reference in Config.ReleaseReferences)
+        {
+            reference.Check(root, "release-references");
+        }
+    }
 
     private ReleaseAssets BuildAssets(string root, string directory, string commit)
     {
@@ -781,6 +800,16 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             File.WriteAllText(versionFile.Path, versionFile.WithVersion(version));
         }
 
+        foreach (var reference in Config.VersionReferences)
+        {
+            reference.Apply(root, version, "version-references");
+        }
+
+        foreach (var reference in Config.ReleaseReferences)
+        {
+            reference.Apply(root, version, "release-references");
+        }
+
         if (ChangelogFile(root) is not { } changelog)
         {
             return null;
@@ -894,6 +923,18 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         // The hooks before this step may already have edited files, so the version file is read again.
         var versionFile = VersionFile.Find(root, versionPath);
         File.WriteAllText(versionFile.Path, versionFile.WithVersion(next!));
+        try
+        {
+            foreach (var reference in Config.VersionReferences)
+            {
+                reference.Apply(root, next!, "version-references");
+            }
+        }
+        catch (ReleaseException exception)
+        {
+            throw new ReleaseException($"{version} is released, but setting the next development version failed. Commit {next} to {branch} by hand.\n{exception.Message}", exception);
+        }
+
         if (ChangelogFile(root) is { } changelog)
         {
             File.WriteAllText(changelog.Path, changelog.Editor.Next(File.ReadAllText(changelog.Path), version, next!));

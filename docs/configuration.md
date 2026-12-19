@@ -25,6 +25,8 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, `disabled`, or `github-release-notes`. See [GitHub Release Notes](#github-release-notes). |
 | `placeholder` | `- Your contribution here.` | The line that starts a new Intridea section. |
 | `timezone` | `UTC` | The IANA time zone of the release date. |
+| `version-references` | none | Other files that hold the package version. See [Version References](#version-references). |
+| `release-references` | none | Files that point at the latest release, such as an install command. See [Version References](#version-references). |
 | `workflow` | `numeric` | `numeric` releases the version file, and `semantic` chooses the version from commit messages. See [Semantic Releases](#semantic-releases). |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. |
 | `github-release` | `true` | Whether to create a GitHub Release. |
@@ -153,6 +155,24 @@ The globs match paths inside the package, with forward slashes, decoded and case
 The success command runs after the last step, when the release is complete. When it fails, npr reports that the release succeeded but the command failed, and exits with 1 without a JSON result. A rerun then reconciles the release and runs the callbacks again. When the failure command fails, npr reports it, keeps the error of the release, and exits with 1.
 
 The callbacks cover the release steps. A failure before the first step runs no callback, such as an invalid `npr.json` or command line, a runner that does not start, a GitHub setup that fails, or a workflow step before npr, such as setting up .NET. To run C# code instead, use the `OnSuccess` and `OnFailure` [hooks](hooks.md).
+
+## Version References
+
+The version file sets the version of every package. Other files that hold a version, such as a constant in the code or an install command in the README, can follow it:
+
+```json
+{
+  "version-references": [{ "file": "src/Widget/Constants.cs", "pattern": "const string Version = \"([^\"]+)\"" }],
+  "release-references": [{ "file": "README.md", "pattern": "Example\\.Widget --version (\\d+\\.\\d+\\.\\d+)" }]
+}
+```
+
+A reference is a file and a .NET regular expression with exactly one capture group. The release replaces the group with the version in every match. Each line is matched on its own, without its line break, so `^` and `$` anchor a line. A file keeps its line endings, its encoding, and its byte order mark.
+
+- `version-references` hold the version of the package itself. The release commit sets them to the release version, and the development commit to the next version.
+- `release-references` point at the latest release. The release commit sets them to the release version, and the development commit leaves them.
+
+A missing file, a pattern that matches nothing, or a match where the group does not capture stops the release before it changes anything, so a renamed file or a reworded line cannot go unnoticed. A preflight checks them too. Patterns are JSON strings, so write each backslash twice. Make the group match only the version, since `([0-9.]+)` also takes a period that ends a sentence. Each match has a one-second timeout.
 
 ## Semantic Releases
 

@@ -13,6 +13,7 @@
 - [#32](https://github.com/dblock/nuget-package-release/pull/32): Add `success-command` and `failure-command`, and the `OnSuccess` and `OnFailure` hooks, which run once after a release succeeds or fails - [@dblock](https://github.com/dblock).
 - [#33](https://github.com/dblock/nuget-package-release/pull/33): Stop a release when validation leaves files in the checkout, which the release commit would include, and name the `.gitignore` lines to add - [@dblock](https://github.com/dblock).
 - [#34](https://github.com/dblock/nuget-package-release/pull/34): Add `"workflow": "semantic"`, which chooses the release version from the Conventional Commits since the last release tag - [@dblock](https://github.com/dblock).
+- [#35](https://github.com/dblock/nuget-package-release/pull/35): Add `version-references` and `release-references`, which keep the version in other files in step with the release - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

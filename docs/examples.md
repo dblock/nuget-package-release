@@ -4,7 +4,7 @@ These examples customize a release with [hooks](hooks.md). Each one is a complet
 
 ## Update Version Pins After Prepare
 
-Files that hold a version, such as the install command in the README, go stale unless the release updates them. A hook after `Prepare` may change files, and the release commit includes the changes.
+Files that hold a version, such as the install command in the README, go stale unless the release updates them. When a regular expression can find the version, use [`release-references` or `version-references`](configuration.md#version-references) instead. For anything else, a hook after `Prepare` may change files, and the release commit includes the changes.
 
 ```csharp
 using System.Text.RegularExpressions;

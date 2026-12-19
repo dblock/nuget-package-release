@@ -15,6 +15,9 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 | `config` | `npr.json` | The path of the settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |
+| `runs-on` | `ubuntu-latest` | The runner label of the release job. See [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container). |
+| `container` | none | A container image to run the release job in. |
+| `system-setup-command` | none | A command as JSON argv that runs first in the job, before any checkout. |
 
 The optional `NUGET_API_KEY` secret publishes with an API key instead of trusted publishing.
 
@@ -31,6 +34,37 @@ The reusable workflow requests these permissions. A called workflow gets only th
 | `id-token: write` | Request the OpenID Connect token for nuget.org trusted publishing. |
 
 Version 0.1.0 of the workflow requests only `contents: write` and `id-token: write`. When you upgrade, add `actions: read` to the permissions of the calling workflow, or GitHub refuses to start the run.
+
+## Run on a Pinned Runner or Container
+
+By default the release job runs on `ubuntu-latest`. To release on the same environment as your CI, pin the runner label with `runs-on`, and run the job in a container image with `container`. Pin the image by digest. An empty `container` runs the job on the runner itself.
+
+A minimal image may lack what the release needs. Checkout needs Git 2.18 or later, setting up .NET needs Bash and `curl`, and the action needs Bash and `jq`. Install them with `system-setup-command`, JSON argv that runs first in the job, as the container's user, before any checkout. It can't run a file from your repository, which isn't checked out yet. It gets no action inputs, such as the repository token, and no `ACTIONS_*` runner credentials for the cache, artifacts, or OIDC. Shell syntax needs an explicit shell. With `dotnet-version` set to an empty string, the job uses the SDK of the image instead of setting up .NET. For example, in the .NET SDK image:
+
+```yaml
+name: Publish
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.1.0
+    with:
+      tool-ref: v0.1.0
+      nuget-user: example
+      dotnet-version: ''
+      runs-on: ubuntu-24.04
+      container: mcr.microsoft.com/dotnet/sdk:10.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      system-setup-command: '["sh", "-c", "apt-get update && apt-get install --yes jq"]'
+```
+
+Use a release of the workflow that has these inputs, and replace the digest with that of the image you tested. The image must use glibc, because GitHub runs JavaScript actions, such as checkout and the artifact upload, with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the search path the container starts with. Steps run as the image's user, usually root, and so do validation and packing.
 
 ## Outputs
 

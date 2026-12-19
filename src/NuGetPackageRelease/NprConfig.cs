@@ -127,6 +127,11 @@ public sealed record NprConfig
     public IReadOnlyList<VersionReference> ReleaseReferences { get; init; } = [];
 
     /// <summary>
+    /// The prerelease channels by name, such as <c>next</c>. A release version that names one releases a channel prerelease.
+    /// </summary>
+    public IReadOnlyDictionary<string, ChannelSettings> Channels { get; init; } = new Dictionary<string, ChannelSettings>();
+
+    /// <summary>
     /// The validation commands, run in order before any change.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> Validation { get; init; } = [["dotnet", "test", "--configuration", "Release"]];
@@ -271,6 +276,7 @@ public sealed record NprConfig
                     "placeholder" => config with { Placeholder = String(value, setting) },
                     "next-version" => config with { NextVersion = Next(String(value, setting), setting) },
                     "workflow" => config with { Workflow = WorkflowName(String(value, setting), setting) },
+                    "channels" => config with { Channels = ChannelMap(value, setting) },
                     "version-references" => config with { VersionReferences = References(value, setting) },
                     "release-references" => config with { ReleaseReferences = References(value, setting) },
                     "validation" => config with { Validation = Commands(value, setting) },
@@ -360,6 +366,11 @@ public sealed record NprConfig
         if (Workflow == ReleaseWorkflow.Semantic && NextVersion.Explicit is { IsPrerelease: true } prerelease)
         {
             throw new ReleaseException($"{name} sets \"next-version\" to the prerelease {prerelease}, and a semantic workflow releases only stable versions.");
+        }
+
+        if (Channels.Count > 0 && !GitHubRelease)
+        {
+            throw new ReleaseException($"{name} sets \"channels\", which needs \"github-release\" to be true, since a channel prerelease is a GitHub prerelease.");
         }
 
         if (Assets.Count == 0 && (AssetsCommand is not null || ArtifactCheckCommand is not null))
@@ -474,6 +485,30 @@ public sealed record NprConfig
             ? throw new ReleaseException($"{setting} must be a Git remote name.")
             : value;
 
+    private static Dictionary<string, ChannelSettings> ChannelMap(JsonElement value, string setting)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw new ReleaseException($"{setting} must be an object of channels, such as {{\"next\": {{}}}}.");
+        }
+
+        var channels = new Dictionary<string, ChannelSettings>(StringComparer.Ordinal);
+        foreach (var channel in value.EnumerateObject())
+        {
+            if (!NuGetPackageRelease.PrereleaseChannel.IsValidName(channel.Name))
+            {
+                throw new ReleaseException($"{setting} has the channel \"{channel.Name}\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not {string.Join(", ", NuGetPackageRelease.PrereleaseChannel.Reserved)}.");
+            }
+
+            if (!channels.TryAdd(channel.Name, ChannelSettings.Parse(channel.Value, $"{setting} channel \"{channel.Name}\"")))
+            {
+                throw new ReleaseException($"{setting} has the channel \"{channel.Name}\" more than once.");
+            }
+        }
+
+        return channels;
+    }
+
     private static string Repository(string value, string setting) =>
         value.Split('/') is [{ Length: > 0 } owner, { Length: > 0 } repo] && !owner.Any(char.IsWhiteSpace) && !repo.Any(char.IsWhiteSpace)
             ? value
@@ -529,5 +564,27 @@ public sealed record NprConfig
         {
             throw new ReleaseException($"{setting} must be \"patch\", \"disabled\" or a version such as \"1.2.3\".", exception);
         }
+    }
+}
+
+/// <summary>
+/// The settings of a prerelease channel in <c>npr.json</c>, such as <c>"channels": { "next": {} }</c>. An empty object releases GitHub prereleases and keeps them all.
+/// </summary>
+public sealed record ChannelSettings
+{
+    internal static ChannelSettings Parse(JsonElement value, string setting)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw new ReleaseException($"{setting} must be an object, such as {{}}.");
+        }
+
+        var settings = new ChannelSettings();
+        foreach (var property in value.EnumerateObject())
+        {
+            throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\".");
+        }
+
+        return settings;
     }
 }

@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       version:
-        description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1
+        description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1, or a channel of npr.json such as next
         required: false
         default: ''
         type: string
@@ -73,7 +73,8 @@ on:
 # No permissions block: the job uses the permissions of the caller, so only a caller that turns on
 # attestations needs attestations: write. GitHub checks a declared block against every caller.
 concurrency:
-  group: npr-${{ github.repository }}-${{ github.ref }}
+  # Each channel queues apart from releases, since GitHub keeps one pending run per group. A version has a dot, and a channel name does not.
+  group: npr-${{ github.repository }}-${{ github.ref }}-${{ (inputs.version == '' || contains(inputs.version, '.')) && 'release' || inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -121,6 +122,8 @@ jobs:
         with:
           fetch-depth: 0
           path: repository
+          # A channel prerelease started by workflow_run builds the commit that CI tested, not the newest commit.
+          ref: ${{ inputs.version != '' && !contains(inputs.version, '.') && github.event.workflow_run.head_sha || '' }}
       - name: Check Out Release Tool
         uses: actions/checkout@v7.0.1
         with:

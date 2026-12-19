@@ -12,7 +12,7 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase publish --artifact-directory PATH [--artifact-id ID] [--attestations KINDS] [--attestation-id ID] [--attestation-url URL] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--attestations KINDS] [--root PATH] [--config FILE].\n       npr --help|--version.";
+    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase publish --artifact-directory PATH [--release-version CHANNEL] [--artifact-id ID] [--attestations KINDS] [--attestation-id ID] [--attestation-url URL] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL].\n       npr verify --release-version VERSION --artifact-directory PATH [--attestations KINDS] [--root PATH] [--config FILE].\n       npr --help|--version.";
 
     /// <summary>
     /// The exit code of a usage error.
@@ -100,14 +100,26 @@ public static class NprCli
             }
         }
 
-        ReleaseVersion? version;
-        try
+        // A release version is a version, or the name of a channel declared in npr.json, which chooses the version.
+        ReleaseVersion? version = null;
+        string? channel = null;
+        if (values.TryGetValue("--release-version", out var text))
         {
-            version = values.TryGetValue("--release-version", out var text) ? ReleaseVersion.Parse(text) : null;
-        }
-        catch (ReleaseException exception)
-        {
-            return Fail(error, exception.Message);
+            if (args[0] != "verify" && PrereleaseChannel.IsValidName(text))
+            {
+                channel = text;
+            }
+            else
+            {
+                try
+                {
+                    version = ReleaseVersion.Parse(text);
+                }
+                catch (ReleaseException exception)
+                {
+                    return Fail(error, args[0] == "verify" ? exception.Message : $"{exception.Message} Or name a channel of {NprConfig.FileName}, such as next.");
+                }
+            }
         }
 
         if (args[0] == "preflight" && values.ContainsKey("--artifact-directory"))
@@ -136,7 +148,7 @@ public static class NprCli
 
         if (mode == ReleaseMode.PublishPhase && (version is not null || !values.ContainsKey("--artifact-directory")))
         {
-            return Fail(error, "release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version.");
+            return Fail(error, "release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel.");
         }
 
         long? artifactId = null;
@@ -198,7 +210,7 @@ public static class NprCli
             var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
             if (args[0] == "preflight")
             {
-                return Preflight(root, config, version, output, error, host);
+                return Preflight(root, config, version, channel, output, error, host);
             }
 
             if (mode is null)
@@ -208,7 +220,7 @@ public static class NprCli
 
             return config.Runner is { } runner && host.Environment(RunnerVariable) != "1"
                 ? Dispatch(runner, args[0], root, values, output, error, host)
-                : Release(mode.Value, root, config, values, version, artifactId, (attest, attestation), output, error, host);
+                : Release(mode.Value, root, config, values, version, channel, artifactId, (attest, attestation), output, error, host);
         }
         catch (Exception exception) when (exception is ReleaseException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
@@ -231,7 +243,7 @@ public static class NprCli
         return result.ExitCode;
     }
 
-    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, long? artifactId, (bool Required, ReleaseAttestation? Attestation) attest, TextWriter output, TextWriter error, NprHost host)
+    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, string? channel, long? artifactId, (bool Required, ReleaseAttestation? Attestation) attest, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var artifacts = values.TryGetValue("--artifact-directory", out var directory)
@@ -241,7 +253,7 @@ public static class NprCli
         var http = host.Http;
         var nuget = new NuGetClient(http, host.NuGetSource, host.NuGetFlatContainer);
         var publishes = mode is ReleaseMode.Release or ReleaseMode.PublishPhase;
-        var github = publishes || config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? GitHub(config, root, actions, http, host, error) : null;
+        var github = publishes || channel is not null || config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? GitHub(config, root, actions, http, host, error) : null;
         var options = new ReleaseOptions
         {
             Root = root,
@@ -250,6 +262,7 @@ public static class NprCli
             Runner = host.Runner,
             Identity = actions ? Git.ActionsIdentity : null,
             Version = version,
+            PrereleaseChannel = channel,
             NuGet = nuget,
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget),
             GitHub = publishes ? github : null,
@@ -257,7 +270,7 @@ public static class NprCli
             RequirePreservedArtifact = actions,
             RequireAttestation = attest.Required,
             Attestation = attest.Attestation,
-            ReleaseNotes = config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!) : null,
+            ReleaseNotes = Notes(config, channel, github),
             Downloader = config.Download.Count > 0 ? Downloader(config, root, actions, host) : null,
             ConsumerSources = host.ConsumerSources,
             Clock = host.Clock,
@@ -272,7 +285,7 @@ public static class NprCli
     }
 
     // A preflight runs no hooks, and checks only what it can without changing anything.
-    private static int Preflight(string root, NprConfig config, ReleaseVersion? version, TextWriter output, TextWriter error, NprHost host)
+    private static int Preflight(string root, NprConfig config, ReleaseVersion? version, string? channel, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
@@ -289,24 +302,31 @@ public static class NprCli
             Runner = host.Runner,
             Identity = actions ? Git.ActionsIdentity : null,
             Version = version,
+            PrereleaseChannel = channel,
             NuGet = nuget,
             ApiKey = () => throw new ReleaseException("A preflight never publishes."),
             CredentialsCheck = () => NuGetCredentials.Check(host.Environment, host.Http, nuget),
             GitHub = github,
             Rulesets = rulesets,
-            ReleaseNotes = config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!) : null,
+            ReleaseNotes = Notes(config, channel, github),
             Progress = error.WriteLine,
         };
 
         var result = new ReleaseEngine(options).Preflight();
-        output.WriteLine(new JsonObject
+        var json = new JsonObject
         {
             ["operation"] = "preflight",
             ["version"] = result.Version.ToString(),
             ["tag"] = result.Tag,
             ["branch"] = result.Branch,
             ["checks"] = new JsonArray([.. result.Checks.Select(check => JsonValue.Create(check))]),
-        }.ToJsonString());
+        };
+        if (channel is not null)
+        {
+            json["channel"] = channel;
+        }
+
+        output.WriteLine(json.ToJsonString());
         return 0;
     }
 
@@ -374,6 +394,12 @@ public static class NprCli
         error.WriteLine($"Verified the build provenance attestations of {string.Join(", ", files.Select(file => Path.GetFileName(file)))}.");
         return [.. files.Select(file => Path.GetFileName(file))];
     }
+
+    // A channel prerelease, built from every push, takes GitHub's notes also when they list no pull request.
+    private static GitHubReleaseNotes? Notes(NprConfig config, string? channel, GitHubClient? github) =>
+        channel is not null && github is not null ? new GitHubReleaseNotes(github, requirePullRequests: false)
+        : config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!)
+        : null;
 
     private static GitHubClient? GitHub(NprConfig config, string root, bool actions, HttpClient http, NprHost host, TextWriter error)
     {
@@ -460,6 +486,11 @@ public static class NprCli
         if (phase is not null)
         {
             json["phase"] = phase;
+        }
+
+        if (result.PrereleaseChannel is { } channel)
+        {
+            json["channel"] = channel;
         }
 
         if (result.Attestation is { } attestation)

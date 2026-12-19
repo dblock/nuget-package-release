@@ -15,7 +15,7 @@ inputs:
     description: Optional npr.json path relative to the root
     default: ''
   version:
-    description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1
+    description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1, or a channel of npr.json such as next
     default: ''
   dotnet-version:
     description: .NET SDK versions to set up, or empty to use the SDK on the runner
@@ -149,6 +149,7 @@ runs:
         NPR_ATTESTATIONS: ${{ steps.attestations.outputs.kinds }}
         NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
         NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        NPR_VERSION: ${{ inputs.version }}
         NUGET_USER: ${{ inputs.nuget-user }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -160,6 +161,8 @@ runs:
         if [[ -n "$NPR_ATTESTATIONS" ]]; then arguments+=(--attestations "$NPR_ATTESTATIONS"); fi
         if [[ -n "$NPR_ATTESTATION_ID" ]]; then arguments+=(--attestation-id "$NPR_ATTESTATION_ID"); fi
         if [[ -n "$NPR_ATTESTATION_URL" ]]; then arguments+=(--attestation-url "$NPR_ATTESTATION_URL"); fi
+        # A channel names the release again, and npr checks it against the prepared release.
+        if [[ -n "$NPR_VERSION" && "$NPR_VERSION" != *.* ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
         if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
         result="$RUNNER_TEMP/npr-result.json"
         dotnet "$RUNNER_TEMP/npr-tool/npr.dll" "${arguments[@]}" > "$result"

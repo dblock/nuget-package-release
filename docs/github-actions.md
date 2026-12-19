@@ -2,7 +2,7 @@
 
 The reusable `release.yml` workflow releases a repository from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup.
 
-The workflow releases the branch it was started on. That is the default branch, unless the `branches` setting lists [maintenance branches](configuration.md#maintenance-branches).
+The workflow releases the branch it was started on. That is the default branch, unless the `branches` setting lists [maintenance branches](configuration.md#maintenance-branches). When a `workflow_run` event starts a [channel prerelease](configuration.md#prerelease-channels), it checks out the commit of the run that triggered it. Each channel queues in its own concurrency group, apart from releases.
 
 ## Inputs
 
@@ -11,7 +11,7 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 | Input | Default | Description |
 | --- | --- | --- |
 | `tool-ref` | required | The nuget-package-release tag, the same as the tag of the workflow. |
-| `version` | the version file | An explicit version to release, which may be a [prerelease](configuration.md#prereleases). |
+| `version` | the version file | An explicit version to release, which may be a [prerelease](configuration.md#prereleases), or a [channel](configuration.md#prerelease-channels) such as `next`. |
 | `config` | `npr.json` | The path of the settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |

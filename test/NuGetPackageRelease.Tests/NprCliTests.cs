@@ -34,15 +34,18 @@ public class NprCliTests
     [InlineData("--config is given more than once.", "release", "--config", "a.json", "--config", "b.json")]
     [InlineData("verify needs --release-version and --artifact-directory.", "verify", "--release-version", "1.2.3")]
     [InlineData("verify needs --release-version and --artifact-directory.", "verify", "--artifact-directory", "artifacts")]
-    [InlineData("\"1.2\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1.", "release", "--release-version", "1.2")]
+    [InlineData("\"1.2\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1. Or name a channel of npr.json, such as next.", "release", "--release-version", "1.2")]
     [InlineData("Only release takes --phase.", "prepare", "--phase", "prepare")]
     [InlineData("--phase must be prepare or publish, not tag.", "release", "--phase", "tag")]
-    [InlineData("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version.", "release", "--phase", "publish")]
-    [InlineData("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version.", "release", "--phase", "publish", "--artifact-directory", "a", "--release-version", "1.2.3")]
+    [InlineData("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel.", "release", "--phase", "publish")]
+    [InlineData("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel.", "release", "--phase", "publish", "--artifact-directory", "a", "--release-version", "1.2.3")]
     [InlineData("Only release --phase publish takes --artifact-id.", "release", "--artifact-id", "1")]
     [InlineData("Only release --phase publish takes --artifact-id.", "release", "--phase", "prepare", "--artifact-id", "1")]
     [InlineData("--artifact-id must be a positive number, not -1.", "release", "--phase", "publish", "--artifact-directory", "a", "--artifact-id", "-1")]
     [InlineData("--artifact-id must be a positive number, not 0.", "release", "--phase", "publish", "--artifact-directory", "a", "--artifact-id", "0")]
+    [InlineData("\"Next\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1. Or name a channel of npr.json, such as next.", "release", "--release-version", "Next")]
+    [InlineData("\"patch\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1. Or name a channel of npr.json, such as next.", "preflight", "--release-version", "patch")]
+    [InlineData("\"next\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1.", "verify", "--release-version", "next", "--artifact-directory", "a")]
     public void RejectsInvalidArguments(string message, params string[] args)
     {
         var (code, output, error) = Run(args);

@@ -18,6 +18,12 @@ dotnet npr release --phase publish --artifact-directory ../npr-release
 
 In GitHub Actions, where `GITHUB_ACTIONS` is `true`, the publish phase needs `--artifact-id ID`, and fails without it. It downloads the uploaded `npr-release-<run>-<attempt>` artifact through the REST API before anything is published. It must belong to the current run and attempt from `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`, not be expired, match the size and SHA-256 that GitHub lists, and hold exactly the files of the manifest with the same bytes. This needs the `actions: read` permission. The action passes `--attestations build-provenance`, `--attestation-id`, and `--attestation-url` when it [attests](github-actions.md#attest-build-provenance) the files. With `--attestations build-provenance` and no `--attestation-id`, the publish phase fails before it publishes. `build-provenance` is the only kind, and an empty list means none.
 
+`--release-version` also takes the name of a [channel](configuration.md#prerelease-channels) that `npr.json` declares, such as `next`. It releases a channel prerelease of the checked-out commit, such as `1.2.0-next.14`, instead of the version file. It works with `npr prepare`, `npr release`, both phases, and `npr preflight`, and the publish phase needs the same channel as the prepare phase. A channel prerelease uses GitHub for its notes, so it needs a GitHub token when the remote is on GitHub, also to prepare. It leaves the checkout on a detached HEAD at the release commit. Its preflight checks that the remote would accept the tag, and only the tag rulesets, since nothing is pushed to a branch.
+
+```sh
+dotnet npr release --release-version next
+```
+
 `npr verify` checks later that nuget.org serves the packages that a release kept in its artifact directory, such as the downloaded workflow artifact.
 
 ```sh
@@ -50,4 +56,4 @@ A release writes a result like this one.
 {"operation":"release","version":"1.2.0","tag":"v1.2.0","packages":[{"id":"Example.Widget","file-name":"Example.Widget.1.2.0.nupkg","outcome":"published"}],"next-version":"1.2.1","verification":"verified"}
 ```
 
-A phase adds `"phase":"prepare"` or `"phase":"publish"`. A publish phase with an attestation adds `attestations`, with one entry of the `kind` `build-provenance`, with its `id`, its `url` when the workflow reported one, and the `name` and `sha256` of each file under `subjects`. With [release assets](configuration.md#release-assets), the result also lists each attached file under `assets`, with its `name`, `size`, and `sha256`, ending with the inventory.
+A phase adds `"phase":"prepare"` or `"phase":"publish"`. A channel prerelease, and its preflight, add `"channel":"next"`, and its packages have the outcome `skipped`, since nothing is published to nuget.org. A publish phase with an attestation adds `attestations`, with one entry of the `kind` `build-provenance`, with its `id`, its `url` when the workflow reported one, and the `name` and `sha256` of each file under `subjects`. With [release assets](configuration.md#release-assets), the result also lists each attached file under `assets`, with its `name`, `size`, and `sha256`, ending with the inventory.

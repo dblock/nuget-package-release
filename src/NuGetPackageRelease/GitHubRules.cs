@@ -38,17 +38,17 @@ internal static class GitHubRules
     /// Finds the rules that would reject pushing the branch and creating the tag, and warns about branch protection that the token cannot read.
     /// </summary>
     /// <param name="github">The GitHub client.</param>
-    /// <param name="branch">The release branch.</param>
+    /// <param name="branch">The release branch, or null when the release pushes only its tag.</param>
     /// <param name="tag">The release tag.</param>
     /// <returns>The blocking rules, and warnings.</returns>
     /// <exception cref="ReleaseException">GitHub failed.</exception>
-    public static (IReadOnlyList<string> Blockers, IReadOnlyList<string> Warnings) Check(GitHubClient github, string branch, string tag)
+    public static (IReadOnlyList<string> Blockers, IReadOnlyList<string> Warnings) Check(GitHubClient github, string? branch, string tag)
     {
         var rulesets = new Dictionary<long, GitHubRuleset>();
         GitHubRuleset Ruleset(long id) => rulesets.TryGetValue(id, out var found) ? found : rulesets[id] = github.Ruleset(id);
 
         var blockers = new List<string>();
-        foreach (var group in github.BranchRules(branch).Where(rule => BranchBlockers.Contains(rule.Type)).GroupBy(rule => rule.RulesetId))
+        foreach (var group in (branch is null ? [] : github.BranchRules(branch)).Where(rule => BranchBlockers.Contains(rule.Type)).GroupBy(rule => rule.RulesetId))
         {
             var ruleset = Ruleset(group.Key);
             if (!Bypass.Contains(ruleset.CurrentUserCanBypass))
@@ -67,7 +67,7 @@ internal static class GitHubRules
             }
         }
 
-        IReadOnlyList<string> warnings = github.IsProtected(branch)
+        IReadOnlyList<string> warnings = branch is not null && github.IsProtected(branch)
             ? [$"The branch {branch} has branch protection. Reading its push restrictions needs admin access, so make sure that the workflow may push to it."]
             : [];
         return (blockers, warnings);

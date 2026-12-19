@@ -27,7 +27,8 @@ public interface IReleaseNotesProvider
 /// The release notes that GitHub generates from the pull requests merged since the previous release.
 /// </summary>
 /// <param name="github">The GitHub client of the repository.</param>
-public sealed class GitHubReleaseNotes(GitHubClient github) : IReleaseNotesProvider
+/// <param name="requirePullRequests">Whether notes that list no merged pull request stop the release. A channel prerelease, built from every push, accepts them.</param>
+public sealed class GitHubReleaseNotes(GitHubClient github, bool requirePullRequests = true) : IReleaseNotesProvider
 {
     private const string FullChangelog = "**Full Changelog**";
 
@@ -39,7 +40,7 @@ public sealed class GitHubReleaseNotes(GitHubClient github) : IReleaseNotesProvi
 
         // GitHub always adds a comparison link, even when no pull request was merged.
         var content = string.Join('\n', notes.Split('\n').Where(line => !line.TrimStart().StartsWith(FullChangelog, StringComparison.Ordinal)));
-        return Changelog.HasNotes(content)
+        return !requirePullRequests || Changelog.HasNotes(content)
             ? notes
             : throw new ReleaseException($"GitHub generated empty release notes for {request.Tag}. Merge a pull request before releasing.");
     }

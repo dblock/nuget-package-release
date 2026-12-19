@@ -314,6 +314,116 @@ public sealed partial class Git
     public void Bundle(string path, string branch, string tag) => Run("bundle", "create", "--quiet", path, $"refs/heads/{branch}", $"refs/tags/{tag}");
 
     /// <summary>
+    /// Writes a bundle with only a tag, for a channel prerelease, whose release commit is on no branch.
+    /// </summary>
+    /// <param name="path">The bundle path.</param>
+    /// <param name="tag">The tag.</param>
+    public void Bundle(string path, string tag) => Run("bundle", "create", "--quiet", path, $"refs/tags/{tag}");
+
+    /// <summary>
+    /// The tags of a remote that match a glob, such as <c>v*</c>, with the commits they point to.
+    /// </summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="pattern">The glob, matched against the tag name.</param>
+    /// <returns>The commit of each tag.</returns>
+    public IReadOnlyDictionary<string, string> RemoteTags(string remote, string pattern)
+    {
+        var tags = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var parts in Run("ls-remote", "--tags", "--end-of-options", remote, $"refs/tags/{pattern}").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r').Split('\t')))
+        {
+            // An annotated tag is listed twice, and its peeled line names the commit.
+            var name = parts[1]["refs/tags/".Length..];
+            if (name.EndsWith("^{}", StringComparison.Ordinal))
+            {
+                tags[name[..^3]] = parts[0];
+            }
+            else
+            {
+                tags.TryAdd(name, parts[0]);
+            }
+        }
+
+        return tags;
+    }
+
+    /// <summary>
+    /// Fetches the commits of remote tags without creating or changing local tags.
+    /// </summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="tags">The tags.</param>
+    public void FetchTagCommits(string remote, IEnumerable<string> tags)
+    {
+        var references = tags.Select(tag => $"refs/tags/{tag}").ToList();
+        if (references.Count > 0)
+        {
+            Run(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--end-of-options", remote, .. references]);
+        }
+    }
+
+    /// <summary>
+    /// The first parent of each commit, in one <c>git</c> call. A commit without a parent is left out.
+    /// </summary>
+    /// <param name="commits">The commits, which must exist locally.</param>
+    /// <returns>The first parent of each commit.</returns>
+    public IReadOnlyDictionary<string, string> Parents(IEnumerable<string> commits)
+    {
+        var list = commits.Distinct(StringComparer.Ordinal).ToList();
+        return list.Count == 0
+            ? new Dictionary<string, string>()
+            : Run(["rev-list", "--no-walk=unsorted", "--parents", .. list, "--"])
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(line => line.Split(' '))
+                .Where(fields => fields.Length > 1)
+                .ToDictionary(fields => fields[0], fields => fields[1], StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Fetches one tag from a remote as a local tag.
+    /// </summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="tag">The tag.</param>
+    public void FetchTag(string remote, string tag) => Run("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--end-of-options", remote, $"refs/tags/{tag}:refs/tags/{tag}");
+
+    /// <summary>
+    /// The local tags that point to a commit and match a glob.
+    /// </summary>
+    /// <param name="commit">The commit.</param>
+    /// <param name="pattern">The glob, such as <c>v*</c>.</param>
+    /// <returns>The tag names.</returns>
+    public IReadOnlyList<string> TagsAt(string commit, string pattern) =>
+        [.. Run("tag", "--list", "--points-at", commit, "--end-of-options", pattern).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+    /// <summary>
+    /// Detaches HEAD at a commit, or at the current commit, keeping the changes in the work tree. Later commits then move no branch.
+    /// </summary>
+    /// <param name="commit">The commit, or null for HEAD.</param>
+    public void Detach(string? commit = null) => Run(commit is null ? ["checkout", "--quiet", "--detach"] : ["checkout", "--quiet", "--detach", commit, "--"]);
+
+    /// <summary>
+    /// Pushes a tag, which the remote rejects when it already has the tag.
+    /// </summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="tag">The tag.</param>
+    /// <exception cref="ReleaseException">The remote rejected the push.</exception>
+    public void PushTag(string remote, string tag) => Push(remote, "--end-of-options", remote, $"refs/tags/{tag}:refs/tags/{tag}");
+
+    /// <summary>
+    /// Asks the remote whether it would accept HEAD as a new tag, without sending anything.
+    /// </summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="tag">The tag.</param>
+    /// <exception cref="ReleaseException">The remote would reject the push, or does not let this checkout push.</exception>
+    public void PushTagDryRun(string remote, string tag)
+    {
+        var command = Command(["push", "--dry-run", "--porcelain", "--end-of-options", remote, $"HEAD:refs/tags/{tag}"]);
+        var result = runner.Run(command, Root);
+        if (!result.Succeeded)
+        {
+            throw new ReleaseException($"{remote} would reject pushing {tag}. A channel prerelease pushes its tag, which takes push access, such as the contents: write permission in GitHub Actions.\n{string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0))}");
+        }
+    }
+
+    /// <summary>
     /// Pushes a branch and a tag together, so that either both or neither move.
     /// </summary>
     /// <param name="remote">The remote.</param>

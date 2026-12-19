@@ -18,7 +18,11 @@ public class ReleaseVersionTests
     [InlineData("1.2")]
     [InlineData("1.2.3.4")]
     [InlineData("01.2.3")]
-    [InlineData("1.2.3-beta")]
+    [InlineData("1.2.3-")]
+    [InlineData("1.2.3-rc..1")]
+    [InlineData("1.2.3-rc.01")]
+    [InlineData("1.2.3-rc_1")]
+    [InlineData("1.2.3-rc.1+build")]
     [InlineData("1.2.3+build")]
     [InlineData(" 1.2.3")]
     [InlineData("1.2.3\n")]
@@ -26,7 +30,56 @@ public class ReleaseVersionTests
     public void RejectsOtherVersions(string text)
     {
         var exception = Assert.Throws<ReleaseException>(() => ReleaseVersion.Parse(text));
-        Assert.Equal($"\"{text}\" is not a stable MAJOR.MINOR.PATCH version.", exception.Message);
+        Assert.Equal($"\"{text}\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1.", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("1.2.0-rc.1", "rc.1")]
+    [InlineData("1.2.0-beta", "beta")]
+    [InlineData("1.2.0-0.3.7", "0.3.7")]
+    [InlineData("1.2.0-x.7.z.92", "x.7.z.92")]
+    [InlineData("1.2.0-alpha-1.01a", "alpha-1.01a")]
+    public void ParsesPrereleases(string text, string prerelease)
+    {
+        var version = ReleaseVersion.Parse(text);
+        Assert.Equal(new ReleaseVersion(1, 2, 0, prerelease), version);
+        Assert.True(version.IsPrerelease);
+        Assert.Equal(text, version.ToString());
+        Assert.False(ReleaseVersion.Parse("1.2.0").IsPrerelease);
+    }
+
+    [Fact]
+    public void OrdersBySemVerPrecedence()
+    {
+        // The example of the SemVer specification, in ascending order.
+        string[] ordered = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1-rc.1", "1.0.1"];
+        var versions = ordered.Select(ReleaseVersion.Parse).ToList();
+        for (var index = 1; index < versions.Count; index++)
+        {
+            Assert.True(versions[index - 1] < versions[index], $"{versions[index - 1]} < {versions[index]}");
+            Assert.True(versions[index] > versions[index - 1]);
+        }
+
+        Assert.Equal(0, ReleaseVersion.Parse("1.0.0-rc.1").CompareTo(ReleaseVersion.Parse("1.0.0-rc.1")));
+        Assert.Equal(ordered, versions.OrderByDescending(version => version).Reverse().Select(version => version.ToString()));
+    }
+
+    [Theory]
+    [InlineData("1.2.3", "1.2.4")]
+    [InlineData("1.2.0-rc.1", "1.2.0-rc.2")]
+    [InlineData("1.2.0-rc.9", "1.2.0-rc.10")]
+    [InlineData("1.2.0-beta", "1.2.0-beta.1")]
+    [InlineData("1.2.0-1.beta", "1.2.0-2.beta")]
+    [InlineData("1.2.0-rc.2147483647", "1.2.0-rc.2147483647.1")]
+    [InlineData("1.2.0-rc.99999999999", "1.2.0-rc.99999999999.1")]
+    public void AdvancesToTheNextPatchOrPrerelease(string released, string next) =>
+        Assert.Equal(next, ReleaseVersion.Parse(released).NextPatch.ToString());
+
+    [Fact]
+    public void RejectsAnInvalidPrerelease()
+    {
+        var exception = Assert.Throws<ReleaseException>(() => new ReleaseVersion(1, 2, 0, "rc..1"));
+        Assert.Equal("\"rc..1\" is not a SemVer prerelease, such as rc.1.", exception.Message);
     }
 
     [Fact]

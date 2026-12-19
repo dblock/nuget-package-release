@@ -22,7 +22,7 @@ Before dispatching, run the commands in [Contributing](CONTRIBUTING.md) on `mast
 
 ## Publication
 
-Dispatch Publish from `master`, optionally with an explicit stable version. The workflow publishes the validated packages, pushes the release commit and the `v<version>` tag, creates the GitHub Release with the changelog notes and packages, and pushes the next development version. Its packages and recovery bundle are kept as the `npr-release-<run>-<attempt>` workflow artifact.
+Dispatch Publish from `master`, optionally with an explicit version. The workflow publishes the validated packages, pushes the release commit and the `v<version>` tag, creates the GitHub Release with the changelog notes and packages, and pushes the next development version. Its packages and recovery bundle are kept as the `npr-release-<run>-<attempt>` workflow artifact.
 
 Never overwrite or move an existing tag. nuget.org never overwrites or deletes a version, it can only hide one from search. If a release fails, read its log and rerun it: a rerun reuses published packages with the same contents and reconciles the tag and the GitHub Release.
 

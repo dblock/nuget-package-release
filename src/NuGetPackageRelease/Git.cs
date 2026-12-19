@@ -258,7 +258,7 @@ public sealed partial class Git
         Run("tag", "--list", "--merged", commit, "--end-of-options", "v*")
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(tag => (Tag: tag, Version: ReleaseVersion.TryParse(tag[1..])))
-            .Where(tag => tag.Version is not null)
+            .Where(tag => tag.Version is { IsPrerelease: false })
             .OrderByDescending(tag => tag.Version)
             .Select(tag => tag.Tag)
             .FirstOrDefault();

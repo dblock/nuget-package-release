@@ -16,6 +16,7 @@
 - [#35](https://github.com/dblock/nuget-package-release/pull/35): Add `version-references` and `release-references`, which keep the version in other files in step with the release - [@dblock](https://github.com/dblock).
 - [#36](https://github.com/dblock/nuget-package-release/pull/36): Release in two phases in GitHub Actions: the action prepares, uploads the `npr-release-*` artifact, downloads it again through the REST API, and publishes only when its run, attempt, digest, and bytes match the prepared files. `npr release --phase prepare|publish` runs the phases locally - [@dblock](https://github.com/dblock).
 - [#37](https://github.com/dblock/nuget-package-release/pull/37): Add the `attestations` input of the reusable workflow and the composite action. With `build-provenance`, it attests every package, release asset, and the inventory before publication. `npr verify --attestations build-provenance` checks them with `gh attestation verify`. The reusable `release.yml` no longer declares permissions, so callers must declare `actions: read`, `contents: write`, and `id-token: write`, plus `attestations: write` with `attestations` - [@dblock](https://github.com/dblock).
+- [#38](https://github.com/dblock/nuget-package-release/pull/38): Release SemVer prerelease versions, such as `1.2.0-rc.1`, as nuget.org prereleases and GitHub prereleases that never become the latest, with their own changelog section and `1.2.0-rc.2` as the next version - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

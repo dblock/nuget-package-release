@@ -175,7 +175,9 @@ public sealed partial class IntrideaChangelog(string placeholder) : Changelog
         }
 
         var match = PendingHeading().Match(lines.Lines[pending]);
-        if (ReleaseVersion.Parse(match.Groups["version"].Value) > version)
+        // A prerelease may date the section of its final version, such as 1.2.0 for 1.2.0-rc.1.
+        var pendingVersion = ReleaseVersion.Parse(match.Groups["version"].Value);
+        if (pendingVersion > version && !(version.IsPrerelease && pendingVersion == new ReleaseVersion(version.Major, version.Minor, version.Patch)))
         {
             throw new ReleaseException($"The changelog's pending version {match.Groups["version"].Value} is higher than the release version {version}.");
         }
@@ -233,10 +235,10 @@ public sealed partial class IntrideaChangelog(string placeholder) : Changelog
 
     internal static bool IsReleaseHeading(string line) => PendingHeading().IsMatch(line) || ReleasedHeading().IsMatch(line);
 
-    [GeneratedRegex(@"\A## (?<version>\d+\.\d+\.\d+) \(Next\)\s*\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A## (?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \(Next\)\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex PendingHeading();
 
-    [GeneratedRegex(@"\A## (?<version>\d+\.\d+\.\d+) \(\d{4}/\d{2}/\d{2}\)\s*\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A## (?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \(\d{4}/\d{2}/\d{2}\)\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex ReleasedHeading();
 }
 
@@ -320,9 +322,9 @@ public sealed partial class KeepAChangelog : Changelog
     [GeneratedRegex(@"\A## \[Unreleased\]\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex PendingHeading();
 
-    [GeneratedRegex(@"\A## \[(?<version>\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}\s*\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A## \[(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\] - \d{4}-\d{2}-\d{2}\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex ReleasedHeading();
 
-    [GeneratedRegex(@"\A\[Unreleased\]: (?<base>https?://\S+/compare/)(?<old>(?<prefix>[^.\d]*)\d+\.\d+\.\d+)\.\.\.(?<head>\S+)\s*\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A\[Unreleased\]: (?<base>https?://\S+/compare/)(?<old>(?<prefix>[^.\d]*)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.\.\.(?<head>\S+)\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex UnreleasedLink();
 }

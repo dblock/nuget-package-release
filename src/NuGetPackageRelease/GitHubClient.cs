@@ -200,14 +200,15 @@ public sealed partial class GitHubClient
     /// <param name="tag">The tag, which must already be on GitHub.</param>
     /// <param name="title">The title.</param>
     /// <param name="notes">The notes.</param>
-    /// <param name="latest">Whether GitHub may mark the release as the latest. False keeps the current latest release.</param>
+    /// <param name="latest">Whether GitHub may mark the release as the latest. False keeps the current latest release, and a prerelease is never the latest.</param>
+    /// <param name="prerelease">Whether GitHub marks the release as a prerelease.</param>
     /// <returns>The release.</returns>
     /// <exception cref="ReleaseException">GitHub refused the release.</exception>
-    public GitHubRelease CreateRelease(string tag, string title, string notes, bool latest = true)
+    public GitHubRelease CreateRelease(string tag, string title, string notes, bool latest = true, bool prerelease = false)
     {
         var url = new Uri(Api, $"repos/{Repository}/releases");
-        var payload = new Dictionary<string, object> { ["tag_name"] = tag, ["name"] = title, ["body"] = notes, ["draft"] = false, ["prerelease"] = false };
-        if (!latest)
+        var payload = new Dictionary<string, object> { ["tag_name"] = tag, ["name"] = title, ["body"] = notes, ["draft"] = false, ["prerelease"] = prerelease };
+        if (!latest || prerelease)
         {
             payload["make_latest"] = "false";
         }
@@ -313,9 +314,10 @@ public sealed partial class GitHubClient
     /// <param name="files">The files to attach.</param>
     /// <param name="latest">Whether GitHub may mark a new release as the latest. An existing release keeps its state.</param>
     /// <param name="assets">More files to attach, which are never replaced: an attached file with the same name must have the same contents.</param>
+    /// <param name="prerelease">Whether a new release is a prerelease, which is never the latest. An existing release keeps its state.</param>
     /// <returns>What changed.</returns>
     /// <exception cref="ReleaseException">GitHub failed or refused a change, or an attached file differs from one of <paramref name="assets"/>.</exception>
-    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest = true, IReadOnlyList<string>? assets = null)
+    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest = true, IReadOnlyList<string>? assets = null, bool prerelease = false)
     {
         ArgumentNullException.ThrowIfNull(files);
         assets ??= [];
@@ -330,7 +332,7 @@ public sealed partial class GitHubClient
         }
 
         var created = release is null;
-        release ??= CreateRelease(tag, title, notes, latest);
+        release ??= CreateRelease(tag, title, notes, latest, prerelease);
         var updated = !created && (release.Name != title || release.Body != notes);
         if (updated)
         {

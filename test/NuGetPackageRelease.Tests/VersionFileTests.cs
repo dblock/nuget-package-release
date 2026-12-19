@@ -99,8 +99,8 @@ public class VersionFileTests
     [InlineData("<Project><PropertyGroup Condition=\"'$(CI)' == 'true'\"><Version>1.0.0</Version></PropertyGroup></Project>", "Directory.Build.props must set <Version> exactly once, without a condition.")]
     [InlineData("<Project><PropertyGroup><Version Condition=\"true\">1.0.0</Version></PropertyGroup></Project>", "Directory.Build.props must set <Version> exactly once, without a condition.")]
     [InlineData("<Project><PropertyGroup><Version >1.0.0</Version></PropertyGroup></Project>", "Directory.Build.props must set <Version> as a single plain <Version>X.Y.Z</Version> element.")]
-    [InlineData("<Project><PropertyGroup><Version>$(Base).1</Version></PropertyGroup></Project>", "\"$(Base).1\" is not a stable MAJOR.MINOR.PATCH version.")]
-    [InlineData("<Project><PropertyGroup><Version>1.0.0-beta</Version></PropertyGroup></Project>", "\"1.0.0-beta\" is not a stable MAJOR.MINOR.PATCH version.")]
+    [InlineData("<Project><PropertyGroup><Version>$(Base).1</Version></PropertyGroup></Project>", "\"$(Base).1\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1.")]
+    [InlineData("<Project><PropertyGroup><Version>1.0.0-beta+1</Version></PropertyGroup></Project>", "\"1.0.0-beta+1\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1.")]
     public void RejectsUnusableVersions(string props, string message)
     {
         using var directory = new TemporaryDirectory();

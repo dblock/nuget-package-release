@@ -1,7 +1,7 @@
 namespace NuGetPackageRelease;
 
 /// <summary>
-/// Where a release goes, in the <c>destinations</c> of a channel in <c>npr.json</c>.
+/// Where a release goes, in the <c>destinations</c> of <c>npr.json</c> and of its channels.
 /// </summary>
 public enum Destination
 {

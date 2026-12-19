@@ -20,7 +20,7 @@ public class NprConfigTests
         Assert.Null(config.AssetsCommand);
         Assert.Null(config.ArtifactCheckCommand);
         Assert.Empty(config.Assets);
-        Assert.True(config.GitHubRelease);
+        Assert.Equal([Destination.NuGet, Destination.GitHub], config.Destinations);
         Assert.Null(config.DefaultBranch);
         Assert.Null(config.Branches);
         Assert.Null(config.GitHubRepository);
@@ -44,7 +44,7 @@ public class NprConfigTests
               "validation": [["dotnet", "build"], ["dotnet", "test"]],
               "pack": ["dotnet", "pack", "Widget.slnx"],
               "runner": ["dotnet", "run", "--project", "build/Release", "--"],
-              "github-release": false,
+              "destinations": ["nuget"],
               "default-branch": "main",
               "branches": ["main", "1-2-stable"],
               "github-repository": "example/widget",
@@ -63,7 +63,8 @@ public class NprConfigTests
         Assert.Equal(2, config.Validation.Count);
         Assert.Equal(["dotnet", "pack", "Widget.slnx"], config.Pack);
         Assert.Equal(["dotnet", "run", "--project", "build/Release", "--"], config.Runner);
-        Assert.False(config.GitHubRelease);
+        Assert.Equal([Destination.NuGet], config.Destinations);
+        Assert.False(config.ReleasesOnGitHub);
         Assert.Equal("main", config.DefaultBranch);
         Assert.Equal(["main", "1-2-stable"], config.Branches);
         Assert.Equal("example/widget", config.GitHubRepository);
@@ -94,7 +95,7 @@ public class NprConfigTests
     {
         Assert.Equal(NextVersion.Patch, NprConfig.Parse("""{"next-version": "patch"}""").NextVersion);
         Assert.Equal(NextVersion.Disabled, NprConfig.Parse("""{"next-version": "disabled"}""").NextVersion);
-        Assert.True(NprConfig.Parse("""{"github-release": true}""").GitHubRelease);
+        Assert.True(NprConfig.Parse("""{"destinations": ["github", "nuget"]}""").ReleasesOnGitHub);
     }
 
     [Fact]
@@ -124,7 +125,7 @@ public class NprConfigTests
     [InlineData("""{"artifact-check-command": ["make"]}""", "npr.json sets \"artifact-check-command\" without \"assets\".")]
     [InlineData("""{"assets": ["a.zip"], "artifact-check-command": ["make"]}""", "npr.json sets \"assets\" without \"assets-command\" or \"download\", which provide them.")]
     [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"]}""", "npr.json sets \"assets\" without \"artifact-check-command\", which checks them.")]
-    [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"], "artifact-check-command": ["make"], "github-release": false}""", "npr.json sets \"assets\", which needs \"github-release\" to be true.")]
+    [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"], "artifact-check-command": ["make"], "destinations": ["nuget"]}""", "npr.json sets \"assets\", which needs \"github\" in \"destinations\".")]
     public void RejectsInvalidReleaseAssets(string json, string message) =>
         Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
 
@@ -145,7 +146,11 @@ public class NprConfigTests
     [InlineData("""{"validation": [["dotnet"], []]}""", "npr.json setting \"validation\" item 2 must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"runner": []}""", "npr.json setting \"runner\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"pack": ["dotnet", ""]}""", "npr.json setting \"pack\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
-    [InlineData("""{"github-release": "false"}""", "npr.json setting \"github-release\" must be true or false.")]
+    [InlineData("""{"github-release": true}""", "npr.json sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting.")]
+    [InlineData("""{"github-release": false}""", "npr.json sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting.")]
+    [InlineData("""{"destinations": []}""", "npr.json setting \"destinations\" must list one or more of \"nuget\" and \"github\", such as [\"nuget\", \"github\"].")]
+    [InlineData("""{"destinations": ["github"]}""", "npr.json sets \"destinations\" without \"nuget\", which every release publishes to.")]
+    [InlineData("""{"destinations": ["nuget", "nuget"]}""", "npr.json setting \"destinations\" lists \"nuget\" more than once.")]
     [InlineData("""{"branches": "master"}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
     [InlineData("""{"branches": []}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
     [InlineData("""{"branches": ["master", " "]}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]

@@ -31,7 +31,7 @@ public sealed class GitHubReleaseNotesTests : IDisposable
 
     [Theory]
     [InlineData("""{ "changelog-format": "github-release-notes", "placeholder": "- Your change." }""", "npr.json sets \"placeholder\", which only applies to Intridea changelogs.")]
-    [InlineData("""{ "changelog-format": "github-release-notes", "github-release": false }""", "npr.json sets \"changelog-format\" to \"github-release-notes\", which needs \"github-release\" to be true.")]
+    [InlineData("""{ "changelog-format": "github-release-notes", "destinations": ["nuget"] }""", "npr.json sets \"changelog-format\" to \"github-release-notes\", which needs \"github\" in \"destinations\".")]
     public void RejectsSettingsThatDoNotApply(string json, string message) =>
         Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
 
@@ -211,7 +211,7 @@ public sealed class GitHubReleaseNotesTests : IDisposable
     {
         using var http = new HttpClient(fixture.GitHub);
         var config = new NprConfig { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes };
-        var withoutRelease = fixture.Options(config with { GitHubRelease = false }) with { ReleaseNotes = new GitHubReleaseNotes(fixture.GitHub.Client(http)) };
+        var withoutRelease = fixture.Options(config with { Destinations = [Destination.NuGet] }) with { ReleaseNotes = new GitHubReleaseNotes(fixture.GitHub.Client(http)) };
 
         Assert.Equal("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.", fixture.Fails(ReleaseMode.Prepare, config).Message);
         Assert.Equal("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(withoutRelease).Run(ReleaseMode.Prepare)).Message);

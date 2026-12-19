@@ -688,7 +688,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var channel = options.PrereleaseChannel;
 
         // A channel prerelease goes only to the destinations of its channel.
-        var destinations = channel is null ? [Destination.NuGet, Destination.GitHub] : Config.Channels[channel].Destinations;
+        var destinations = channel is null ? Config.Destinations : Config.Channels[channel].Destinations;
         var publishes = destinations.Contains(Destination.NuGet);
         var outcomes = packages!.All.ToDictionary(package => package.Path, package => publishes ? "pending" : "skipped");
 
@@ -708,7 +708,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Step(ReleaseStep.Push, () => Push(remote, branch, tag, commit));
         }
 
-        if (options.GitHub is { } github && Config.GitHubRelease && destinations.Contains(Destination.GitHub))
+        if (options.GitHub is { } github && Config.ReleasesOnGitHub && destinations.Contains(Destination.GitHub))
         {
             Step(ReleaseStep.Host, () =>
             {
@@ -842,7 +842,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
     private void CheckReleaseNotes()
     {
-        if (Config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && (options.ReleaseNotes is null || !Config.GitHubRelease))
+        if (Config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && (options.ReleaseNotes is null || !Config.ReleasesOnGitHub))
         {
             throw new ReleaseException("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.");
         }
@@ -1182,9 +1182,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             return;
         }
 
-        if (options.GitHub is not { } github || !Config.GitHubRelease)
+        if (options.GitHub is not { } github || !Config.ReleasesOnGitHub)
         {
-            options.Progress($"Skipped the retention of the {channel} channel, because {(Config.GitHubRelease ? "the release has no GitHub repository" : "\"github-release\" is false")}.");
+            options.Progress($"Skipped the retention of the {channel} channel, because {(Config.ReleasesOnGitHub ? "the release has no GitHub repository" : "the top-level \"destinations\" do not include \"github\"")}.");
             return;
         }
 

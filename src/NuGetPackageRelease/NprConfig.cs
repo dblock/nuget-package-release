@@ -182,9 +182,14 @@ public sealed record NprConfig
     public IReadOnlyList<string>? Runner { get; init; }
 
     /// <summary>
-    /// Whether to create a GitHub Release.
+    /// Where a release goes, written <c>"destinations": ["nuget", "github"]</c>, the default. It must include nuget.org, and <c>["nuget"]</c> creates no GitHub Release.
     /// </summary>
-    public bool GitHubRelease { get; init; } = true;
+    public IReadOnlyList<Destination> Destinations { get; init; } = [Destination.NuGet, Destination.GitHub];
+
+    /// <summary>
+    /// Whether a release creates a GitHub Release, because <see cref="Destinations"/> includes GitHub.
+    /// </summary>
+    public bool ReleasesOnGitHub => Destinations.Contains(Destination.GitHub);
 
     /// <summary>
     /// The default branch, or null to discover it.
@@ -289,7 +294,8 @@ public sealed record NprConfig
                     "assets" => config with { Assets = AssetPatterns(value, setting) },
                     "download" => config with { Download = Downloads(value, setting) },
                     "content-audit-allow" => config with { ContentAuditAllow = PackagePatterns(value, setting) },
-                    "github-release" => config with { GitHubRelease = Boolean(value, setting) },
+                    "destinations" => config with { Destinations = ChannelSettings.DestinationList(value, setting, "[\"nuget\", \"github\"]") },
+                    "github-release" => throw new ReleaseException($"{name} sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting."),
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },
                     "github-repository" => config with { GitHubRepository = Repository(String(value, setting), setting) },
@@ -347,9 +353,14 @@ public sealed record NprConfig
             throw new ReleaseException($"{name} sets \"placeholder\", which only applies to Intridea changelogs.");
         }
 
-        if (ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && !GitHubRelease)
+        if (!Destinations.Contains(Destination.NuGet))
         {
-            throw new ReleaseException($"{name} sets \"changelog-format\" to \"github-release-notes\", which needs \"github-release\" to be true.");
+            throw new ReleaseException($"{name} sets \"destinations\" without \"nuget\", which every release publishes to.");
+        }
+
+        if (ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && !ReleasesOnGitHub)
+        {
+            throw new ReleaseException($"{name} sets \"changelog-format\" to \"github-release-notes\", which needs \"github\" in \"destinations\".");
         }
 
         if (Placeholder is not null)
@@ -368,9 +379,9 @@ public sealed record NprConfig
             throw new ReleaseException($"{name} sets \"next-version\" to the prerelease {prerelease}, and a semantic workflow releases only stable versions.");
         }
 
-        if (Channels.Where(channel => channel.Value.Destinations.Contains(Destination.GitHub)).Select(channel => channel.Key).FirstOrDefault() is { } github && !GitHubRelease)
+        if (Channels.Where(channel => channel.Value.Destinations.Contains(Destination.GitHub)).Select(channel => channel.Key).FirstOrDefault() is { } github && !ReleasesOnGitHub)
         {
-            throw new ReleaseException($"{name} sets the channel \"{github}\", which releases on GitHub, so it needs \"github-release\" to be true, or the \"destinations\" [\"nuget\"].");
+            throw new ReleaseException($"{name} sets the channel \"{github}\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].");
         }
 
         if (Assets.Count == 0 && (AssetsCommand is not null || ArtifactCheckCommand is not null))
@@ -388,9 +399,9 @@ public sealed record NprConfig
             throw new ReleaseException($"{name} sets \"assets\" without \"artifact-check-command\", which checks them.");
         }
 
-        if (Assets.Count > 0 && !GitHubRelease)
+        if (Assets.Count > 0 && !ReleasesOnGitHub)
         {
-            throw new ReleaseException($"{name} sets \"assets\", which needs \"github-release\" to be true.");
+            throw new ReleaseException($"{name} sets \"assets\", which needs \"github\" in \"destinations\".");
         }
 
         return this;
@@ -400,13 +411,6 @@ public sealed record NprConfig
         value.ValueKind == JsonValueKind.String && value.GetString()!.Trim().Length > 0
             ? value.GetString()!
             : throw new ReleaseException($"{setting} must be a non-empty string.");
-
-    private static bool Boolean(JsonElement value, string setting) => value.ValueKind switch
-    {
-        JsonValueKind.True => true,
-        JsonValueKind.False => false,
-        _ => throw new ReleaseException($"{setting} must be true or false."),
-    };
 
     internal static int Integer(JsonElement value, string setting, int minimum, int maximum) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number >= minimum && number <= maximum
@@ -594,7 +598,7 @@ public sealed record ChannelSettings
         {
             settings = property.Name switch
             {
-                "destinations" => settings with { Destinations = DestinationList(property.Value, $"{setting} setting \"destinations\"") },
+                "destinations" => settings with { Destinations = DestinationList(property.Value, $"{setting} setting \"destinations\"", "[\"github\"]") },
                 "keep" => settings with { Keep = NprConfig.Integer(property.Value, $"{setting} setting \"keep\"", 1, 1000) },
                 _ => throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\"."),
             };
@@ -608,9 +612,9 @@ public sealed record ChannelSettings
         return settings;
     }
 
-    internal static IReadOnlyList<Destination> DestinationList(JsonElement value, string setting)
+    internal static IReadOnlyList<Destination> DestinationList(JsonElement value, string setting, string example)
     {
-        var message = $"{setting} must list one or more of \"nuget\" and \"github\", such as [\"github\"].";
+        var message = $"{setting} must list one or more of \"nuget\" and \"github\", such as {example}.";
         if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
         {
             throw new ReleaseException(message);

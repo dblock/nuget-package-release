@@ -18,6 +18,7 @@
 - [#37](https://github.com/dblock/nuget-package-release/pull/37): Add the `attestations` input of the reusable workflow and the composite action. With `build-provenance`, it attests every package, release asset, and the inventory before publication. `npr verify --attestations build-provenance` checks them with `gh attestation verify`. The reusable `release.yml` no longer declares permissions, so callers must declare `actions: read`, `contents: write`, and `id-token: write`, plus `attestations: write` with `attestations` - [@dblock](https://github.com/dblock).
 - [#38](https://github.com/dblock/nuget-package-release/pull/38): Release SemVer prerelease versions, such as `1.2.0-rc.1`, as nuget.org prereleases and GitHub prereleases that never become the latest, with their own changelog section and `1.2.0-rc.2` as the next version - [@dblock](https://github.com/dblock).
 - [#39](https://github.com/dblock/nuget-package-release/pull/39): Add `channels`, which release a GitHub prerelease such as `1.2.0-next.14` from each passing build of the default branch when the release version is a channel name, such as `next`. The tag is on a release commit that is never pushed to a branch, and the changelog stays unchanged - [@dblock](https://github.com/dblock).
+- [#40](https://github.com/dblock/nuget-package-release/pull/40): Add the `destinations` of a channel, so a channel can publish its prereleases to nuget.org, besides or instead of GitHub - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

@@ -9,7 +9,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - The simulated nuget.org and GitHub in `NuGetPackageRelease.Testing` answer only their `example.com` hosts and throw for any other host, and `ReleaseTestProject` never runs `gh`. Keep it that way, so tests, including consumers' tests, never reach a real service.
 - Keep command names, workflow inputs, environment variables, artifact names, and the release order consistent with npm-package-release, ruby-gem-release, and rust-crate-release, unless .NET or nuget.org requires a difference recorded in DESIGN.
 - Pack once, validate those exact files, and publish the same files. Never re-pack in a later step.
-- Publish before pushing the tag, so a rejected version is never tagged. Never move or delete a tag, and never retry publication automatically.
+- Publish before pushing the tag, so a rejected version is never tagged. A channel prerelease is the exception: it pushes its tag first, because the tag reserves its number. Never move or delete a tag, and never retry publication automatically.
 - nuget.org signs every package it accepts. Compare package contents, not raw bytes, when reusing a published version or verifying visibility, and fail when contents differ.
 - `npr` writes only its JSON result to standard output, and progress and errors to standard error. It exits with 0 on success, 1 when the release fails, `npr preflight` finds a problem, or `npr verify` does not see every package, and 2 for a usage error.
 - `action.yml` builds `npr` from its own checkout and passes every input through environment variables, never by expanding expressions inside `run` scripts. `release.yml` checks out the release tool without credentials. Run `actionlint` after changing workflows.

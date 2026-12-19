@@ -9,6 +9,8 @@ public sealed class PrereleaseChannelTests : IDisposable
 {
     private static readonly NprConfig Channel = new() { Validation = [], Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() } };
 
+    private static readonly NprConfig NuGetChannel = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
+
     private readonly ReleaseFixture fixture = new();
 
     [Theory]
@@ -73,7 +75,135 @@ public sealed class PrereleaseChannelTests : IDisposable
         Assert.Equal("npr.json setting \"channels\" must be an object of channels, such as {\"next\": {}}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": ["next"] }""")).Message);
         Assert.Equal("npr.json setting \"channels\" channel \"next\" must be an object, such as {}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": true } }""")).Message);
         Assert.Equal("npr.json setting \"channels\" channel \"next\" has an unknown setting \"latest\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "latest": true } } }""")).Message);
-        Assert.Equal("npr.json sets \"channels\", which needs \"github-release\" to be true, since a channel prerelease is a GitHub prerelease.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {} }, "github-release": false }""")).Message);
+        Assert.Equal("npr.json sets the channel \"next\", which releases on GitHub, so it needs \"github-release\" to be true, or the \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {} }, "github-release": false }""")).Message);
+    }
+
+    [Fact]
+    public void ReadsTheDestinations()
+    {
+        Assert.Equal([Destination.GitHub], NprConfig.Parse("""{ "channels": { "next": {} } }""").Channels["next"].Destinations);
+        Assert.Equal([Destination.GitHub, Destination.NuGet], NprConfig.Parse("""{ "channels": { "next": { "destinations": ["github", "nuget"] } } }""").Channels["next"].Destinations);
+        Assert.Equal([Destination.NuGet], NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] } }, "github-release": false }""").Channels["next"].Destinations);
+        Assert.Equal("npr.json sets the channel \"nightly\", which releases on GitHub, so it needs \"github-release\" to be true, or the \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] }, "nightly": { "destinations": ["nuget", "github"] } }, "github-release": false }""")).Message);
+        foreach (var invalid in new[] { "[]", "\"github\"", "[\"npm\"]", "[1]" })
+        {
+            Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" must list one or more of \"nuget\" and \"github\", such as [\"github\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{ "channels": { "next": { "destinations": {{invalid}} } } }""")).Message);
+        }
+
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" lists \"nuget\" more than once.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget", "nuget"] } } }""")).Message);
+    }
+
+    [Fact]
+    public void PublishesToNuGetOrg()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
+
+        var result = Run(config: config);
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.All(result.Packages, package => Assert.Equal("published", package.Outcome));
+        Assert.Equal(VerificationStatus.Verified, result.Verification);
+        Assert.Contains(("example.widget", "1.2.3-next.1"), fixture.Feed.Packages.Keys);
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+        Assert.Null(result.NextVersion);
+    }
+
+    [Fact]
+    public void PublishesOnlyToNuGetOrg()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.NuGet] } } };
+
+        var result = Run(config: config);
+
+        Assert.Contains(("example.widget", "1.2.3-next.1"), fixture.Feed.Packages.Keys);
+        Assert.All(result.Packages, package => Assert.Equal("published", package.Outcome));
+        Assert.Equal(VerificationStatus.Verified, result.Verification);
+        Assert.Empty(fixture.GitHub.Releases);
+        Assert.Equal(result.Commit, fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
+    }
+
+    [Fact]
+    public void PushesTheTagBeforePublishingToNuGetOrg()
+    {
+        var steps = new List<string>();
+        var hooks = new ReleaseHooks()
+            .Before(ReleaseStep.Push, _ => steps.Add("push"))
+            .After(ReleaseStep.Push, _ => steps.Add($"pushed {fixture.Feed.Packages.Count}"))
+            .Before(ReleaseStep.Publish, _ => steps.Add($"publish {fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1") is not null}"))
+            .Before(ReleaseStep.Verify, _ => steps.Add("verify"));
+
+        new ReleaseEngine(Options(NuGetChannel) with { Hooks = hooks }).Run(ReleaseMode.Release);
+
+        Assert.Equal(["push", "pushed 0", "publish True", "verify"], steps);
+    }
+
+    [Fact]
+    public void ReconcilesARerunAfterPublishingToNuGetOrgFailed()
+    {
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        var hooks = new ReleaseHooks().Before(ReleaseStep.Publish, _ => throw new InvalidOperationException("nuget.org is down."));
+        Assert.Throws<InvalidOperationException>(() => new ReleaseEngine(Options(NuGetChannel) with { Hooks = hooks }).Run(ReleaseMode.Release));
+        var tagged = fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1");
+        Assert.NotNull(tagged);
+        Assert.Empty(fixture.Feed.Packages);
+
+        // A newer commit takes the next number before the failed build runs again.
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "-d", "v1.2.3-next.1");
+        fixture.Commit("A.md", "A.\n");
+        Assert.Equal("v1.2.3-next.2", Run(config: NuGetChannel).Tag);
+
+        fixture.Git.Run("checkout", "--quiet", "--detach", source);
+        var result = Run(config: NuGetChannel);
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal(tagged, result.Commit);
+        Assert.Contains(("example.widget", "1.2.3-next.1"), fixture.Feed.Packages.Keys);
+        Assert.Equal(source, fixture.Git.Git.Commit("HEAD^"));
+    }
+
+    [Fact]
+    public void ReusesPackagesOnARerunAfterPublishing()
+    {
+        fixture.GitHub.Fail = request => request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/releases", StringComparison.Ordinal) ? System.Net.HttpStatusCode.InternalServerError : null;
+        Assert.Throws<ReleaseException>(() => Run(config: NuGetChannel));
+        Assert.Contains(("example.widget", "1.2.3-next.1"), fixture.Feed.Packages.Keys);
+
+        fixture.GitHub.Fail = _ => null;
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "-d", "v1.2.3-next.1");
+        var result = Run(config: NuGetChannel);
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.All(result.Packages, package => Assert.Equal("reused", package.Outcome));
+        Assert.Equal(VerificationStatus.Verified, result.Verification);
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+    }
+
+    [Fact]
+    public void PublishesToNuGetOrgInTwoPhasesThroughTheCommandLine()
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": { "destinations": ["nuget"] } } }""");
+        var artifacts = Path.Combine(fixture.Git.Temporary, "cli");
+        Assert.Equal(0, fixture.Cli("release", "--phase", "prepare", "--release-version", "next", "--artifact-directory", artifacts).Code);
+
+        var (code, output, error) = fixture.Cli("release", "--phase", "publish", "--release-version", "next", "--artifact-directory", artifacts);
+
+        Assert.True(code == 0, error);
+        using var json = JsonDocument.Parse(output);
+        Assert.Equal("verified", json.RootElement.GetProperty("verification").GetString());
+        Assert.All(json.RootElement.GetProperty("packages").EnumerateArray(), package => Assert.Equal("published", package.GetProperty("outcome").GetString()));
+        Assert.Contains(("example.widget", "1.2.3-next.1"), fixture.Feed.Packages.Keys);
+    }
+
+    [Fact]
+    public void ChecksTheCredentialsOfAChannelThatPublishesToNuGetOrg()
+    {
+        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
+
+        var result = new ReleaseEngine(Options(config) with { CredentialsCheck = () => "Checked the credentials." }).Preflight();
+
+        Assert.Contains("Checked the credentials.", result.Checks);
     }
 
     [Fact]
@@ -522,7 +652,7 @@ public sealed class PrereleaseChannelTests : IDisposable
                 "The checkout is clean and on origin/master, and the next prerelease of the next channel is v1.2.3-next.3.",
                 "A channel prerelease leaves the changelog unchanged.",
                 "origin would accept pushing v1.2.3-next.3.",
-                "A channel prerelease publishes nothing to nuget.org, so it needs no nuget.org credentials.",
+                "The next channel publishes nothing to nuget.org, so it needs no nuget.org credentials.",
                 "No ruleset of example/widget blocks creating v1.2.3-next.3.",
             ],
             result.Checks);
@@ -675,7 +805,7 @@ public sealed class PrereleaseChannelTests : IDisposable
         using var json = JsonDocument.Parse(output);
         Assert.Equal("next", json.RootElement.GetProperty("channel").GetString());
         Assert.Equal("v1.2.3-next.1", json.RootElement.GetProperty("tag").GetString());
-        Assert.Contains("A channel prerelease publishes nothing to nuget.org, so it needs no nuget.org credentials.", json.RootElement.GetProperty("checks").EnumerateArray().Select(check => check.GetString()));
+        Assert.Contains("The next channel publishes nothing to nuget.org, so it needs no nuget.org credentials.", json.RootElement.GetProperty("checks").EnumerateArray().Select(check => check.GetString()));
     }
 
     [Fact]

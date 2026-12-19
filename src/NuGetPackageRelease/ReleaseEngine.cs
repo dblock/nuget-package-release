@@ -41,7 +41,7 @@ public enum ReleaseStep
     Publish,
 
     /// <summary>
-    /// Pushes the release commit and tag together.
+    /// Pushes the release commit and tag together. A channel prerelease pushes only its tag, before <see cref="Publish"/>.
     /// </summary>
     Push,
 
@@ -686,26 +686,28 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var remote = Config.Remote;
         var channel = options.PrereleaseChannel;
 
-        // A channel prerelease is published only on GitHub.
-        var publishes = channel is null;
+        // A channel prerelease goes only to the destinations of its channel.
+        var destinations = channel is null ? [Destination.NuGet, Destination.GitHub] : Config.Channels[channel].Destinations;
+        var publishes = destinations.Contains(Destination.NuGet);
         var outcomes = packages!.All.ToDictionary(package => package.Path, package => publishes ? "pending" : "skipped");
+
+        // A channel pushes its tag first, because the tag reserves its number. A version that nuget.org has then always has its tag, so no later build takes the number again.
+        if (channel is not null)
+        {
+            Step(ReleaseStep.Push, () => PushChannel(remote, tag, commit));
+        }
+
         if (publishes)
         {
             Step(ReleaseStep.Publish, () => Publish(Path.Combine(artifacts, "published"), outcomes));
         }
 
-        Step(ReleaseStep.Push, () =>
+        if (channel is null)
         {
-            if (channel is null)
-            {
-                Push(remote, branch, tag, commit);
-            }
-            else
-            {
-                PushChannel(remote, tag, commit);
-            }
-        });
-        if (options.GitHub is { } github && Config.GitHubRelease)
+            Step(ReleaseStep.Push, () => Push(remote, branch, tag, commit));
+        }
+
+        if (options.GitHub is { } github && Config.GitHubRelease && destinations.Contains(Destination.GitHub))
         {
             Step(ReleaseStep.Host, () =>
             {
@@ -799,7 +801,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             git.PushDryRun(remote, guard.Branch, tag);
             return $"{remote} would accept pushing {guard.Branch} and {tag}.";
         });
-        Check(() => channel is not null ? "A channel prerelease publishes nothing to nuget.org, so it needs no nuget.org credentials."
+        Check(() => channel is not null && !Config.Channels[channel].Destinations.Contains(Destination.NuGet) ? $"The {channel} channel publishes nothing to nuget.org, so it needs no nuget.org credentials."
             : options.CredentialsCheck is { } credentials ? credentials() : "Skipped the nuget.org credentials, because no check is configured.");
         Check(() =>
         {

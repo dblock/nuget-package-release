@@ -229,12 +229,24 @@ The declaration alone changes nothing. A run releases a channel prerelease when 
 - The version file must hold a stable version that is not released yet, since `1.2.0-next.1` sorts before `1.2.0`.
 - npr builds the checked-out commit, which must be on the default branch, or on a listed [maintenance branch](#maintenance-branches) when that branch is checked out. A detached HEAD, as when the workflow checks out the commit that CI tested, must be on the default branch. A commit older than the newest build of the channel is refused, so a higher version always means newer code.
 - npr detaches HEAD, sets the version file and the [version references](#version-references) to the channel version, commits, and tags that commit. It pushes only the tag, so nothing is committed to a branch. The changelog and the release references stay unchanged.
-- The GitHub Release is a prerelease that never becomes the latest. It has the packages and the [release assets](#release-assets).
-- GitHub generates the notes from the previous tag of the channel, or the last stable tag when that is higher, also when no pull request was merged. A remote that is not on GitHub gets notes that list the commits since the last stable tag. The notes are kept in the tag.
-- Nothing is published to nuget.org. The publish, verify, and next steps do not run, so neither do their hooks. The packages have the outcome `skipped`, and verification stays `pending`.
+- With `github`, the GitHub Release is a prerelease that never becomes the latest. It has the packages and the [release assets](#release-assets).
+- GitHub generates the notes from the previous tag of the channel, or the last stable tag when that is higher, also when no pull request was merged. A remote that is not on GitHub, or `"github-release": false`, gets notes that list the commits since the last stable tag. The notes are kept in the tag.
+- With `nuget`, npr publishes the packages to nuget.org as prereleases, and verifies them, as for a release. nuget.org shows them only to users who ask for prereleases. Without `nuget`, the publish and verify steps do not run, so neither do their hooks. The packages then have the outcome `skipped`, and verification stays `pending`. The next step never runs.
 - [Callbacks](#callbacks) and hooks run as for a release, with the channel in `NPR_CHANNEL`.
-- Each build gets a new tag, and npr never moves one. When another run pushes the same tag first, the release fails and asks to run again.
+- Each build gets a new tag, and npr never moves one. When another run pushes the same tag first, the release fails and asks to run again. A channel pushes its tag before it publishes to nuget.org, because the tag reserves the number. A version on nuget.org then always has its tag. When publishing fails, the tag stays, and a channel with `github` has no GitHub Release yet. The next build takes the next number, and a rerun of the failed build finishes its version. A version that nuget.org rejects for good keeps its tag without packages.
 - A rerun of a build whose tag is already on the remote finds that tag, because its release commit was built from the same commit. It reconciles the release like a rerun of a release: it reuses matching assets and never replaces a differing release asset.
+
+Each channel has these settings:
+
+| Channel setting | Default | Description |
+| --- | --- | --- |
+| `destinations` | `["github"]` | Where each build goes: `github` for a GitHub prerelease, and `nuget` to publish the packages to nuget.org. |
+
+```json
+{ "channels": { "next": { "destinations": ["github", "nuget"] } } }
+```
+
+Only a channel with `github` needs `"github-release": true`. A channel without `github` still builds and checks the release assets, but attaches them nowhere.
 
 For example, this workflow releases a `next` prerelease after each successful run of the `Test` workflow for a push to the default branch. The reusable workflow checks out the commit that the `Test` run tested, not the newest commit.
 
@@ -266,11 +278,21 @@ jobs:
 
 The concurrency group runs one build at a time. GitHub keeps only the newest pending run of a group and cancels older pending ones, so a burst of pushes may skip builds in between, and the next build includes their commits.
 
-The release job runs in the `release` environment, so its deployment branches must include the default branch, as for a release. Required reviewers of that environment would hold every build. The token needs `contents: write` to push the tag and create the GitHub Release, and `actions: read` to download the release artifact again before publishing.
+The release job runs in the `release` environment, so its deployment branches must include the default branch, as for a release. Required reviewers of that environment would hold every build. The token needs `contents: write` to push the tag and create the GitHub Release, and `actions: read` to download the release artifact again before publishing. A channel with `nuget` also needs `id-token: write` and `nuget-user` for [trusted publishing](github-actions.md#inputs), or the `NUGET_API_KEY` secret.
+
+nuget.org keeps every version. An unlisted version is only hidden from search, so a channel with `nuget` adds a version for every build, which never goes away.
 
 ### Using Prerelease Builds
 
-Each channel build is a GitHub prerelease with the packages attached. GitHub's latest release, `/releases/latest`, skips prereleases. Find the newest build of the channel with `gh`, download its packages into a folder, and add that folder as a package source:
+When the channel publishes to nuget.org, add the newest build of the next version with a floating version. `--prerelease` takes the newest prerelease of any kind, which may be a release candidate or a build of another channel. Tools install the same way.
+
+```sh
+dotnet add package Example.Widget --version '1.2.0-next.*'
+dotnet add package Example.Widget --prerelease
+dotnet tool install --global Example.Widget.Tool --prerelease
+```
+
+Otherwise, each channel build is a GitHub prerelease with the packages attached. GitHub's latest release, `/releases/latest`, skips prereleases. Find the newest build of the channel with `gh`, download its packages into a folder, and add that folder as a package source:
 
 ```sh
 tag=$(gh release list --repo example/widget --json tagName --jq '[.[] | select(.tagName | test("-next\\.[0-9]+$"))][0].tagName')

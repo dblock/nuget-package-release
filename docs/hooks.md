@@ -15,6 +15,8 @@ return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 });
 ```
 
+`OnSuccess` adds a hook that runs once after a whole release succeeds, with the result, and `OnFailure` one that runs once after a release fails, with the error. Neither runs for `npr prepare`. When a success hook throws, npr reports that the release succeeded but the hook failed, and exits with 1. An exception in a failure hook is reported, and never replaces the error of the release.
+
 Hooks before or after `Prepare` may change files, which go into the release commit, and so may hooks before `Next`, whose changes go into the development commit. Other hooks must leave files unchanged.
 
 See [Examples](examples.md) for hooks that update version pins, audit packages, and send notifications.

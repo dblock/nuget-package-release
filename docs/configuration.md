@@ -34,6 +34,8 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `verification-attempts` | `6` | How many times to look for the packages on nuget.org, from 1 to 60. |
 | `verification-delay-seconds` | `5` | The seconds between looks, from 0 to 60. |
 | `runner` | none | A command that runs npr with your own hooks. |
+| `success-command` | none | A command that runs after a release succeeds. See [Callbacks](#callbacks). |
+| `failure-command` | none | A command that runs after a release fails. |
 | `assets` | none | Globs of more files to attach to the GitHub Release. See [Release Assets](#release-assets). |
 | `assets-command` | none | The command that builds the `assets`, after packing. |
 | `artifact-check-command` | none | The command that checks the kept copies of the `assets`. |
@@ -125,6 +127,31 @@ The audit catches a README, an icon, a license, or a `build/` file that is not c
 ```
 
 The globs match paths inside the package, with forward slashes, decoded and case-sensitive, so `content/a b.txt` and not `content/a%20b.txt`. `**` matches any number of directories, so `["**"]` turns the audit off. A preflight does not pack, so run `npr prepare` locally to see what the audit finds before a release.
+
+## Callbacks
+
+`success-command` and `failure-command` run once, in the repository root, after `npr release` succeeds or fails, for example to notify a team. `npr prepare` and `npr preflight` run neither.
+
+```json
+{
+  "success-command": ["dotnet", "run", "--project", "build/Notify", "--", "success"],
+  "failure-command": ["dotnet", "run", "--project", "build/Notify", "--", "failure"]
+}
+```
+
+| Variable | Success | Failure |
+| --- | --- | --- |
+| `NPR_STATUS` | `success` | `failure` |
+| `NPR_RELEASE_VERSION` | The released version. | The version, or empty when the release failed before it was known. |
+| `NPR_NEXT_VERSION` | The next development version, or empty. | The same. |
+| `NPR_TAG` | The tag. | Not set. |
+| `NPR_RELEASE_COMMIT` | The release commit. | Not set. |
+| `NPR_VERIFICATION` | `verified` or `not-visible`. | Not set. |
+| `NPR_ERROR` | Not set. | The error of the release. |
+
+The success command runs after the last step, when the release is complete. When it fails, npr reports that the release succeeded but the command failed, and exits with 1 without a JSON result. A rerun then reconciles the release and runs the callbacks again. When the failure command fails, npr reports it, keeps the error of the release, and exits with 1.
+
+The callbacks cover the release steps. A failure before the first step runs no callback, such as an invalid `npr.json` or command line, a runner that does not start, a GitHub setup that fails, or a workflow step before npr, such as setting up .NET. To run C# code instead, use the `OnSuccess` and `OnFailure` [hooks](hooks.md).
 
 ## Maintenance Branches
 

@@ -40,9 +40,9 @@ var hooks = new ReleaseHooks().After(ReleaseStep.Pack, context =>
 return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks });
 ```
 
-## Notify After Verify
+## Notify After the Release
 
-The `Verify` step ends the release, so a hook after it runs once every package is on nuget.org. This one posts to a webhook that the workflow provides in `RELEASE_WEBHOOK`.
+An `OnSuccess` hook runs once after the whole release succeeds, when every step, including `Verify`, is done. This one posts to a webhook that the workflow provides in `RELEASE_WEBHOOK`.
 
 ```csharp
 using System.Net.Http.Json;
@@ -51,14 +51,14 @@ using NuGetPackageRelease;
 using var http = new HttpClient();
 var webhook = Environment.GetEnvironmentVariable("RELEASE_WEBHOOK");
 
-var hooks = new ReleaseHooks().After(ReleaseStep.Verify, context =>
+var hooks = new ReleaseHooks().OnSuccess(result =>
 {
     if (webhook is null)
     {
         return;
     }
 
-    var text = $"Released {string.Join(", ", context.Packages!.Packages.Select(package => $"{package.Id} {package.Version}"))}.";
+    var text = $"Released {string.Join(", ", result.Packages.Where(package => package.FileName.EndsWith(".nupkg", StringComparison.Ordinal)).Select(package => $"{package.Id} {result.Version}"))}.";
     using var response = http.PostAsJsonAsync(webhook, new { text }).GetAwaiter().GetResult();
     response.EnsureSuccessStatusCode();
 });
@@ -68,32 +68,17 @@ return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks 
 
 ## Notify on Failure
 
-A failed release does not reach the `Verify` step, so look at the exit code of `NprCli.Run` instead. Copy the error output to a second writer to report its last line.
+An `OnFailure` hook runs once when a release fails, with the error. An exception in the hook is reported, and never replaces the error of the release.
 
 ```csharp
 using NuGetPackageRelease;
 
-using var captured = new StringWriter { NewLine = "\n" };
-var code = NprCli.Run(args, Console.Out, new TeeWriter(Console.Error, captured), new NprHost());
+var hooks = new ReleaseHooks().OnFailure(error => Console.WriteLine($"The release failed: {error.Message}"));
 
-if (code != 0)
-{
-    Console.WriteLine($"The release failed: {captured.ToString().Trim().Split('\n')[^1]}");
-}
-
-return code;
-
-sealed class TeeWriter(TextWriter first, TextWriter second) : TextWriter
-{
-    public override System.Text.Encoding Encoding => first.Encoding;
-
-    public override void Write(char value)
-    {
-        first.Write(value);
-        second.Write(value);
-    }
-}
+return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks });
 ```
+
+To run a command instead of C# code, use the `success-command` and `failure-command` settings. See [Callbacks](configuration.md#callbacks).
 
 ## Test a Customized Release
 

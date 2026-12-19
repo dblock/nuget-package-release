@@ -147,6 +147,16 @@ public sealed record NprConfig
     public IReadOnlyList<DownloadEntry> Download { get; init; } = [];
 
     /// <summary>
+    /// The command that runs after <c>npr release</c> succeeds, or null.
+    /// </summary>
+    public IReadOnlyList<string>? SuccessCommand { get; init; }
+
+    /// <summary>
+    /// The command that runs after <c>npr release</c> fails, or null.
+    /// </summary>
+    public IReadOnlyList<string>? FailureCommand { get; init; }
+
+    /// <summary>
     /// The command of a project that runs npr with its own hooks, or null to run npr itself. npr appends its own arguments.
     /// </summary>
     public IReadOnlyList<string>? Runner { get; init; }
@@ -248,6 +258,8 @@ public sealed record NprConfig
                     "validation" => config with { Validation = Commands(value, setting) },
                     "pack" => config with { Pack = Command(value, setting) },
                     "runner" => config with { Runner = Command(value, setting) },
+                    "success-command" => config with { SuccessCommand = Command(value, setting) },
+                    "failure-command" => config with { FailureCommand = Command(value, setting) },
                     "assets-command" => config with { AssetsCommand = Command(value, setting) },
                     "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
                     "assets" => config with { Assets = AssetPatterns(value, setting) },

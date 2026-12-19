@@ -153,6 +153,8 @@ public sealed record ReleaseStepContext(ReleaseStep Step, string Root, ReleaseVe
 public sealed class ReleaseHooks
 {
     private readonly List<(ReleaseStep Step, bool Before, Action<ReleaseStepContext> Hook)> hooks = [];
+    private readonly List<Action<ReleaseResult>> successes = [];
+    private readonly List<Action<Exception>> failures = [];
 
     /// <summary>
     /// Adds a hook that runs before a step.
@@ -169,6 +171,34 @@ public sealed class ReleaseHooks
     /// <param name="hook">The hook.</param>
     /// <returns>These hooks.</returns>
     public ReleaseHooks After(ReleaseStep step, Action<ReleaseStepContext> hook) => Add(step, before: false, hook);
+
+    /// <summary>
+    /// Adds a hook that runs once after a whole release succeeds, and not after a prepare. When it throws, npr reports that the release succeeded but the hook failed, and fails.
+    /// </summary>
+    /// <param name="hook">The hook, which gets the result.</param>
+    /// <returns>These hooks.</returns>
+    public ReleaseHooks OnSuccess(Action<ReleaseResult> hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        successes.Add(hook);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a hook that runs once after a release fails, and not after a prepare. An exception that it throws is reported, and never replaces the error of the release.
+    /// </summary>
+    /// <param name="hook">The hook, which gets the error.</param>
+    /// <returns>These hooks.</returns>
+    public ReleaseHooks OnFailure(Action<Exception> hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        failures.Add(hook);
+        return this;
+    }
+
+    internal IReadOnlyList<Action<ReleaseResult>> Successes => successes;
+
+    internal IReadOnlyList<Action<Exception>> Failures => failures;
 
     internal IEnumerable<Action<ReleaseStepContext>> For(ReleaseStep step, bool before) =>
         hooks.Where(hook => hook.Step == step && hook.Before == before).Select(hook => hook.Hook);
@@ -308,6 +338,107 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     public ReleaseResult Run(ReleaseMode mode)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (mode == ReleaseMode.Prepare)
+        {
+            return Release(mode);
+        }
+
+        ReleaseResult result;
+        try
+        {
+            result = Release(mode);
+        }
+        catch (Exception exception)
+        {
+            // Any error of a step or a hook runs the failure callbacks, and is then rethrown unchanged.
+            Failed(exception);
+            throw;
+        }
+
+        Succeeded(result);
+        return result;
+    }
+
+    // The success callbacks run once, after the whole release, and a failing one fails the command.
+    private void Succeeded(ReleaseResult result)
+    {
+        foreach (var hook in options.Hooks.Successes)
+        {
+            try
+            {
+                hook(result);
+            }
+            catch (Exception exception)
+            {
+                throw new ReleaseException($"The release of {result.Tag} succeeded, but an OnSuccess hook failed. {exception.Message}", exception);
+            }
+        }
+
+        if (Config.SuccessCommand is { } command)
+        {
+            try
+            {
+                Callback(command, new Dictionary<string, string?>(Variables())
+                {
+                    ["NPR_STATUS"] = "success",
+                    ["NPR_TAG"] = result.Tag,
+                    ["NPR_RELEASE_COMMIT"] = result.Commit,
+                    ["NPR_VERIFICATION"] = System.Text.Json.JsonNamingPolicy.KebabCaseLower.ConvertName(result.Verification.ToString()),
+                });
+            }
+            catch (ReleaseException exception)
+            {
+                throw new ReleaseException($"The release of {result.Tag} succeeded, but the success-command failed. {exception.Message}", exception);
+            }
+        }
+    }
+
+    // The failure callbacks are best effort, and never replace the error of the release.
+    private void Failed(Exception error)
+    {
+        foreach (var hook in options.Hooks.Failures)
+        {
+            try
+            {
+                hook(error);
+            }
+            catch (Exception exception)
+            {
+                options.Progress($"A failure hook failed: {exception.Message}");
+            }
+        }
+
+        if (Config.FailureCommand is { } command)
+        {
+            try
+            {
+                Callback(command, new Dictionary<string, string?>
+                {
+                    ["NPR_STATUS"] = "failure",
+                    ["NPR_RELEASE_VERSION"] = version?.ToString() ?? string.Empty,
+                    ["NPR_NEXT_VERSION"] = next?.ToString() ?? string.Empty,
+                    ["NPR_ERROR"] = error.Message,
+                });
+            }
+            catch (Exception exception)
+            {
+                options.Progress($"The failure-command failed: {exception.Message}");
+            }
+        }
+    }
+
+    private void Callback(IReadOnlyList<string> command, Dictionary<string, string?> variables)
+    {
+        options.Progress($"Running {ProcessRunner.Display(command)}.");
+        options.Runner.Check(command, git?.Root ?? Path.GetFullPath(options.Root), variables);
+    }
+
+    private ReleaseResult Release(ReleaseMode mode)
+    {
+        // Callbacks read these, so a second run never reports the state of the first.
+        git = null!;
+        version = null!;
+        next = null;
         CheckReleaseNotes();
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;

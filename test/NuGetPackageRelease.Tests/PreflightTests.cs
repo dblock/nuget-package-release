@@ -112,7 +112,7 @@ public sealed class PreflightTests : IDisposable
     [Fact]
     public void ReadsTheRulesetsOfTheRemoteWithoutAGitHubRelease()
     {
-        fixture.Commit("npr.json", """{"github-release": false, "github-repository": "example/widget"}""");
+        fixture.Commit("npr.json", """{"destinations": ["nuget"], "github-repository": "example/widget"}""");
         fixture.GitHub.AddRuleset("Protect master", "branch", ["refs/heads/master"], "pull_request");
 
         var (code, _, error) = fixture.Cli("preflight");

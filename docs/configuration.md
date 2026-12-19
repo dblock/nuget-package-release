@@ -30,7 +30,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `workflow` | `numeric` | `numeric` releases the version file, and `semantic` chooses the version from commit messages. See [Semantic Releases](#semantic-releases). |
 | `channels` | none | Channels, such as `{"next": {}}`, that release a prerelease of every passing build. See [Prerelease Channels](#prerelease-channels). |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. After a [prerelease](#prereleases), `patch` is the next prerelease. |
-| `github-release` | `true` | Whether to create a GitHub Release. |
+| `destinations` | `["nuget", "github"]` | Where a release goes. It must include `nuget`, and `["nuget"]` creates no GitHub Release. It replaces `github-release` of version 0.1.0: use `["nuget"]` for `"github-release": false`. |
 | `remote` | `origin` | The Git remote. |
 | `default-branch` | discovered | The default branch, which releases run from unless `branches` is set. |
 | `branches` | the default branch | The exact names of the branches that releases may run from. See [Maintenance Branches](#maintenance-branches). |
@@ -61,7 +61,7 @@ To publish the release notes that GitHub generates from merged pull requests, in
 - When npr prepares a release, it asks GitHub's [generated release notes](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes) API once. The notes cover the pull requests merged since the highest stable `vX.Y.Z` tag in the history of the released branch, or follow GitHub's default without such a tag. npr reads the tags of the checkout, so fetch them first when you prepare a release on your machine. Labels and `.github/release.yml` in your repository shape them as usual.
 - A GitHub error, or notes with no pull requests, stops the release before npr changes any file. GitHub always adds a `**Full Changelog**` link, so notes with only that link count as empty.
 - npr keeps the notes in the message of the release tag. `npr release` after `npr prepare`, and a rerun after a failure, reuse those notes without asking GitHub again, even when pull requests or tags change. A tag prepared with another format is refused, rather than generating notes for it.
-- Preparation needs a GitHub repository and a GitHub token, as the GitHub Release does, and `github-release` must stay `true`. The workflow and the action already pass the token.
+- Preparation needs a GitHub repository and a GitHub token, as the GitHub Release does, and `destinations` must include `github`. The workflow and the action already pass the token.
 
 ## Release Assets
 
@@ -75,7 +75,7 @@ A release can attach files that your project builds, such as self-contained exec
 }
 ```
 
-- The three settings go together, and need `github-release`. Without them a release works as before. With [`download`](#download-files-built-elsewhere), `assets-command` is optional, and `assets` can select the downloaded files as they are.
+- The three settings go together, and need `github` in `destinations`. Without them a release works as before. With [`download`](#download-files-built-elsewhere), `assets-command` is optional, and `assets` can select the downloaded files as they are.
 - `assets-command` runs from the repository root on the release commit, after npr packs and checks the packages, and before the tag, the bundle, or any publication. It gets `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT`, and `SOURCE_DATE_EPOCH`, the time of the release commit, and `{release-version}` and `{release-commit}` in its arguments expand to the same values. It runs before the copies exist, so `{artifact-directory}` stays as it is.
 - Each glob in `assets` is relative to the repository root and must match at least one regular file. `*` and `?` stay within a directory, `**` matches any number of directories, `[abc]` and `{a,b}` match one of their choices, and `[!abc]` matches any other character. `*` also matches names that start with `.`, so keep files such as `.gitkeep` out of the asset directory. npr never selects files in `.git`, does not walk into linked directories, and rejects symbolic links that a glob matches, two files with the same name, and a name that a package, the inventory, or `release.bundle` already has. GitHub renames release assets with other characters, so names may use only letters, digits, `.`, `_`, and `-`, and may not start or end with `.`.
 - npr copies the files unchanged into `assets` in the artifact directory, with an inventory, `<id>-<version>.assets.json`, named after the first package ID in alphabetical order. The inventory lists the package ID, the version, the release commit, and each file's name, size, and SHA-256. It is attached to the GitHub Release too.
@@ -230,7 +230,7 @@ The declaration alone changes nothing. A run releases a channel prerelease when 
 - npr builds the checked-out commit, which must be on the default branch, or on a listed [maintenance branch](#maintenance-branches) when that branch is checked out. A detached HEAD, as when the workflow checks out the commit that CI tested, must be on the default branch. A commit older than the newest build of the channel is refused, so a higher version always means newer code.
 - npr detaches HEAD, sets the version file and the [version references](#version-references) to the channel version, commits, and tags that commit. It pushes only the tag, so nothing is committed to a branch. The changelog and the release references stay unchanged.
 - With `github`, the GitHub Release is a prerelease that never becomes the latest. It has the packages and the [release assets](#release-assets).
-- GitHub generates the notes from the previous tag of the channel, or the last stable tag when that is higher, also when no pull request was merged. A remote that is not on GitHub, or `"github-release": false`, gets notes that list the commits since the last stable tag. The notes are kept in the tag.
+- GitHub generates the notes from the previous tag of the channel, or the last stable tag when that is higher, also when no pull request was merged. A remote that is not on GitHub, or a top-level `destinations` without `github`, gets notes that list the commits since the last stable tag. The notes are kept in the tag.
 - With `nuget`, npr publishes the packages to nuget.org as prereleases, and verifies them, as for a release. nuget.org shows them only to users who ask for prereleases. Without `nuget`, the publish and verify steps do not run, so neither do their hooks. The packages then have the outcome `skipped`, and verification stays `pending`. The next step never runs.
 - [Callbacks](#callbacks) and hooks run as for a release, with the channel in `NPR_CHANNEL`.
 - Each build gets a new tag, and npr never moves one. Only `keep` deletes tags, of older builds. When another run pushes the same tag first, the release fails and asks to run again. A channel pushes its tag before it publishes to nuget.org, because the tag reserves the number. A version on nuget.org then always has its tag. When publishing fails, the tag stays, and a channel with `github` has no GitHub Release yet. The next build takes the next number, and a rerun of the failed build finishes its version. A version that nuget.org rejects for good keeps its tag without packages.
@@ -254,10 +254,10 @@ With `keep`, each build prunes older builds of the channel after it succeeds, af
 - It looks at 20 older builds per run at most. Later builds prune the rest, since the pruned tags are gone.
 - A channel with `nuget` keeps the tags, because the packages on nuget.org point at the tagged commits. It only ever looks at the 20 highest older builds, so when `keep` is added to a channel with more builds, delete the older prereleases by hand.
 - When a deletion fails, npr reports that the release succeeded but pruning failed, and exits with 1. The next build prunes again.
-- It needs a GitHub repository and `"github-release": true`, and otherwise npr skips it and says so. A preflight checks that no tag ruleset restricts deleting the tags.
+- It needs a GitHub repository and `github` in the top-level `destinations`, and otherwise npr skips it and says so. A preflight checks that no tag ruleset restricts deleting the tags.
 - Retention cleans only GitHub. Packages on nuget.org stay.
 
-Only a channel with `github` needs `"github-release": true`. A channel without `github` still builds and checks the release assets, but attaches them nowhere.
+Only a channel with `github` needs `github` in the top-level `destinations`. A channel without `github` still builds and checks the release assets, but attaches them nowhere.
 
 For example, this workflow releases a `next` prerelease after each successful run of the `Test` workflow for a push to the default branch. The reusable workflow checks out the commit that the `Test` run tested, not the newest commit.
 

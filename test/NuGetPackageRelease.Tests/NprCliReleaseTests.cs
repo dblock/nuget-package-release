@@ -112,7 +112,7 @@ public sealed class NprCliReleaseTests : IDisposable
     [Fact]
     public void ReadsTheConfigurationFile()
     {
-        fixture.Commit("ci/release.json", """{ "github-release": false, "next-version": "disabled", "validation": [] }""");
+        fixture.Commit("ci/release.json", """{ "destinations": ["nuget"], "next-version": "disabled", "validation": [] }""");
         fixture.Environment["GITHUB_ACTIONS"] = "true";
         fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
 

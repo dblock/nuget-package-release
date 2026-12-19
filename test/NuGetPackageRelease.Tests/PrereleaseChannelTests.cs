@@ -75,7 +75,7 @@ public sealed class PrereleaseChannelTests : IDisposable
         Assert.Equal("npr.json setting \"channels\" must be an object of channels, such as {\"next\": {}}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": ["next"] }""")).Message);
         Assert.Equal("npr.json setting \"channels\" channel \"next\" must be an object, such as {}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": true } }""")).Message);
         Assert.Equal("npr.json setting \"channels\" channel \"next\" has an unknown setting \"latest\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "latest": true } } }""")).Message);
-        Assert.Equal("npr.json sets the channel \"next\", which releases on GitHub, so it needs \"github-release\" to be true, or the \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {} }, "github-release": false }""")).Message);
+        Assert.Equal("npr.json sets the channel \"next\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {} }, "destinations": ["nuget"] }""")).Message);
     }
 
     [Fact]
@@ -83,8 +83,8 @@ public sealed class PrereleaseChannelTests : IDisposable
     {
         Assert.Equal([Destination.GitHub], NprConfig.Parse("""{ "channels": { "next": {} } }""").Channels["next"].Destinations);
         Assert.Equal([Destination.GitHub, Destination.NuGet], NprConfig.Parse("""{ "channels": { "next": { "destinations": ["github", "nuget"] } } }""").Channels["next"].Destinations);
-        Assert.Equal([Destination.NuGet], NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] } }, "github-release": false }""").Channels["next"].Destinations);
-        Assert.Equal("npr.json sets the channel \"nightly\", which releases on GitHub, so it needs \"github-release\" to be true, or the \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] }, "nightly": { "destinations": ["nuget", "github"] } }, "github-release": false }""")).Message);
+        Assert.Equal([Destination.NuGet], NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] } }, "destinations": ["nuget"] }""").Channels["next"].Destinations);
+        Assert.Equal("npr.json sets the channel \"nightly\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] }, "nightly": { "destinations": ["nuget", "github"] } }, "destinations": ["nuget"] }""")).Message);
         foreach (var invalid in new[] { "[]", "\"github\"", "[\"npm\"]", "[1]" })
         {
             Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" must list one or more of \"nuget\" and \"github\", such as [\"github\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{ "channels": { "next": { "destinations": {{invalid}} } } }""")).Message);
@@ -171,6 +171,16 @@ public sealed class PrereleaseChannelTests : IDisposable
         Assert.Equal(["v1.2.3-next.3"], fixture.GitHub.Releases.Keys);
         Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1"));
         Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.2"));
+    }
+
+    [Fact]
+    public void SkipsTheRetentionWithoutAGitHubRelease()
+    {
+        var config = Channel with { Destinations = [Destination.NuGet], Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.NuGet], Keep = 1 } } };
+
+        Run(config: config);
+
+        Assert.Contains("Skipped the retention of the next channel, because the top-level \"destinations\" do not include \"github\".", fixture.Progress);
     }
 
     [Fact]

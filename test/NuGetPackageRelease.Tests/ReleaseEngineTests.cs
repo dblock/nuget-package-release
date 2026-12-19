@@ -145,7 +145,7 @@ public sealed class ReleaseEngineTests : IDisposable
     [Fact]
     public void SkipsTheGitHubReleaseWhenDisabled()
     {
-        fixture.Run(config: new NprConfig { Validation = [], GitHubRelease = false });
+        fixture.Run(config: new NprConfig { Validation = [], Destinations = [Destination.NuGet] });
 
         Assert.Empty(fixture.GitHub.Requests);
     }

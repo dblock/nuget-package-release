@@ -403,7 +403,7 @@ public static class NprCli
 
     private static GitHubClient? GitHub(NprConfig config, string root, bool actions, HttpClient http, NprHost host, TextWriter error)
     {
-        if (!config.GitHubRelease)
+        if (!config.ReleasesOnGitHub)
         {
             return null;
         }

@@ -8,6 +8,7 @@
 - [#26](https://github.com/dblock/nuget-package-release/pull/26): Add `assets`, `assets-command`, and `artifact-check-command`, which build, check, and attach project-built files to the GitHub Release, with a SHA-256 inventory, and never replace a differing attached file - [@dblock](https://github.com/dblock).
 - [#27](https://github.com/dblock/nuget-package-release/pull/27): Add `download`, which downloads workflow artifacts, release assets, and pinned files before packing, so packages and release assets can include files built elsewhere. The reusable `release.yml` now requests `actions: read`, which breaks callers that set their permissions until they grant it too - [@dblock](https://github.com/dblock).
 - [#29](https://github.com/dblock/nuget-package-release/pull/29): Add the `runs-on`, `container`, and `system-setup-command` inputs to the reusable `release.yml`, which run the release job on a pinned runner and container image - [@dblock](https://github.com/dblock).
+- [#30](https://github.com/dblock/nuget-package-release/pull/30): Add `npr preflight` and the `dry-run` input of `release.yml`, which check the guard, the changelog, push access, nuget.org trusted publishing, and GitHub rulesets without changing anything - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

@@ -39,6 +39,35 @@ public sealed class NuGetCredentialsTests : IDisposable
         Assert.Equal(["GET https://token.example.com/token?run=1&audience=https%3A%2F%2Fwww.nuget.org", "POST https://feed.example.com/api/v2/token"], handler.Requests.Select(request => request.Line));
     }
 
+    [Fact]
+    public void ChecksAnApiKeyOnlyByItsPresence()
+    {
+        var environment = new Dictionary<string, string?> { ["NUGET_API_KEY"] = "api-key" };
+
+        Assert.Equal("NUGET_API_KEY is set. nuget.org checks an API key only when a release publishes with it.", NuGetCredentials.Check(name => environment.GetValueOrDefault(name), http, NuGet));
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public void ChecksTrustedPublishingByExchangingTheToken()
+    {
+        var environment = new Dictionary<string, string?>
+        {
+            ["NUGET_USER"] = "example",
+            ["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://token.example.com/token",
+            ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "request-token",
+        };
+        handler.Respond = request => request.RequestUri!.Host == "token.example.com"
+            ? FakeHandler.Json("""{"value":"oidc-token"}""")
+            : FakeHandler.Json("""{"apiKey":"short-lived"}""");
+
+        var found = NuGetCredentials.Check(name => environment.GetValueOrDefault(name), http, NuGet);
+
+        Assert.Equal("nuget.org exchanged the GitHub OpenID Connect token for an API key of example.", found);
+        Assert.DoesNotContain("short-lived", found, StringComparison.Ordinal);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

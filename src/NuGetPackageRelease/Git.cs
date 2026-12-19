@@ -270,6 +270,23 @@ public sealed partial class Git
     /// <exception cref="ReleaseException">The remote rejected the push.</exception>
     public void Push(string remote, string branch) => Push(remote, "--end-of-options", remote, $"refs/heads/{branch}:refs/heads/{branch}");
 
+    /// <summary>
+    /// Asks the remote whether it would accept HEAD as the branch and the tag, together, without sending anything.
+    /// </summary>
+    /// <param name="remote">The remote.</param>
+    /// <param name="branch">The branch.</param>
+    /// <param name="tag">The tag.</param>
+    /// <exception cref="ReleaseException">The remote would reject the push, or does not let this checkout push.</exception>
+    public void PushDryRun(string remote, string branch, string tag)
+    {
+        var command = Command(["push", "--dry-run", "--porcelain", "--atomic", "--end-of-options", remote, $"HEAD:refs/heads/{branch}", $"HEAD:refs/tags/{tag}"]);
+        var result = runner.Run(command, Root);
+        if (!result.Succeeded)
+        {
+            throw new ReleaseException($"{remote} would reject pushing {branch} and {tag}. The release needs to push both, which takes push access, such as the contents: write permission in GitHub Actions.\n{string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0))}");
+        }
+    }
+
     private void Push(string remote, params string[] arguments)
     {
         var command = Command(["push", "--porcelain", .. arguments]);

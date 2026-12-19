@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 namespace NuGetPackageRelease.Testing;
 
 /// <summary>
-/// Simulates the GitHub Releases and workflow artifacts APIs in process for one repository, and the signed storage that downloads redirect to.
+/// Simulates the GitHub Releases, workflow artifacts, rulesets, and branch APIs in process for one repository, and the signed storage that downloads redirect to.
 /// </summary>
 /// <param name="repository">The repository, as <c>owner/name</c>.</param>
 public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultRepository) : HttpMessageHandler
@@ -59,6 +59,21 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
     /// The releases by tag.
     /// </summary>
     public Dictionary<string, Release> Releases { get; } = [];
+
+    /// <summary>
+    /// The rulesets of the repository and its organization.
+    /// </summary>
+    public List<Ruleset> Rulesets { get; } = [];
+
+    /// <summary>
+    /// The default branch, which <c>~DEFAULT_BRANCH</c> in a ruleset matches.
+    /// </summary>
+    public string DefaultBranch { get; set; } = "master";
+
+    /// <summary>
+    /// The branches that have classic branch protection.
+    /// </summary>
+    public HashSet<string> ProtectedBranches { get; } = [];
 
     /// <summary>
     /// Answers a request with a status instead of handling it, when it returns one.
@@ -115,6 +130,21 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
     }
 
     /// <summary>
+    /// Adds an active ruleset that the token cannot bypass.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <param name="target"><c>branch</c> or <c>tag</c>.</param>
+    /// <param name="include">The ref patterns it applies to, such as <c>refs/heads/master</c>, <c>refs/tags/v*</c>, or <c>~ALL</c>.</param>
+    /// <param name="rules">The rule types, such as <c>pull_request</c> or <c>creation</c>.</param>
+    /// <returns>The ruleset, whose properties can be changed.</returns>
+    public Ruleset AddRuleset(string name, string target, IReadOnlyList<string> include, params string[] rules)
+    {
+        var ruleset = new Ruleset(++ids, name, target, include, rules);
+        Rulesets.Add(ruleset);
+        return ruleset;
+    }
+
+    /// <summary>
     /// Attaches a file to a release.
     /// </summary>
     /// <param name="release">The release.</param>
@@ -156,6 +186,19 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         var segments = path.Split('/');
         switch (request.Method.Method, segments)
         {
+            case ("GET", ["rules", "branches", ..]):
+                // Like GitHub, the branch rules come from the active branch rulesets that match the branch.
+                var reference = $"refs/heads/{Uri.UnescapeDataString(string.Join('/', segments[2..]))}";
+                return Page(request, Rulesets.Where(ruleset => ruleset.Target == "branch" && ruleset.Enforcement == "active" && ruleset.Matches(reference, DefaultBranch))
+                    .SelectMany(ruleset => ruleset.Rules.Select(rule => (object)new Dictionary<string, object> { ["type"] = rule, ["ruleset_id"] = ruleset.Id })), items => items);
+            case ("GET", ["rulesets"]):
+                var targets = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["targets"]?.Split(',') ?? ["branch", "tag"];
+                return Page(request, Rulesets.Where(ruleset => targets.Contains(ruleset.Target)).Select(ruleset => (object)new Dictionary<string, object> { ["id"] = ruleset.Id, ["name"] = ruleset.Name }), items => items);
+            case ("GET", ["rulesets", var id]):
+                return Rulesets.FirstOrDefault(ruleset => Id(ruleset.Id) == id) is { } ruleset ? JsonBody(ruleset.Json()) : new HttpResponseMessage(HttpStatusCode.NotFound);
+            case ("GET", ["branches", ..]):
+                var branch = Uri.UnescapeDataString(string.Join('/', segments[1..]));
+                return JsonBody(new Dictionary<string, object> { ["name"] = branch, ["protected"] = ProtectedBranches.Contains(branch) });
             case ("GET", ["releases", "tags", var tag]):
                 // Like GitHub, the tag lookup finds only published releases.
                 return Releases.TryGetValue(Uri.UnescapeDataString(tag), out var found) && !found.Draft ? Json(found) : new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -225,6 +268,9 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["name"] = tag, ["body"] = notes });
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
+
+    private static HttpResponseMessage JsonBody(object value) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
 
     private static HttpResponseMessage Redirect(string path)
     {
@@ -349,6 +395,78 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         /// The digest that the listing reports, or null for none.
         /// </summary>
         public string? Digest { get; set; } = $"sha256:{Convert.ToHexStringLower(SHA256.HashData(bytes))}";
+    }
+
+    /// <summary>
+    /// A ruleset.
+    /// </summary>
+    /// <param name="id">The ruleset ID.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="target"><c>branch</c> or <c>tag</c>.</param>
+    /// <param name="include">The ref patterns it applies to.</param>
+    /// <param name="rules">The rule types.</param>
+    public sealed class Ruleset(long id, string name, string target, IReadOnlyList<string> include, IReadOnlyList<string> rules)
+    {
+        /// <summary>
+        /// The ruleset ID.
+        /// </summary>
+        public long Id { get; } = id;
+
+        /// <summary>
+        /// The name.
+        /// </summary>
+        public string Name { get; } = name;
+
+        /// <summary>
+        /// <c>branch</c> or <c>tag</c>.
+        /// </summary>
+        public string Target { get; } = target;
+
+        /// <summary>
+        /// The ref patterns it applies to.
+        /// </summary>
+        public IReadOnlyList<string> Include { get; } = include;
+
+        /// <summary>
+        /// The ref patterns it does not apply to.
+        /// </summary>
+        public IReadOnlyList<string> Exclude { get; set; } = [];
+
+        /// <summary>
+        /// The rule types.
+        /// </summary>
+        public IReadOnlyList<string> Rules { get; } = rules;
+
+        /// <summary>
+        /// <c>active</c>, <c>evaluate</c>, or <c>disabled</c>.
+        /// </summary>
+        public string Enforcement { get; set; } = "active";
+
+        /// <summary>
+        /// Whether the token can bypass the ruleset: <c>always</c>, <c>pull_requests_only</c>, <c>never</c>, or <c>exempt</c>.
+        /// </summary>
+        public string CurrentUserCanBypass { get; set; } = "never";
+
+        internal bool Matches(string reference, string defaultBranch)
+        {
+            bool Match(string pattern) => pattern == "~ALL" || (pattern == "~DEFAULT_BRANCH" && reference == $"refs/heads/{defaultBranch}") || Glob(pattern, reference);
+            return Include.Any(Match) && !Exclude.Any(Match);
+        }
+
+        internal Dictionary<string, object> Json() => new()
+        {
+            ["id"] = Id,
+            ["name"] = Name,
+            ["target"] = Target,
+            ["enforcement"] = Enforcement,
+            ["current_user_can_bypass"] = CurrentUserCanBypass,
+            ["conditions"] = new Dictionary<string, object> { ["ref_name"] = new Dictionary<string, object> { ["include"] = Include, ["exclude"] = Exclude } },
+            ["rules"] = Rules.Select(rule => new Dictionary<string, object> { ["type"] = rule }),
+        };
+
+        // Like fnmatch in GitHub rulesets, * stays within a path segment and ** crosses segments.
+        private static bool Glob(string pattern, string reference) =>
+            System.Text.RegularExpressions.Regex.IsMatch(reference, "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*\*", ".*", StringComparison.Ordinal).Replace(@"\*", "[^/]*", StringComparison.Ordinal).Replace(@"\?", "[^/]", StringComparison.Ordinal) + "$");
     }
 
     /// <summary>

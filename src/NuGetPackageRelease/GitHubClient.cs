@@ -412,7 +412,7 @@ public sealed partial class GitHubClient
         var all = new List<T>();
         for (var page = 1; page <= MaximumPages; page++)
         {
-            var url = new Uri(Api, $"{path}?per_page={PageSize}&page={page}");
+            var url = new Uri(Api, $"{path}{(path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}per_page={PageSize}&page={page}");
             using var response = Send(HttpMethod.Get, url);
             Check(response, HttpMethod.Get, url);
             int count;

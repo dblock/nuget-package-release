@@ -139,7 +139,7 @@ IEnumerable<string> CheckShell(Block block)
             : -1;
         if (npr >= 0)
         {
-            if (words[npr] is not ("prepare" or "release" or "verify" or "--help" or "--version"))
+            if (words[npr] is not ("prepare" or "release" or "preflight" or "verify" or "--help" or "--version"))
             {
                 yield return $"{block.Location}: npr has no command {words[npr]}.";
             }

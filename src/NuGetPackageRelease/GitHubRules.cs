@@ -1,0 +1,140 @@
+using System.Text.Json;
+
+namespace NuGetPackageRelease;
+
+/// <summary>
+/// A rule of a ruleset that applies to a branch.
+/// </summary>
+/// <param name="Type">The rule type, such as <c>pull_request</c>.</param>
+/// <param name="RulesetId">The ruleset that has the rule.</param>
+internal sealed record GitHubRule(string Type, long RulesetId);
+
+/// <summary>
+/// A ruleset of a repository or of its organization.
+/// </summary>
+/// <param name="Id">The ruleset ID.</param>
+/// <param name="Name">The name.</param>
+/// <param name="Enforcement">The enforcement, <c>active</c> when GitHub enforces it.</param>
+/// <param name="CurrentUserCanBypass">Whether the token can bypass it, <c>always</c>, <c>exempt</c>, <c>pull_requests_only</c>, or <c>never</c>.</param>
+/// <param name="Include">The ref patterns it applies to.</param>
+/// <param name="Exclude">The ref patterns it does not apply to.</param>
+/// <param name="RuleTypes">The types of its rules.</param>
+internal sealed record GitHubRuleset(long Id, string Name, string Enforcement, string? CurrentUserCanBypass, IReadOnlyList<string> Include, IReadOnlyList<string> Exclude, IReadOnlyList<string> RuleTypes);
+
+/// <summary>
+/// Reads the rulesets and branch protection that would stop the release push.
+/// </summary>
+internal static class GitHubRules
+{
+    // The branch rules that a push of the release commit by the workflow cannot satisfy.
+    private static readonly string[] BranchBlockers = ["pull_request", "required_status_checks", "required_signatures", "update", "required_deployments", "merge_queue"];
+
+    // The tag rules that stop creating the release tag.
+    private static readonly string[] TagBlockers = ["creation", "required_signatures"];
+
+    private static readonly string[] Bypass = ["always", "exempt"];
+
+    /// <summary>
+    /// Finds the rules that would reject pushing the branch and creating the tag, and warns about branch protection that the token cannot read.
+    /// </summary>
+    /// <param name="github">The GitHub client.</param>
+    /// <param name="branch">The release branch.</param>
+    /// <param name="tag">The release tag.</param>
+    /// <returns>The blocking rules, and warnings.</returns>
+    /// <exception cref="ReleaseException">GitHub failed.</exception>
+    public static (IReadOnlyList<string> Blockers, IReadOnlyList<string> Warnings) Check(GitHubClient github, string branch, string tag)
+    {
+        var rulesets = new Dictionary<long, GitHubRuleset>();
+        GitHubRuleset Ruleset(long id) => rulesets.TryGetValue(id, out var found) ? found : rulesets[id] = github.Ruleset(id);
+
+        var blockers = new List<string>();
+        foreach (var group in github.BranchRules(branch).Where(rule => BranchBlockers.Contains(rule.Type)).GroupBy(rule => rule.RulesetId))
+        {
+            var ruleset = Ruleset(group.Key);
+            if (!Bypass.Contains(ruleset.CurrentUserCanBypass))
+            {
+                blockers.Add($"The ruleset \"{ruleset.Name}\" of the branch {branch} requires {string.Join(", ", group.Select(rule => rule.Type).Distinct())}.");
+            }
+        }
+
+        foreach (var id in github.TagRulesets())
+        {
+            var ruleset = Ruleset(id);
+            var types = ruleset.RuleTypes.Intersect(TagBlockers).ToList();
+            if (ruleset.Enforcement == "active" && types.Count > 0 && Matches(ruleset, $"refs/tags/{tag}") && !Bypass.Contains(ruleset.CurrentUserCanBypass))
+            {
+                blockers.Add($"The ruleset \"{ruleset.Name}\" of the tag {tag} restricts {string.Join(", ", types)}.");
+            }
+        }
+
+        IReadOnlyList<string> warnings = github.IsProtected(branch)
+            ? [$"The branch {branch} has branch protection. Reading its push restrictions needs admin access, so make sure that the workflow may push to it."]
+            : [];
+        return (blockers, warnings);
+    }
+
+    // npr reads ref patterns as globs, in which * stays within a segment, and ~ALL matches every ref. A rare pattern may match differently than on GitHub, and the push still decides.
+    internal static bool Matches(GitHubRuleset ruleset, string reference) =>
+        ruleset.Include.Any(pattern => pattern == "~ALL" || Glob(pattern, reference)) && !ruleset.Exclude.Any(pattern => pattern == "~ALL" || Glob(pattern, reference));
+
+    private static bool Glob(string pattern, string reference)
+    {
+        try
+        {
+            return NuGetPackageRelease.Glob.Parse(pattern, "ruleset").IsMatch(reference);
+        }
+        catch (ReleaseException)
+        {
+            // A pattern that npr cannot read never matches, and the push itself still decides.
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// Reads rulesets and branch protection.
+/// </summary>
+public sealed partial class GitHubClient
+{
+    internal IReadOnlyList<GitHubRule> BranchRules(string branch) =>
+        Pages($"repos/{Repository}/rules/branches/{EscapeRef(branch)}", document => document, rule => new GitHubRule(rule.GetProperty("type").GetString()!, rule.GetProperty("ruleset_id").GetInt64()));
+
+    internal IReadOnlyList<long> TagRulesets() =>
+        Pages($"repos/{Repository}/rulesets?targets=tag&includes_parents=true", document => document, ruleset => ruleset.GetProperty("id").GetInt64());
+
+    internal GitHubRuleset Ruleset(long id) => Get($"repos/{Repository}/rulesets/{id}?includes_parents=true", ruleset =>
+    {
+        var names = ruleset.TryGetProperty("conditions", out var conditions) && conditions.ValueKind == JsonValueKind.Object && conditions.TryGetProperty("ref_name", out var refName) ? refName : default;
+        IReadOnlyList<string> Patterns(string name) => names.ValueKind == JsonValueKind.Object && names.TryGetProperty(name, out var list) ? [.. list.EnumerateArray().Select(pattern => pattern.GetString()!)] : [];
+        return new GitHubRuleset(
+            id,
+            ruleset.GetProperty("name").GetString()!,
+            ruleset.GetProperty("enforcement").GetString()!,
+            ruleset.TryGetProperty("current_user_can_bypass", out var bypass) ? bypass.GetString() : null,
+            Patterns("include"),
+            Patterns("exclude"),
+            ruleset.TryGetProperty("rules", out var rules) ? [.. rules.EnumerateArray().Select(rule => rule.GetProperty("type").GetString()!)] : []);
+    });
+
+    internal bool IsProtected(string branch) =>
+        Get($"repos/{Repository}/branches/{EscapeRef(branch)}", document => document.TryGetProperty("protected", out var value) && value.ValueKind == JsonValueKind.True);
+
+    // A branch name may have slashes, which stay path separators.
+    private static string EscapeRef(string name) => string.Join('/', name.Split('/').Select(Uri.EscapeDataString));
+
+    private T Get<T>(string path, Func<JsonElement, T> read)
+    {
+        var url = new Uri(Api, path);
+        using var response = Send(HttpMethod.Get, url);
+        Check(response, HttpMethod.Get, url);
+        try
+        {
+            using var document = JsonDocument.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            return read(document.RootElement);
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            throw new ReleaseException($"{url} did not return the expected JSON.", exception);
+        }
+    }
+}

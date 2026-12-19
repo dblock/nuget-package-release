@@ -15,6 +15,7 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 | `config` | `npr.json` | The path of the settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |
+| `dry-run` | `false` | Check what a release needs with [`npr preflight`](command-line.md), instead of releasing. See [Dry Run](#dry-run). |
 | `runs-on` | `ubuntu-latest` | The runner label of the release job. See [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container). |
 | `container` | none | A container image to run the release job in. |
 | `system-setup-command` | none | A command as JSON argv that runs first in the job, before any checkout. |
@@ -66,13 +67,44 @@ jobs:
 
 Use a release of the workflow that has these inputs, and replace the digest with that of the image you tested. The image must use glibc, because GitHub runs JavaScript actions, such as checkout and the artifact upload, with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the search path the container starts with. Steps run as the image's user, usually root, and so do validation and packing.
 
+## Dry Run
+
+Set `dry-run: true` to check what a release needs without releasing. The job runs [`npr preflight`](command-line.md) instead of `npr release`, in the same `release` environment, with the same permissions, so it checks the trusted publishing policy, push access, and the rulesets that a release would meet. It edits, commits, tags, pushes, packs, and publishes nothing, and keeps no release artifact. The environment's protection rules still apply, so its required reviewers approve a dry run too. To dispatch dry runs, add a boolean input:
+
+```yaml
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Check what a release needs without releasing
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.1.0
+    with:
+      tool-ref: v0.1.0
+      nuget-user: example
+      dry-run: ${{ inputs.dry-run }}
+```
+
+Then run `gh workflow run publish.yml -f dry-run=true`. Use a release of the workflow that has `dry-run`. The outputs have the version and the tag, and `verification` is empty. The action takes `command: preflight` for the same check in your own job.
+
 ## Outputs
 
 | Output | Description |
 | --- | --- |
 | `version` | The released version. |
 | `tag` | The release tag. |
-| `verification` | `verified`, `not-visible`, or `pending` when the release did not publish. |
+| `verification` | `verified`, `not-visible`, or `pending` when the release did not publish, and empty for a dry run. |
 | `result` | The JSON result of npr. |
 
 ## Release Artifact

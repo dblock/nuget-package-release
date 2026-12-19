@@ -12,7 +12,7 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--root PATH] [--config FILE].\n       npr --help|--version.";
+    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--root PATH] [--config FILE].\n       npr --help|--version.";
 
     /// <summary>
     /// The exit code of a usage error.
@@ -66,7 +66,7 @@ public static class NprCli
             "release" => ReleaseMode.Release,
             _ => (ReleaseMode?)null,
         };
-        if (mode is null && args[0] != "verify")
+        if (mode is null && args[0] is not ("verify" or "preflight"))
         {
             return Fail(error, $"Unknown command: {args[0]}.");
         }
@@ -107,7 +107,12 @@ public static class NprCli
             return Fail(error, exception.Message);
         }
 
-        if (mode is null && (version is null || !values.ContainsKey("--artifact-directory")))
+        if (args[0] == "preflight" && values.ContainsKey("--artifact-directory"))
+        {
+            return Fail(error, "preflight writes no files and takes no --artifact-directory.");
+        }
+
+        if (args[0] == "verify" && (version is null || !values.ContainsKey("--artifact-directory")))
         {
             return Fail(error, "verify needs --release-version and --artifact-directory.");
         }
@@ -116,6 +121,11 @@ public static class NprCli
         {
             var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
             var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
+            if (args[0] == "preflight")
+            {
+                return Preflight(root, config, version, output, error, host);
+            }
+
             if (mode is null)
             {
                 return Verify(root, config, values, version!, output, error, host);
@@ -178,6 +188,45 @@ public static class NprCli
 
         var result = new ReleaseEngine(options).Run(mode);
         output.WriteLine(Json(mode == ReleaseMode.Prepare ? "prepare" : "release", result, artifacts).ToJsonString());
+        return 0;
+    }
+
+    // A preflight runs no hooks, and checks only what it can without changing anything.
+    private static int Preflight(string root, NprConfig config, ReleaseVersion? version, TextWriter output, TextWriter error, NprHost host)
+    {
+        var actions = host.Environment("GITHUB_ACTIONS") == "true";
+        var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
+        var github = GitHub(config, root, actions, host.Http, host, error);
+
+        // Rulesets apply to the remote that a release pushes to, with or without a GitHub Release.
+        var repository = config.GitHubRepository ?? RemoteRepository(config.Remote, root, host.Runner);
+        var rulesets = repository is null ? null : new GitHubClient(host.Http, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads);
+        var options = new ReleaseOptions
+        {
+            Root = root,
+            ArtifactDirectory = Path.GetTempPath(),
+            Config = config,
+            Runner = host.Runner,
+            Identity = actions ? Git.ActionsIdentity : null,
+            Version = version,
+            NuGet = nuget,
+            ApiKey = () => throw new ReleaseException("A preflight never publishes."),
+            CredentialsCheck = () => NuGetCredentials.Check(host.Environment, host.Http, nuget),
+            GitHub = github,
+            Rulesets = rulesets,
+            ReleaseNotes = config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!) : null,
+            Progress = error.WriteLine,
+        };
+
+        var result = new ReleaseEngine(options).Preflight();
+        output.WriteLine(new JsonObject
+        {
+            ["operation"] = "preflight",
+            ["version"] = result.Version.ToString(),
+            ["tag"] = result.Tag,
+            ["branch"] = result.Branch,
+            ["checks"] = new JsonArray([.. result.Checks.Select(check => JsonValue.Create(check))]),
+        }.ToJsonString());
         return 0;
     }
 

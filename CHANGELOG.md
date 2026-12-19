@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (Next)
+## 0.2.0 (2026/12/19)
 
 - [#23](https://github.com/dblock/nuget-package-release/pull/23): Correct the first release steps: the policy names `release.yml` and lists the package IDs, and new packages take minutes to appear - [@dblock](https://github.com/dblock).
 - [#24](https://github.com/dblock/nuget-package-release/pull/24): Add the `branches` setting, which releases patch versions from listed maintenance branches without replacing the latest GitHub Release - [@dblock](https://github.com/dblock).
@@ -22,7 +22,6 @@
 - [#41](https://github.com/dblock/nuget-package-release/pull/41): Add the `keep` setting of a channel, which deletes the GitHub prereleases and tags of older builds - [@dblock](https://github.com/dblock).
 - [#42](https://github.com/dblock/nuget-package-release/pull/42): Record in `AGENTS.md` that public parameters take values that say what they mean, not booleans - [@dblock](https://github.com/dblock).
 - [#43](https://github.com/dblock/nuget-package-release/pull/43): Replace `github-release` in `npr.json` with `destinations`, which defaults to `["nuget", "github"]`. This is a breaking change: replace `"github-release": false` with `"destinations": ["nuget"]`, and remove `"github-release": true`. In the library, use `NprConfig.Destinations` or `ReleasesOnGitHub` instead of `NprConfig.GitHubRelease` - [@dblock](https://github.com/dblock).
-- Your contribution here.
 
 ## 0.1.0 (2026/12/08)
 

@@ -67,6 +67,32 @@ public sealed partial class Git
     }
 
     /// <summary>
+    /// Returns the status codes and unquoted paths, empty when the work tree is clean. A rename or copy gives its new path.
+    /// </summary>
+    /// <returns>The two-letter status code and the path of each change.</returns>
+    internal IReadOnlyList<(string Code, string Path)> StatusEntries()
+    {
+        // The output is not trimmed, since a status code may start with a space.
+        var command = Command(["status", "--porcelain", "-z", "--untracked-files=normal"]);
+        var result = runner.Run(command, Root);
+        var fields = result.Succeeded ? result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : throw ProcessRunner.Failure(command, result);
+        var entries = new List<(string Code, string Path)>();
+        for (var index = 0; index < fields.Length; index++)
+        {
+            var code = fields[index][..2];
+            entries.Add((code, fields[index][3..]));
+
+            // With -z, a rename or copy is followed by its original path.
+            if (code[0] is 'R' or 'C')
+            {
+                index++;
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>
     /// Fails unless the work tree has no changes or untracked files.
     /// </summary>
     /// <exception cref="ReleaseException">The work tree is dirty.</exception>

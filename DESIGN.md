@@ -18,7 +18,7 @@ Non-goals are author signing, independent versions per package, private or alter
 ## Release Order
 
 1. Guard: a clean working tree on the default branch, or on a branch listed in `branches`, at the remote tip, a version and tag that are not taken, and usable download directories.
-2. Validate and test with the configured commands.
+2. Validate and test with the configured commands, and check that they left the checkout clean.
 3. Update the version and the changelog, and commit.
 4. Download the optional files of other jobs, earlier releases, or the web. Pack once, audit the files that do not come from the build against Git, and verify those exact packages by installing them into a temporary consumer. Build the optional release assets, keep copies with an inventory, and check the copies.
 5. Create the tag locally and keep the packages, the release assets, and a Git bundle in the artifact directory, which the action uploads as a workflow artifact for recovery.
@@ -32,6 +32,8 @@ A rerun after a partial failure reconciles what already happened rather than tru
 ## Release Engine
 
 `ReleaseEngine` runs the steps Guard, Validate, Prepare, Commit, Pack, Tag, Publish, Push, Host, Next, and Verify in that order. Prepare mode stops after Tag and leaves the release commit and tag local. Release mode on a commit that already has its tag skips Prepare and Commit and reuses that commit.
+
+The release and development commits add every file, so the Validate step fails when its commands left changes. ruby-gem-release checks the checkout the same way after Ruby setup. For new files, it names the `.gitignore` lines to add. A known output directory at any depth, such as `bin/` or `TestResults/`, gets one unanchored line. Any other path gets an anchored, escaped line. Changed tracked files are listed as `git status` shows them. The check reads `git status -z`, so paths with spaces or other characters that Git quotes are exact.
 
 Hooks run before and after each step, in the order they were added. Only hooks before or after Prepare, whose changes go into the release commit, and hooks before Next, whose changes go into the development commit, may change files. npr checks the working tree after every other hook and fails when it changed, so a hook never alters what was validated or packed.
 

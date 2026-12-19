@@ -42,7 +42,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `download` | none | Files to download before packing. See [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 | `content-audit-allow` | none | Globs of package paths that need not come from Git. See [Content Audit](#content-audit). |
 
-`validation` runs your tests, and its commands may build. `pack` only creates the packages, which npr then installs in a temporary consumer before publishing. Unknown settings and wrong types are errors.
+`validation` runs your tests, and its commands may build. They must leave the checkout clean, because the release and development commits include every file. When they write files that Git does not ignore, such as `TestResults/`, the release stops before the release commit and names the lines to add to `.gitignore`. A rerun on a release commit checks the checkout too, so fix `.gitignore` before the first release. `pack` only creates the packages, which npr then installs in a temporary consumer before publishing. Unknown settings and wrong types are errors.
 
 ## GitHub Release Notes
 

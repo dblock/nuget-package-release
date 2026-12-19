@@ -20,6 +20,7 @@
 - [#39](https://github.com/dblock/nuget-package-release/pull/39): Add `channels`, which release a GitHub prerelease such as `1.2.0-next.14` from each passing build of the default branch when the release version is a channel name, such as `next`. The tag is on a release commit that is never pushed to a branch, and the changelog stays unchanged - [@dblock](https://github.com/dblock).
 - [#40](https://github.com/dblock/nuget-package-release/pull/40): Add the `destinations` of a channel, so a channel can publish its prereleases to nuget.org, besides or instead of GitHub - [@dblock](https://github.com/dblock).
 - [#41](https://github.com/dblock/nuget-package-release/pull/41): Add the `keep` setting of a channel, which deletes the GitHub prereleases and tags of older builds - [@dblock](https://github.com/dblock).
+- [#42](https://github.com/dblock/nuget-package-release/pull/42): Record in `AGENTS.md` that public parameters take values that say what they mean, not booleans - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

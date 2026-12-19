@@ -16,6 +16,26 @@ public sealed class SimulatedServices(SimulatedNuGetFeed feed, SimulatedGitHub g
     public static Uri TokenRequestUrl { get; } = new("https://token.example.com/token");
 
     /// <summary>
+    /// The web server of the simulation, for <c>url</c> downloads.
+    /// </summary>
+    public static Uri Web { get; } = new("https://files.example.com/");
+
+    /// <summary>
+    /// The files that <see cref="Web"/> serves, by path, such as <c>/tools/tool.zip</c>.
+    /// </summary>
+    public Dictionary<string, byte[]> WebFiles { get; } = [];
+
+    /// <summary>
+    /// The redirects that <see cref="Web"/> answers, from a path to a relative or absolute URL, or to an empty string for a redirect without a location.
+    /// </summary>
+    public Dictionary<string, string> WebRedirects { get; } = [];
+
+    /// <summary>
+    /// The path of each request to <see cref="Web"/>, followed by <c>with a token</c> when it had an authorization header.
+    /// </summary>
+    public List<string> WebRequests { get; } = [];
+
+    /// <summary>
     /// The simulated nuget.org.
     /// </summary>
     public SimulatedNuGetFeed Feed { get; } = feed;
@@ -42,8 +62,22 @@ public sealed class SimulatedServices(SimulatedNuGetFeed feed, SimulatedGitHub g
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"value":"oidc-token"}""", Encoding.UTF8, "application/json") };
         }
 
+        if (host == Web.Host)
+        {
+            var path = request.RequestUri.AbsolutePath;
+            WebRequests.Add(path + (request.Headers.Authorization is null ? string.Empty : " with a token"));
+            if (WebRedirects.TryGetValue(path, out var location))
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = location.Length > 0 ? new Uri(location, UriKind.RelativeOrAbsolute) : null;
+                return redirect;
+            }
+
+            return WebFiles.TryGetValue(path, out var bytes) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) } : new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
         HttpMessageHandler target = host == SimulatedNuGetFeed.Source.Host ? Feed
-            : host == SimulatedGitHub.Api.Host || host == SimulatedGitHub.Uploads.Host ? GitHub
+            : host == SimulatedGitHub.Api.Host || host == SimulatedGitHub.Uploads.Host || host == SimulatedGitHub.Storage.Host ? GitHub
             : throw new InvalidOperationException($"The simulated services do not answer {request.RequestUri.GetLeftPart(UriPartial.Authority)}.");
         using var invoker = new HttpMessageInvoker(target, disposeHandler: false);
         return invoker.Send(request, cancellationToken);

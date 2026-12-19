@@ -46,6 +46,7 @@ on:
         value: ${{ jobs.release.outputs.result }}
 
 permissions:
+  actions: read
   contents: write
   id-token: write
 

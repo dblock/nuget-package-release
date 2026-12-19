@@ -34,6 +34,9 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `verification-attempts` | `6` | How many times to look for the packages on nuget.org, from 1 to 60. |
 | `verification-delay-seconds` | `5` | The seconds between looks, from 0 to 60. |
 | `runner` | none | A command that runs npr with your own hooks. |
+| `assets` | none | Globs of more files to attach to the GitHub Release. See [Release Assets](#release-assets). |
+| `assets-command` | none | The command that builds the `assets`, after packing. |
+| `artifact-check-command` | none | The command that checks the kept copies of the `assets`. |
 
 `validation` runs your tests, and its commands may build. `pack` only creates the packages, which npr then installs in a temporary consumer before publishing. Unknown settings and wrong types are errors.
 
@@ -51,6 +54,26 @@ To publish the release notes that GitHub generates from merged pull requests, in
 - A GitHub error, or notes with no pull requests, stops the release before npr changes any file. GitHub always adds a `**Full Changelog**` link, so notes with only that link count as empty.
 - npr keeps the notes in the message of the release tag. `npr release` after `npr prepare`, and a rerun after a failure, reuse those notes without asking GitHub again, even when pull requests or tags change. A tag prepared with another format is refused, rather than generating notes for it.
 - Preparation needs a GitHub repository and a GitHub token, as the GitHub Release does, and `github-release` must stay `true`. The workflow and the action already pass the token.
+
+## Release Assets
+
+A release can attach files that your project builds, such as self-contained executables or archives, to the GitHub Release next to the packages:
+
+```json
+{
+  "assets-command": ["dotnet", "publish", "src/Widget.Cli", "--configuration", "Release", "--runtime", "linux-x64", "--self-contained", "-p:PublishSingleFile=true", "--output", "artifacts/assets"],
+  "artifact-check-command": ["dotnet", "run", "--project", "build/CheckAssets", "--", "{artifact-directory}", "{release-version}"],
+  "assets": ["artifacts/assets/widget"]
+}
+```
+
+- The three settings go together, and need `github-release`. Without them a release works as before.
+- `assets-command` runs from the repository root on the release commit, after npr packs and checks the packages, and before the tag, the bundle, or any publication. It gets `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT`, and `SOURCE_DATE_EPOCH`, the time of the release commit, and `{release-version}` and `{release-commit}` in its arguments expand to the same values. It runs before the copies exist, so `{artifact-directory}` stays as it is.
+- Each glob in `assets` is relative to the repository root and must match at least one regular file. `*` and `?` stay within a directory, `**` matches any number of directories, `[abc]` and `{a,b}` match one of their choices, and `[!abc]` matches any other character. `*` also matches names that start with `.`, so keep files such as `.gitkeep` out of the asset directory. npr never selects files in `.git`, does not walk into linked directories, and rejects symbolic links that a glob matches, two files with the same name, and a name that a package, the inventory, or `release.bundle` already has. GitHub renames release assets with other characters, so names may use only letters, digits, `.`, `_`, and `-`, and may not start or end with `.`.
+- npr copies the files unchanged into `assets` in the artifact directory, with an inventory, `<id>-<version>.assets.json`, named after the first package ID in alphabetical order. The inventory lists the package ID, the version, the release commit, and each file's name, size, and SHA-256. It is attached to the GitHub Release too.
+- `artifact-check-command` then checks those copies, not the originals. `{artifact-directory}` in its arguments, and `NPR_ASSET_DIRECTORY`, are the directory of the copies, and `{release-version}`, `{release-commit}`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` are the release identity, and `NPR_NEXT_VERSION` is set as for validation. npr checks the sizes and digests of the copies again after the check and before attaching them, and stops when they changed.
+- Neither command may change the repository, so write the output to a directory that Git ignores, such as `artifacts/`. npr stops when `git status` changes.
+- npr attaches the copies after the packages. A rerun reuses an attached asset with the same SHA-256, and stops without changing the release when one with the same name differs, because npr never replaces a release asset. A rerun builds the assets again, so make them reproducible, or delete a wrong asset on GitHub before running the release again.
 
 ## Maintenance Branches
 

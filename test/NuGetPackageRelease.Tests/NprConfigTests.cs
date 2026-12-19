@@ -17,6 +17,9 @@ public class NprConfigTests
         Assert.Equal(["dotnet", "test", "--configuration", "Release"], Assert.Single(config.Validation));
         Assert.Equal(["dotnet", "pack", "--configuration", "Release"], config.Pack);
         Assert.Null(config.Runner);
+        Assert.Null(config.AssetsCommand);
+        Assert.Null(config.ArtifactCheckCommand);
+        Assert.Empty(config.Assets);
         Assert.True(config.GitHubRelease);
         Assert.Null(config.DefaultBranch);
         Assert.Null(config.Branches);
@@ -83,6 +86,37 @@ public class NprConfigTests
         Assert.Equal(NextVersion.Disabled, NprConfig.Parse("""{"next-version": "disabled"}""").NextVersion);
         Assert.True(NprConfig.Parse("""{"github-release": true}""").GitHubRelease);
     }
+
+    [Fact]
+    public void ReadsReleaseAssets()
+    {
+        var config = NprConfig.Parse("""{"assets-command": ["dotnet", "publish"], "artifact-check-command": ["dotnet", "run", "--", "{artifact-directory}"], "assets": ["artifacts/assets/*.zip", "artifacts/SHA256SUMS"]}""");
+        Assert.Equal(["dotnet", "publish"], config.AssetsCommand);
+        Assert.Equal(["dotnet", "run", "--", "{artifact-directory}"], config.ArtifactCheckCommand);
+        Assert.Equal(["artifacts/assets/*.zip", "artifacts/SHA256SUMS"], config.Assets);
+    }
+
+    [Theory]
+    [InlineData("""{"assets": "a.zip"}""", "npr.json setting \"assets\" must be a non-empty array of globs, such as [\"artifacts/assets/*.zip\"].")]
+    [InlineData("""{"assets": []}""", "npr.json setting \"assets\" must be a non-empty array of globs, such as [\"artifacts/assets/*.zip\"].")]
+    [InlineData("""{"assets": [1]}""", "npr.json setting \"assets\" must be a non-empty array of globs, such as [\"artifacts/assets/*.zip\"].")]
+    [InlineData("""{"assets": [""]}""", "npr.json setting \"assets\" must be a non-empty array of globs, such as [\"artifacts/assets/*.zip\"].")]
+    [InlineData("""{"assets": ["/tmp/a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"/tmp/a.zip\".")]
+    [InlineData("""{"assets": ["../a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"../a.zip\".")]
+    [InlineData("""{"assets": ["out/./a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"out/./a.zip\".")]
+    [InlineData("""{"assets": ["out//a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"out//a.zip\".")]
+    [InlineData("""{"assets": ["out\\a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"out\\a.zip\".")]
+    [InlineData("""{"assets": ["C:/a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"C:/a.zip\".")]
+    [InlineData("""{"assets": ["out/[a.zip"]}""", "npr.json setting \"assets\" \"out/[a.zip\" has a [ without a matching ].")]
+    [InlineData("""{"assets-command": "dotnet"}""", "npr.json setting \"assets-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
+    [InlineData("""{"artifact-check-command": []}""", "npr.json setting \"artifact-check-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
+    [InlineData("""{"assets-command": ["make"]}""", "npr.json sets \"assets-command\" without \"assets\".")]
+    [InlineData("""{"artifact-check-command": ["make"]}""", "npr.json sets \"artifact-check-command\" without \"assets\".")]
+    [InlineData("""{"assets": ["a.zip"], "artifact-check-command": ["make"]}""", "npr.json sets \"assets\" without \"assets-command\", which builds them.")]
+    [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"]}""", "npr.json sets \"assets\" without \"artifact-check-command\", which checks them.")]
+    [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"], "artifact-check-command": ["make"], "github-release": false}""", "npr.json sets \"assets\", which needs \"github-release\" to be true.")]
+    public void RejectsInvalidReleaseAssets(string json, string message) =>
+        Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
 
     [Fact]
     public void AcceptsEmptyValidation() => Assert.Empty(NprConfig.Parse("""{"validation": []}""").Validation);

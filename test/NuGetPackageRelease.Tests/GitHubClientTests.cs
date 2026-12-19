@@ -289,6 +289,38 @@ public sealed class GitHubClientTests : IDisposable
         Assert.Equal([$"GET {Api}/releases/tags/v1.2.3", $"POST {Uploads}/releases/7/assets?name=a.nupkg"], handler.Requests.Select(request => request.Line));
     }
 
+    [Fact]
+    public void AttachesAssetsAfterThePackagesAndReusesMatchingOnes()
+    {
+        var package = File("a.nupkg", "a");
+        var same = File("same.zip", "same");
+        var added = File("added.zip", "added");
+        var assets = $$"""{"id":1,"name":"same.zip","digest":"{{Digest("same")}}"}""";
+        handler.Respond = request => request.Method == HttpMethod.Get
+            ? FakeHandler.Json(Release(7, "Notes.", assets))
+            : new HttpResponseMessage(HttpStatusCode.Created);
+        var result = client.Publish("v1.2.3", "v1.2.3", "Notes.", [package], assets: [same, added]);
+        Assert.Equal(["same.zip"], result.Reused);
+        Assert.Equal(["a.nupkg", "added.zip"], result.Uploaded);
+        Assert.Equal(
+            [$"GET {Api}/releases/tags/v1.2.3", $"POST {Uploads}/releases/7/assets?name=a.nupkg", $"POST {Uploads}/releases/7/assets?name=added.zip"],
+            handler.Requests.Select(request => request.Line));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NeverReplacesADifferentAsset(bool withDigest)
+    {
+        var package = File("a.nupkg", "a");
+        var changed = File("changed.zip", "new");
+        var value = withDigest ? $"\"{Digest("old")}\"" : "null";
+        handler.Respond = request => FakeHandler.Json(Release(7, "Old.", $$"""{"id":1,"name":"changed.zip","digest":{{value}}}"""));
+        var exception = Assert.Throws<ReleaseException>(() => client.Publish("v1.2.3", "v1.2.3", "Notes.", [package], assets: [changed]));
+        Assert.Equal("The GitHub Release v1.2.3 already has an asset changed.zip with other contents, and npr never replaces a release asset. Build the same file again, or delete the asset on GitHub if it is wrong, and run the release again.", exception.Message);
+        Assert.Equal([$"GET {Api}/releases/tags/v1.2.3"], handler.Requests.Select(request => request.Line));
+    }
+
     public void Dispose()
     {
         http.Dispose();

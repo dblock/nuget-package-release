@@ -24,3 +24,5 @@ A release writes a result like this one.
 ```json
 {"operation":"release","version":"1.2.0","tag":"v1.2.0","packages":[{"id":"Example.Widget","file-name":"Example.Widget.1.2.0.nupkg","outcome":"published"}],"next-version":"1.2.1","verification":"verified"}
 ```
+
+With [release assets](configuration.md#release-assets), the result also lists each attached file under `assets`, with its `name`, `size`, and `sha256`, ending with the inventory.

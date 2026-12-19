@@ -5,6 +5,7 @@
 - [#23](https://github.com/dblock/nuget-package-release/pull/23): Correct the first release steps: the policy names `release.yml` and lists the package IDs, and new packages take minutes to appear - [@dblock](https://github.com/dblock).
 - [#24](https://github.com/dblock/nuget-package-release/pull/24): Add the `branches` setting, which releases patch versions from listed maintenance branches without replacing the latest GitHub Release - [@dblock](https://github.com/dblock).
 - [#25](https://github.com/dblock/nuget-package-release/pull/25): Add `changelog-format` `github-release-notes`, which publishes the release notes that GitHub generates from merged pull requests instead of a changelog, and keeps them in the release tag for reruns - [@dblock](https://github.com/dblock).
+- [#26](https://github.com/dblock/nuget-package-release/pull/26): Add `assets`, `assets-command`, and `artifact-check-command`, which build, check, and attach project-built files to the GitHub Release, with a SHA-256 inventory, and never replace a differing attached file - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

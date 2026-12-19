@@ -48,20 +48,26 @@ jobs:
           flag-name: dotnet-${{ matrix.entry.dotnet }}-${{ matrix.entry.os }}
           parallel: true
   action:
-    name: Prepare a Release With the Action on ${{ matrix.entry.os }}
+    name: Prepare a Release With the Action on ${{ matrix.entry.name }}
     runs-on: ${{ matrix.entry.os }}
+    container: ${{ matrix.entry.container }}
     strategy:
       fail-fast: false
       matrix:
         entry:
-          - { os: ubuntu-latest }
-          - { os: windows-latest }
+          - { name: ubuntu-latest, os: ubuntu-latest, container: '' }
+          - { name: windows-latest, os: windows-latest, container: '' }
+          - { name: a .NET SDK Container, os: ubuntu-latest, container: 'mcr.microsoft.com/dotnet/sdk:10.0' }
     env:
       DOTNET_NOLOGO: true
     defaults:
       run:
         shell: bash
     steps:
+      - name: Install jq in the Container
+        if: matrix.entry.container != ''
+        # The image has Git, Bash, and curl, but not the jq that the action uses for its outputs.
+        run: apt-get update --quiet && apt-get install --quiet --yes jq
       - name: Check Out Source
         uses: actions/checkout@v7.0.1
         with:

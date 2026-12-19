@@ -94,4 +94,5 @@ runs:
         compression-level: 0
         path: |
           ${{ runner.temp }}/npr-release/packages
+          ${{ runner.temp }}/npr-release/assets
           ${{ runner.temp }}/npr-release/release.bundle

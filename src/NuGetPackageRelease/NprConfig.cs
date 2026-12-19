@@ -122,6 +122,21 @@ public sealed record NprConfig
     public IReadOnlyList<string> Pack { get; init; } = ["dotnet", "pack", "--configuration", "Release"];
 
     /// <summary>
+    /// The command that builds the release assets after packing, or null. It runs from the repository root on the release commit.
+    /// </summary>
+    public IReadOnlyList<string>? AssetsCommand { get; init; }
+
+    /// <summary>
+    /// The command that checks the retained copies of the release assets, or null.
+    /// </summary>
+    public IReadOnlyList<string>? ArtifactCheckCommand { get; init; }
+
+    /// <summary>
+    /// Repository-relative globs of the files to attach to the GitHub Release, besides the packages.
+    /// </summary>
+    public IReadOnlyList<string> Assets { get; init; } = [];
+
+    /// <summary>
     /// The command of a project that runs npr with its own hooks, or null to run npr itself. npr appends its own arguments.
     /// </summary>
     public IReadOnlyList<string>? Runner { get; init; }
@@ -223,6 +238,9 @@ public sealed record NprConfig
                     "validation" => config with { Validation = Commands(value, setting) },
                     "pack" => config with { Pack = Command(value, setting) },
                     "runner" => config with { Runner = Command(value, setting) },
+                    "assets-command" => config with { AssetsCommand = Command(value, setting) },
+                    "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
+                    "assets" => config with { Assets = AssetPatterns(value, setting) },
                     "github-release" => config with { GitHubRelease = Boolean(value, setting) },
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },
@@ -291,6 +309,26 @@ public sealed record NprConfig
             _ = new IntrideaChangelog(Placeholder);
         }
 
+        if (Assets.Count == 0 && (AssetsCommand is not null || ArtifactCheckCommand is not null))
+        {
+            throw new ReleaseException($"{name} sets \"{(AssetsCommand is not null ? "assets-command" : "artifact-check-command")}\" without \"assets\".");
+        }
+
+        if (Assets.Count > 0 && AssetsCommand is null)
+        {
+            throw new ReleaseException($"{name} sets \"assets\" without \"assets-command\", which builds them.");
+        }
+
+        if (Assets.Count > 0 && ArtifactCheckCommand is null)
+        {
+            throw new ReleaseException($"{name} sets \"assets\" without \"artifact-check-command\", which checks them.");
+        }
+
+        if (Assets.Count > 0 && !GitHubRelease)
+        {
+            throw new ReleaseException($"{name} sets \"assets\", which needs \"github-release\" to be true.");
+        }
+
         return this;
     }
 
@@ -325,6 +363,27 @@ public sealed record NprConfig
         value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0 && value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && item.GetString()!.Trim().Length > 0)
             ? [.. value.EnumerateArray().Select(item => item.GetString()!)]
             : throw new ReleaseException($"{setting} must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].");
+
+    private static IReadOnlyList<string> AssetPatterns(JsonElement value, string setting)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0 || !value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && item.GetString()!.Length > 0))
+        {
+            throw new ReleaseException($"{setting} must be a non-empty array of globs, such as [\"artifacts/assets/*.zip\"].");
+        }
+
+        var patterns = value.EnumerateArray().Select(item => item.GetString()!).ToList();
+        foreach (var pattern in patterns)
+        {
+            if (pattern.StartsWith('/') || pattern.Contains('\\', StringComparison.Ordinal) || pattern.Contains(':', StringComparison.Ordinal) || pattern.Split('/').Any(segment => segment is "" or "." or ".."))
+            {
+                throw new ReleaseException($"{setting} must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"{pattern}\".");
+            }
+
+            _ = Glob.Parse(pattern, setting);
+        }
+
+        return patterns;
+    }
 
     private static string RemoteName(string value, string setting) =>
         value.StartsWith('-') || value.Any(char.IsWhiteSpace)

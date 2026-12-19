@@ -26,7 +26,7 @@ public enum ReleaseStep
     Commit,
 
     /// <summary>
-    /// Packs once and verifies the packages in a consumer.
+    /// Packs once, verifies the packages in a consumer, and builds, keeps, and checks the release assets.
     /// </summary>
     Pack,
 
@@ -118,7 +118,13 @@ public sealed record ReleasedPackage(string Id, string FileName, string ContentD
 /// <param name="DevelopmentCommit">The commit with the next development version.</param>
 /// <param name="Verification">Whether nuget.org serves the packages.</param>
 /// <param name="Attempts">How many times verification looked.</param>
-public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Commit, IReadOnlyList<ReleasedPackage> Packages, ReleaseVersion? NextVersion, string? DevelopmentCommit, VerificationStatus Verification, int Attempts);
+public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Commit, IReadOnlyList<ReleasedPackage> Packages, ReleaseVersion? NextVersion, string? DevelopmentCommit, VerificationStatus Verification, int Attempts)
+{
+    /// <summary>
+    /// The release assets and the inventory that lists them, or empty without assets.
+    /// </summary>
+    public IReadOnlyList<ReleaseAsset> Assets { get; init; } = [];
+}
 
 /// <summary>
 /// What a hook sees.
@@ -177,7 +183,7 @@ public sealed record ReleaseOptions
     public required string Root { get; init; }
 
     /// <summary>
-    /// An empty or new directory outside the repository for the packages, the consumer, and the bundle.
+    /// An empty or new directory outside the repository for the packages, the consumer, the release assets, and the bundle.
     /// </summary>
     public required string ArtifactDirectory { get; init; }
 
@@ -263,6 +269,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private ReleaseVersion version = null!;
     private ReleaseVersion? next;
     private PackedPackages? packages;
+    private ReleaseAssets? assets;
 
     private NprConfig Config => options.Config;
 
@@ -340,6 +347,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             {
                 options.Progress($"The consumer check skipped {string.Join(", ", report.Skipped)}, which are neither libraries nor tools.");
             }
+
+            if (Config.Assets.Count > 0)
+            {
+                assets = BuildAssets(root, Path.Combine(artifacts, "assets"), commit!);
+            }
         });
 
         Step(ReleaseStep.Tag, () =>
@@ -365,7 +377,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             Step(ReleaseStep.Host, () =>
             {
-                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], guard.Latest);
+                // The retained assets must still be the files that the artifact check saw.
+                assets?.Verify();
+                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], guard.Latest, assets is null ? null : [.. assets.Paths]);
                 options.Progress($"{(result.Created ? "Created" : "Reconciled")} the GitHub Release {tag}.");
             });
         }
@@ -379,6 +393,43 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var (status, attempts) = (VerificationStatus.Pending, 0);
         Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
         return Result(tag, commit!, outcomes, developmentCommit, status, attempts);
+    }
+
+    private ReleaseAssets BuildAssets(string root, string directory, string commit)
+    {
+        var variables = new Dictionary<string, string?>(Variables())
+        {
+            ["NPR_RELEASE_COMMIT"] = commit,
+            ["SOURCE_DATE_EPOCH"] = git.CommitTime(commit).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+        var status = git.Status();
+        RunCommand("assets-command", Config.AssetsCommand!, root, variables, status, commit, directory: null);
+
+        // The inventory is named after the first package, since a release has one version but may have many packages.
+        var retained = ReleaseAssets.Retain(root, Config.Assets, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
+        variables["NPR_ASSET_DIRECTORY"] = directory;
+        variables.Remove("SOURCE_DATE_EPOCH");
+        RunCommand("artifact-check-command", Config.ArtifactCheckCommand!, root, variables, status, commit, directory);
+        retained.Verify();
+        options.Progress($"Built and checked the release assets {string.Join(", ", retained.Files.Select(file => file.Name))}.");
+        return retained;
+    }
+
+    // Commands get the release identity in placeholders and variables, and must not change the repository.
+    private void RunCommand(string setting, IReadOnlyList<string> command, string root, Dictionary<string, string?> variables, IReadOnlyList<string> status, string commit, string? directory)
+    {
+        IReadOnlyList<string> expanded = [command[0], .. command.Skip(1).Select(argument =>
+        {
+            argument = argument.Replace("{release-version}", version.ToString(), StringComparison.Ordinal).Replace("{release-commit}", commit, StringComparison.Ordinal);
+            return directory is null ? argument : argument.Replace("{artifact-directory}", directory, StringComparison.Ordinal);
+        })];
+        options.Progress($"Running {ProcessRunner.Display(expanded)}.");
+        options.Runner.Check(expanded, root, variables);
+        var after = git.Status();
+        if (!after.SequenceEqual(status))
+        {
+            throw new ReleaseException($"The {setting} changed files in the repository. Write its output to a directory that Git ignores:\n{string.Join("\n", after)}");
+        }
     }
 
     private (string Branch, bool Latest, ReleaseVersion Version, string Source, string? ReleaseCommit) Guard(string root, string remote, VersionFile versionFile)
@@ -598,7 +649,10 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     };
 
     private ReleaseResult Result(string tag, string commit, Dictionary<string, string> outcomes, string? developmentCommit, VerificationStatus status, int attempts) =>
-        new(version, tag, commit, [.. packages!.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, outcomes[package.Path]))], developmentCommit is null ? null : next, developmentCommit, status, attempts);
+        new(version, tag, commit, [.. packages!.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, outcomes[package.Path]))], developmentCommit is null ? null : next, developmentCommit, status, attempts)
+        {
+            Assets = assets is null ? [] : [.. assets.Files, new ReleaseAsset(Path.GetFileName(assets.Inventory), new FileInfo(assets.Inventory).Length, assets.InventorySha256)],
+        };
 
     // Git reports real paths, so this also catches a path that reaches the repository through a symbolic link.
     private bool InsideRepository(string path, string root)

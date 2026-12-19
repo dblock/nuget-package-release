@@ -20,10 +20,10 @@ Non-goals are author signing, independent versions per package, private or alter
 1. Guard: a clean working tree on the default branch, or on a branch listed in `branches`, at the remote tip, and a version and tag that are not taken.
 2. Validate and test with the configured commands.
 3. Update the version and the changelog, and commit.
-4. Pack once and verify those exact packages by installing them into a temporary consumer.
-5. Create the tag locally and keep the packages and a Git bundle in the artifact directory, which the action uploads as a workflow artifact for recovery.
+4. Pack once and verify those exact packages by installing them into a temporary consumer. Build the optional release assets, keep copies with an inventory, and check the copies.
+5. Create the tag locally and keep the packages, the release assets, and a Git bundle in the artifact directory, which the action uploads as a workflow artifact for recovery.
 6. Publish the exact packages to nuget.org before pushing anything, so a rejected version is never tagged.
-7. Push the release commit and tag together, then create the GitHub Release with the changelog notes and packages.
+7. Push the release commit and tag together, then create the GitHub Release with the changelog notes, the packages, and the release assets.
 8. Advance to the next development version, commit, and push. Validation already ran on the release commit, so it does not run again.
 9. Wait, with a time limit, until nuget.org serves each released version. A timeout reports the release as unverified rather than failing it.
 
@@ -37,7 +37,7 @@ Hooks run before and after each step, in the order they were added. Only hooks b
 
 A rerun reads state from Git and nuget.org, not from saved progress. Published packages with the same contents are reused, a tag that is already on the remote at the release commit is pushed only with its branch, a branch that is gone from the remote is pushed again, and the GitHub Release is reconciled.
 
-The artifact directory holds the packages, the consumer project, the recovery bundle, and downloaded packages. It must be empty and outside the repository. npr compares the paths and also asks Git for the repository of the closest existing parent, because Git reports real paths and so catches a path that reaches the repository through a symbolic link.
+The artifact directory holds the packages, the consumer project, the release assets, the recovery bundle, and downloaded packages. It must be empty and outside the repository. npr compares the paths and also asks Git for the repository of the closest existing parent, because Git reports real paths and so catches a path that reaches the repository through a symbolic link.
 
 ## Command Line
 
@@ -63,11 +63,19 @@ The engine checks the branch, the remote tip, and the tag, so the workflow does 
 
 ## Configuration
 
-An optional data-only `npr.json` holds the version file, the changelog settings, the validation and pack commands as argument lists, the next-version policy, Git and GitHub settings, visibility checks, and a runner. [Configuration](docs/configuration.md) lists every setting with its default. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.
+An optional data-only `npr.json` holds the version file, the changelog settings, the validation and pack commands as argument lists, the release assets with their build and check commands, the next-version policy, Git and GitHub settings, visibility checks, and a runner. [Configuration](docs/configuration.md) lists every setting with its default. The runner is an argument list for a consumer's console project that calls the public `NprCli.Run` with its own hooks, for custom code that commands cannot express.
 
 Releases run from the default branch only, unless `branches` lists the exact names of the branches that may release. The list replaces the default rather than adding to it, and it has no patterns, so the setting shows every branch that can publish. On a listed branch other than the default branch, the tip check, the bundle, and every push use that branch, and the default branch is still discovered only to tell the two apart. Versions always come from the version file of the checked-out branch, never from default-branch history, so no release mode has to reject the setting.
 
 Parsing is strict: unknown or repeated settings, wrong types, and out-of-range values are errors, so a typo never silently falls back to a default. Paths stay inside the repository and never pass through symbolic links.
+
+## Release Assets
+
+`assets`, `assets-command`, and `artifact-check-command` attach project-built files, such as self-contained executables, to the GitHub Release, as rust-crate-release does with `assets`, `package-command`, and `artifact-check-command`. npr calls the build command `assets-command`, because `pack` already builds the packages and a NuGet package is the `.nupkg`, so `package-command` would read as a second pack command.
+
+The Pack step runs `assets-command` after the consumer check, on the release commit, before the tag and any publication, with `SOURCE_DATE_EPOCH` set to the time of the release commit. The assets are optional, and nothing changes without them. Each glob must match a regular file. npr rejects symbolic links, duplicate names, and names of the packages, the inventory, or the bundle, and allows only names that GitHub keeps unchanged, since a rerun finds assets by name. It copies the files into `assets` in the artifact directory and writes `<id>-<version>.assets.json` beside them, named after the first package ID, since a release has one version but may have many packages. The inventory binds the release commit to each file's size and SHA-256, and is a release asset too. `artifact-check-command` runs against the copies, with their directory, the version, and the commit in placeholders and `NPR_` variables, and npr checks the digests again afterwards and before uploading, so the checked files are the ones published. Both commands must leave `git status` unchanged, the same check that hooks get.
+
+The GitHub Release attaches the assets after the packages. Packages are replaced when their bytes differ, because nuget.org decides package identity by contents and every pack differs in bytes, but a release asset is never replaced: an attached asset with the same name must have the same SHA-256, and a different one stops the release before it changes anything.
 
 ## Versions and Changelogs
 
@@ -99,7 +107,7 @@ Visibility is read from the flat container, `https://api.nuget.org/v3-flatcontai
 
 npr creates GitHub Releases with the REST API, as rust-crate-release does, rather than with `gh release` commands, so responses are structured and tests can answer them in process. The token comes from `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. The repository comes from `GITHUB_REPOSITORY` in Actions, or from a remote URL on GitHub.
 
-The release is created after the tag is on GitHub, with the tag as its title and the changelog section or the retained generated notes as its notes, and the packages and symbol packages as assets. A release from a listed branch other than the default branch is created with `make_latest` set to `false`, because GitHub would otherwise mark a patch to an older line as the latest release. A rerun does not change that state on an existing release. A rerun finds the release by tag and only a 404 creates a new one. A changed title or notes is updated, an asset whose GitHub SHA-256 digest matches the file is reused, and any other asset with the same name is deleted and uploaded again. Other assets stay. Changes are never retried, and the first failure stops the release so that a rerun reconciles it.
+The release is created after the tag is on GitHub, with the tag as its title and the changelog section or the retained generated notes as its notes, and the packages, symbol packages, and release assets as assets. A release from a listed branch other than the default branch is created with `make_latest` set to `false`, because GitHub would otherwise mark a patch to an older line as the latest release. A rerun does not change that state on an existing release. A rerun finds the release by tag and only a 404 creates a new one. A changed title or notes is updated, an asset whose GitHub SHA-256 digest matches the file is reused, and any other package with the same name is deleted and uploaded again, while a differing release asset stops the release. Other assets stay. Changes are never retried, and the first failure stops the release so that a rerun reconciles it.
 
 `GitHubReleaseNotes` generates notes with `POST /repos/{owner}/{repo}/releases/generate-notes`, with `tag_name` set to the new tag, `target_commitish` to the commit the release starts from, and `previous_tag_name` to the previous release tag when there is one. It creates nothing on GitHub. GitHub always appends a `**Full Changelog**` comparison link, so the provider ignores that line when it checks that the notes are not empty, and keeps the body unchanged otherwise. It uses the same client, token, and API address as the GitHub Release, so tests answer it with `SimulatedGitHub`, which only answers `example.com`.
 

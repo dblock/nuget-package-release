@@ -273,10 +273,34 @@ public sealed partial class GitHubClient
     /// <param name="latest">Whether GitHub may mark a new release as the latest. An existing release keeps its state.</param>
     /// <returns>What changed.</returns>
     /// <exception cref="ReleaseException">GitHub failed or refused a change.</exception>
-    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest = true)
+    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest) => Publish(tag, title, notes, files, latest, null);
+
+    /// <summary>
+    /// Creates the release for a tag, or brings an existing one up to date: the title, the notes, and the attached files.
+    /// Files with other names stay, and attached files with the same contents are reused. Nothing is retried.
+    /// </summary>
+    /// <param name="tag">The tag, which must already be on GitHub.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="notes">The notes.</param>
+    /// <param name="files">The files to attach.</param>
+    /// <param name="latest">Whether GitHub may mark a new release as the latest. An existing release keeps its state.</param>
+    /// <param name="assets">More files to attach, which are never replaced: an attached file with the same name must have the same contents.</param>
+    /// <returns>What changed.</returns>
+    /// <exception cref="ReleaseException">GitHub failed or refused a change, or an attached file differs from one of <paramref name="assets"/>.</exception>
+    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest = true, IReadOnlyList<string>? assets = null)
     {
         ArgumentNullException.ThrowIfNull(files);
+        assets ??= [];
         var release = FindRelease(tag);
+
+        // Assets are checked before anything changes, so a conflict leaves the release as it was.
+        var attached = release?.Assets ?? [];
+        var conflict = assets.FirstOrDefault(file => attached.FirstOrDefault(asset => string.Equals(asset.Name, Path.GetFileName(file), StringComparison.OrdinalIgnoreCase)) is { } existing && existing.Digest != Sha256(file));
+        if (conflict is not null)
+        {
+            throw new ReleaseException($"The GitHub Release {tag} already has an asset {Path.GetFileName(conflict)} with other contents, and npr never replaces a release asset. Build the same file again, or delete the asset on GitHub if it is wrong, and run the release again.");
+        }
+
         var created = release is null;
         release ??= CreateRelease(tag, title, notes, latest);
         var updated = !created && (release.Name != title || release.Body != notes);
@@ -300,6 +324,19 @@ public sealed partial class GitHubClient
             if (existing is not null)
             {
                 DeleteAsset(existing.Id);
+            }
+
+            UploadAsset(release.Id, file);
+            uploaded.Add(name);
+        }
+
+        foreach (var file in assets)
+        {
+            var name = Path.GetFileName(file);
+            if (release.Assets.Any(asset => string.Equals(asset.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                reused.Add(name);
+                continue;
             }
 
             UploadAsset(release.Id, file);

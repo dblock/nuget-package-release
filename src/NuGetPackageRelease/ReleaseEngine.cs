@@ -368,6 +368,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             }
 
             packages = new Packer(options.Runner).Pack(root, Config.Pack, version, Path.Combine(artifacts, "packages"));
+            ContentAudit.Verify(git, commit!, packages.Packages, Config.ContentAuditAllow, Config.Download.Select(entry => entry.Into));
             var report = new PackageConsumer(options.Runner).Verify(packages, options.ConsumerSources, Path.Combine(artifacts, "consumer"));
             options.Progress($"Packed {string.Join(", ", packages.All.Select(package => package.FileName))}.");
             if (report.Skipped.Count > 0)

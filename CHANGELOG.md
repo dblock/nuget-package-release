@@ -9,6 +9,7 @@
 - [#27](https://github.com/dblock/nuget-package-release/pull/27): Add `download`, which downloads workflow artifacts, release assets, and pinned files before packing, so packages and release assets can include files built elsewhere. The reusable `release.yml` now requests `actions: read`, which breaks callers that set their permissions until they grant it too - [@dblock](https://github.com/dblock).
 - [#29](https://github.com/dblock/nuget-package-release/pull/29): Add the `runs-on`, `container`, and `system-setup-command` inputs to the reusable `release.yml`, which run the release job on a pinned runner and container image - [@dblock](https://github.com/dblock).
 - [#30](https://github.com/dblock/nuget-package-release/pull/30): Add `npr preflight` and the `dry-run` input of `release.yml`, which check the guard, the changelog, push access, nuget.org trusted publishing, and GitHub rulesets without changing anything - [@dblock](https://github.com/dblock).
+- [#31](https://github.com/dblock/nuget-package-release/pull/31): Audit each package against Git at the release commit: every file that is neither build output nor NuGet metadata must be committed or downloaded, or listed in `content-audit-allow`, and `["**"]` turns the audit off - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

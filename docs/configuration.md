@@ -38,6 +38,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `assets-command` | none | The command that builds the `assets`, after packing. |
 | `artifact-check-command` | none | The command that checks the kept copies of the `assets`. |
 | `download` | none | Files to download before packing. See [Download Files Built Elsewhere](#download-files-built-elsewhere). |
+| `content-audit-allow` | none | Globs of package paths that need not come from Git. See [Content Audit](#content-audit). |
 
 `validation` runs your tests, and its commands may build. `pack` only creates the packages, which npr then installs in a temporary consumer before publishing. Unknown settings and wrong types are errors.
 
@@ -111,7 +112,19 @@ To pack downloaded files, add them to a project as items with `Pack="true"`. For
 </ItemGroup>
 ```
 
-The consumer check then installs the packages with those files. npr does not compare packages with the files in Git, so downloaded files need no other setting.
+The consumer check then installs the packages with those files. The [content audit](#content-audit) accepts downloaded files, so they need no other setting.
+
+## Content Audit
+
+After packing, npr checks that each package has only what you meant to ship. Every file of a `.nupkg` that is neither build output nor NuGet metadata must have the bytes of a file in Git at the release commit, or of a downloaded file. Build output is everything under `lib/`, `ref/`, `runtimes/`, `analyzers/`, `tools/`, and `tasks/`, and compiled files anywhere, such as `.dll`, `.exe`, `.so`, `.dylib`, `.lib`, `.a`, `.pdb`, and `.winmd`. NuGet metadata is the `.nuspec`, `[Content_Types].xml`, `_rels/`, `package/services/metadata/`, and the `.signature.p7s` of nuget.org. Symbol packages hold only build output, so npr does not audit them.
+
+The audit catches a README, an icon, a license, or a `build/` file that is not committed, or that a build changed. A package does not record where its files came from, so npr matches them by bytes, not by path: a file passes when any file in Git has the same bytes. A text file whose line endings Git converted on checkout still matches. A file whose bytes Git changes on checkout in other ways does not match, such as a Git LFS file, a file from a submodule, or a file with a clean or smudge filter. When a package has such a file, or a file that the build generates, list its path in the package in `content-audit-allow`:
+
+```json
+{ "content-audit-allow": ["build/Example.Widget.props", "contentFiles/any/any/*.g.cs"] }
+```
+
+The globs match paths inside the package, with forward slashes, decoded and case-sensitive, so `content/a b.txt` and not `content/a%20b.txt`. `**` matches any number of directories, so `["**"]` turns the audit off. A preflight does not pack, so run `npr prepare` locally to see what the audit finds before a release.
 
 ## Maintenance Branches
 

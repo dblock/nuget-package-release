@@ -18,6 +18,11 @@ on:
         required: false
         default: ''
         type: string
+      dry-run:
+        description: Check what a release needs with npr preflight, without changing anything
+        required: false
+        default: false
+        type: boolean
       tool-ref:
         description: The nuget-package-release tag that matches the reusable workflow tag
         required: true
@@ -54,7 +59,7 @@ on:
         description: Release tag
         value: ${{ jobs.release.outputs.tag }}
       verification:
-        description: verified, not-visible, or pending when the release did not publish
+        description: verified, not-visible, or pending when the release did not publish, and empty for a dry run
         value: ${{ jobs.release.outputs.verification }}
       result:
         description: The JSON result of npr
@@ -125,6 +130,7 @@ jobs:
         id: release
         uses: ./tool
         with:
+          command: ${{ inputs.dry-run && 'preflight' || 'release' }}
           root: repository
           config: ${{ inputs.config }}
           version: ${{ inputs.version }}

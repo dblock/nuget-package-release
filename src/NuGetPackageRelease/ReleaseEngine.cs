@@ -127,6 +127,15 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
 }
 
 /// <summary>
+/// The outcome of a preflight, which checks what a release needs without changing anything.
+/// </summary>
+/// <param name="Version">The version that a release would publish.</param>
+/// <param name="Tag">The tag.</param>
+/// <param name="Branch">The branch that a release would push.</param>
+/// <param name="Checks">What each check found, including warnings.</param>
+public sealed record PreflightResult(ReleaseVersion Version, string Tag, string Branch, IReadOnlyList<string> Checks);
+
+/// <summary>
 /// What a hook sees.
 /// </summary>
 /// <param name="Step">The step.</param>
@@ -223,6 +232,16 @@ public sealed record ReleaseOptions
     public required Func<string> ApiKey { get; init; }
 
     /// <summary>
+    /// Checks the nuget.org credentials for a preflight without publishing, and describes what it found. Null skips the check.
+    /// </summary>
+    public Func<string>? CredentialsCheck { get; init; }
+
+    /// <summary>
+    /// The GitHub client of the remote that a preflight reads the rulesets from, or null when the remote is not on GitHub.
+    /// </summary>
+    public GitHubClient? Rulesets { get; init; }
+
+    /// <summary>
     /// The GitHub client, or null to skip the GitHub Release.
     /// </summary>
     public GitHubClient? GitHub { get; init; }
@@ -289,11 +308,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     public ReleaseResult Run(ReleaseMode mode)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (Config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && (options.ReleaseNotes is null || !Config.GitHubRelease))
-        {
-            throw new ReleaseException("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.");
-        }
-
+        CheckReleaseNotes();
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var artifacts = Path.GetFullPath(options.ArtifactDirectory);
@@ -314,8 +329,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         next = Config.NextVersion.After(version);
         var tag = $"v{version}";
 
-        // A misconfigured download directory fails before validation. The Pack step checks again before it downloads.
-        Step(ReleaseStep.Guard, () => FileDownloader.CheckDirectories(root, Config.Download, options.Runner));
+        GuardStep(root);
         Step(ReleaseStep.Validate, () =>
         {
             foreach (var command in Config.Validation)
@@ -407,6 +421,99 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
         return Result(tag, commit!, outcomes, developmentCommit, status, attempts);
     }
+
+    /// <summary>
+    /// Checks what a release needs without changing the working tree, the branches, the tags, the remote, nuget.org, or GitHub, and without running hooks: the guard, the changelog, a dry run of the push, the nuget.org credentials, and the GitHub rulesets that would block the push.
+    /// </summary>
+    /// <returns>What each check found.</returns>
+    /// <exception cref="ReleaseException">The guard failed, or a check found a problem. The message lists every problem.</exception>
+    public PreflightResult Preflight()
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        CheckReleaseNotes();
+        git = Git.Open(options.Root, options.Runner, options.Identity);
+        var root = git.Root;
+        var remote = Config.Remote;
+        var versionFile = VersionFile.Find(root, Config.VersionFile);
+        var guard = Guard(root, remote, versionFile);
+        version = guard.Version;
+        var tag = $"v{version}";
+        var checks = new List<string>();
+        var failures = new List<string>();
+        void Check(Func<string?> check)
+        {
+            try
+            {
+                if (check() is { } found)
+                {
+                    checks.Add(found);
+                    options.Progress(found);
+                }
+            }
+            catch (ReleaseException exception)
+            {
+                failures.Add(exception.Message);
+                options.Progress(exception.Message);
+            }
+        }
+
+        Check(() =>
+        {
+            // A preflight runs no hooks, so it checks the download directories without the Guard step.
+            FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
+            return $"{guard.Branch} is clean and at the tip of {remote}/{guard.Branch}, and {tag} is not taken." + (Config.Download.Count > 0 ? " The download directories are ignored by Git and empty." : string.Empty);
+        });
+        Check(() => guard.ReleaseCommit is not null ? $"{tag} is already at HEAD, so a release reuses its commit."
+            : options.ReleaseNotes is not null ? "GitHub generates the release notes when the release runs."
+            : Notes(root) is null ? "There is no changelog to release."
+            : $"The changelog has notes for {version}.");
+        Check(() =>
+        {
+            git.PushDryRun(remote, guard.Branch, tag);
+            return $"{remote} would accept pushing {guard.Branch} and {tag}.";
+        });
+        Check(() => options.CredentialsCheck is { } credentials ? credentials() : "Skipped the nuget.org credentials, because no check is configured.");
+        Check(() =>
+        {
+            if (options.Rulesets is not { } github)
+            {
+                return $"Skipped the GitHub rulesets, because {remote} is not on GitHub.";
+            }
+
+            var (blockers, warnings) = GitHubRules.Check(github, guard.Branch, tag);
+            failures.AddRange(blockers);
+            foreach (var problem in blockers)
+            {
+                options.Progress(problem);
+            }
+
+            checks.AddRange(warnings);
+            foreach (var warning in warnings)
+            {
+                options.Progress(warning);
+            }
+
+            return blockers.Count == 0 ? $"No ruleset of {github.Repository} blocks pushing {guard.Branch} or creating {tag}." : null;
+        });
+
+        if (failures.Count > 0)
+        {
+            throw new ReleaseException($"The preflight found {(failures.Count == 1 ? "a problem" : $"{failures.Count} problems")}:\n{string.Join("\n", failures)}");
+        }
+
+        return new PreflightResult(version, tag, guard.Branch, checks);
+    }
+
+    private void CheckReleaseNotes()
+    {
+        if (Config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && (options.ReleaseNotes is null || !Config.GitHubRelease))
+        {
+            throw new ReleaseException("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.");
+        }
+    }
+
+    // A misconfigured download directory fails before validation. The Pack step checks again before it downloads.
+    private void GuardStep(string root) => Step(ReleaseStep.Guard, () => FileDownloader.CheckDirectories(root, Config.Download, options.Runner));
 
     private ReleaseAssets BuildAssets(string root, string directory, string commit)
     {

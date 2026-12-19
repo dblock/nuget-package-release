@@ -20,6 +20,49 @@ public sealed class GitHubClientTests : IDisposable
     }
 
     [Fact]
+    public void ReadsRulesOfABranchWithSlashes()
+    {
+        handler.Respond = request => FakeHandler.Json("""[{"type":"pull_request","ruleset_id":4}]""");
+
+        Assert.Equal([new GitHubRule("pull_request", 4)], client.BranchRules("release/1.0"));
+        Assert.Equal("GET https://api.example.com/repos/example/widget/rules/branches/release/1.0?per_page=100&page=1", handler.Requests.Single().Line);
+    }
+
+    [Fact]
+    public void ReadsARulesetWithoutConditions()
+    {
+        handler.Respond = request => FakeHandler.Json("""{"id":4,"name":"Tags","enforcement":"active"}""");
+
+        var ruleset = client.Ruleset(4);
+
+        Assert.Equal(("Tags", "active", (string?)null), (ruleset.Name, ruleset.Enforcement, ruleset.CurrentUserCanBypass));
+        Assert.Empty(ruleset.Include);
+        Assert.Empty(ruleset.RuleTypes);
+        Assert.False(GitHubRules.Matches(ruleset, "refs/tags/v1.2.3"));
+        Assert.Equal("GET https://api.example.com/repos/example/widget/rulesets/4?includes_parents=true", handler.Requests.Single().Line);
+    }
+
+    [Fact]
+    public void ListsTagRulesetsWithTheirQuery()
+    {
+        handler.Respond = request => FakeHandler.Json("""[{"id":4},{"id":5}]""");
+
+        Assert.Equal([4L, 5L], client.TagRulesets());
+        Assert.Equal("GET https://api.example.com/repos/example/widget/rulesets?targets=tag&includes_parents=true&per_page=100&page=1", handler.Requests.Single().Line);
+    }
+
+    [Fact]
+    public void RejectsUnexpectedJson()
+    {
+        handler.Respond = request => FakeHandler.Json("""{"name":"master"}""");
+        Assert.False(client.IsProtected("master"));
+
+        handler.Respond = request => FakeHandler.Json("""[]""");
+        var error = Assert.Throws<ReleaseException>(() => client.Ruleset(4));
+        Assert.Equal("https://api.example.com/repos/example/widget/rulesets/4?includes_parents=true did not return the expected JSON.", error.Message);
+    }
+
+    [Fact]
     public void UsesGitHubByDefault()
     {
         var github = new GitHubClient(http, "example/widget", "secret");

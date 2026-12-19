@@ -88,6 +88,23 @@ jobs:
           git add --all
           git -c user.name=Example -c user.email=example@example.com commit --quiet --message "Add a widget."
           git push --quiet origin master
+      # The remote is a local path, so the preflight skips the GitHub rulesets.
+      - name: Check the Release Prerequisites
+        id: preflight
+        uses: ./
+        with:
+          command: preflight
+          root: ${{ runner.temp }}/example
+          nuget-api-key: unused
+      - name: Check the Preflight
+        env:
+          TAG: ${{ steps.preflight.outputs.tag }}
+          VERIFICATION: ${{ steps.preflight.outputs.verification }}
+          RESULT: ${{ steps.preflight.outputs.result }}
+        run: |
+          test "$TAG" = v1.0.0
+          test -z "$VERIFICATION"
+          test "$(jq -r .operation <<< "$RESULT")" = preflight
       - name: Prepare the Release
         id: release
         uses: ./

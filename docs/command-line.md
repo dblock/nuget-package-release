@@ -15,7 +15,21 @@ dotnet npr release --release-version 1.2.0
 dotnet npr verify --release-version 1.2.0 --artifact-directory npr-release
 ```
 
-Each command writes one JSON object to standard output, and progress to standard error. It exits with 0 on success, 1 when the release fails, and 2 for a usage error. A release that nuget.org does not show in time still succeeds, with `"verification":"not-visible"`. Run `dotnet npr --help` for every option.
+`npr preflight` checks what a release needs, without changing the working tree, the branches, the tags, the remote, nuget.org, or GitHub. It runs no hooks and never starts the `runner` of `npr.json`.
+
+```sh
+dotnet npr preflight
+```
+
+- The guard of a release: the branch, a clean working tree at the remote tip, a free tag, and the [download](configuration.md#download-files-built-elsewhere) directories.
+- The changelog has notes for the version.
+- `git push --dry-run` of the branch and the tag, which fails without push access, such as the `contents: write` permission in GitHub Actions. It sends nothing.
+- The nuget.org credentials. Trusted publishing exchanges the GitHub OpenID Connect token for a short-lived API key, as a release does, and never uses the key. An API key in `NUGET_API_KEY` can only be checked by publishing, so npr reports only that it is set.
+- The GitHub [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) of the branch and the tag. A branch rule that requires pull requests, status checks, signed commits, deployments, or a merge queue, or that restricts updates, fails the check, and so does a tag rule that restricts creation or requires signatures. Rules that the token can bypass are fine. Classic branch protection needs admin access to read, so it only produces a warning. The rulesets are read from the repository of `github-repository`, or of the remote when it is on GitHub, also without a GitHub Release. Rules on commit messages, authors, or tag names are not checked.
+
+It reports every problem at once and exits with 1 when there is one. On success, its JSON has the `version`, `tag`, and `branch` that a release would use, and what each check found in `checks`.
+
+Each command writes one JSON object to standard output, and progress to standard error. It exits with 0 on success, 1 when the release fails or a preflight finds a problem, and 2 for a usage error. A release that nuget.org does not show in time still succeeds, with `"verification":"not-visible"`. Run `dotnet npr --help` for every option.
 
 ## Result
 

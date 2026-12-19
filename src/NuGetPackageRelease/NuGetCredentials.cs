@@ -30,4 +30,24 @@ public static class NuGetCredentials
         var token = NuGetClient.RequestGitHubToken(http, environment("ACTIONS_ID_TOKEN_REQUEST_URL"), environment("ACTIONS_ID_TOKEN_REQUEST_TOKEN"));
         return nuget.ExchangeToken(user, token);
     }
+
+    /// <summary>
+    /// Checks the credentials of <see cref="ApiKey"/> without publishing. Trusted publishing exchanges the token, as publishing does, and drops the short-lived key. An API key can only be checked by publishing.
+    /// </summary>
+    /// <param name="environment">Reads an environment variable.</param>
+    /// <param name="http">The HTTP client for the GitHub token request.</param>
+    /// <param name="nuget">The nuget.org client for the token exchange.</param>
+    /// <returns>What the check found.</returns>
+    /// <exception cref="ReleaseException">Neither variable is set, or the exchange failed.</exception>
+    public static string Check(Func<string, string?> environment, HttpClient http, NuGetClient nuget)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        if (environment("NUGET_API_KEY") is { Length: > 0 })
+        {
+            return "NUGET_API_KEY is set. nuget.org checks an API key only when a release publishes with it.";
+        }
+
+        ApiKey(environment, http, nuget);
+        return $"nuget.org exchanged the GitHub OpenID Connect token for an API key of {environment("NUGET_USER")}.";
+    }
 }

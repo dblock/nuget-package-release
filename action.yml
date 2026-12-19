@@ -6,7 +6,7 @@ branding:
   color: blue
 inputs:
   command:
-    description: release, or prepare to stop after the local release commit and tag
+    description: release, prepare to stop after the local release commit and tag, or preflight to check what a release needs without changing anything
     default: release
   root:
     description: Repository checkout path
@@ -37,7 +37,7 @@ outputs:
     description: Release tag
     value: ${{ steps.release.outputs.tag }}
   verification:
-    description: verified, not-visible, or pending when the release did not publish
+    description: verified, not-visible, or pending when the release did not publish, and empty for a preflight
     value: ${{ steps.release.outputs.verification }}
   result:
     description: The JSON result of npr
@@ -71,10 +71,10 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
         case "$NPR_COMMAND" in
-          prepare | release) ;;
-          *) echo "The command must be prepare or release, not $NPR_COMMAND." >&2; exit 2 ;;
+          prepare | release) arguments=("$NPR_COMMAND" --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
+          preflight) arguments=(preflight --root "$NPR_ROOT") ;;
+          *) echo "The command must be prepare, release, or preflight, not $NPR_COMMAND." >&2; exit 2 ;;
         esac
-        arguments=("$NPR_COMMAND" --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS")
         if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
         if [[ -n "$NPR_VERSION" ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
         result="$RUNNER_TEMP/npr-result.json"
@@ -82,11 +82,11 @@ runs:
         {
           echo "version=$(jq -r .version "$result")"
           echo "tag=$(jq -r .tag "$result")"
-          echo "verification=$(jq -r .verification "$result")"
+          echo "verification=$(jq -r '.verification // empty' "$result")"
           echo "result=$(jq -c . "$result")"
         } >> "$GITHUB_OUTPUT"
     - name: Keep Release Artifacts
-      if: always() && steps.release.outcome != 'skipped'
+      if: always() && steps.release.outcome != 'skipped' && inputs.command != 'preflight'
       uses: actions/upload-artifact@v7.0.2
       with:
         name: npr-release-${{ github.run_id }}-${{ github.run_attempt }}

@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 namespace NuGetPackageRelease.Testing;
 
 /// <summary>
-/// Simulates the GitHub Releases API in process for one repository.
+/// Simulates the GitHub Releases and workflow artifacts APIs in process for one repository, and the signed storage that downloads redirect to.
 /// </summary>
 /// <param name="repository">The repository, as <c>owner/name</c>.</param>
 public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultRepository) : HttpMessageHandler
@@ -31,9 +31,29 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
     public static Uri Uploads { get; } = new("https://uploads.example.com/");
 
     /// <summary>
+    /// The signed storage that artifact and release asset downloads redirect to. It refuses requests with a token.
+    /// </summary>
+    public static Uri Storage { get; } = new("https://storage.example.com/");
+
+    /// <summary>
+    /// The workflow run of <see cref="AddArtifact"/> when none is given.
+    /// </summary>
+    public const long DefaultRun = 1000;
+
+    /// <summary>
     /// The repository, as <c>owner/name</c>.
     /// </summary>
     public string Repository { get; } = repository;
+
+    /// <summary>
+    /// The workflow artifacts.
+    /// </summary>
+    public List<Artifact> Artifacts { get; } = [];
+
+    /// <summary>
+    /// The path of each request to <see cref="Storage"/>, followed by <c>with a token</c> when it had an authorization header.
+    /// </summary>
+    public List<string> StorageRequests { get; } = [];
 
     /// <summary>
     /// The releases by tag.
@@ -67,10 +87,57 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
     /// <returns>The client.</returns>
     public GitHubClient Client(HttpClient http) => new(http, Repository, "github-token", Api, Uploads);
 
+    /// <summary>
+    /// Adds an artifact to a workflow run.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <param name="zip">The contents, a ZIP.</param>
+    /// <param name="run">The workflow run.</param>
+    /// <returns>The artifact, whose properties can be changed to simulate failures.</returns>
+    public Artifact AddArtifact(string name, byte[] zip, long run = DefaultRun)
+    {
+        var artifact = new Artifact(++ids, name, zip, run);
+        Artifacts.Add(artifact);
+        return artifact;
+    }
+
+    /// <summary>
+    /// Adds a published or draft release.
+    /// </summary>
+    /// <param name="tag">The tag.</param>
+    /// <param name="draft">Whether the release is a draft.</param>
+    /// <returns>The release.</returns>
+    public Release AddRelease(string tag, bool draft = false)
+    {
+        var release = new Release(++ids, tag, tag, string.Empty) { Draft = draft };
+        Releases[tag] = release;
+        return release;
+    }
+
+    /// <summary>
+    /// Attaches a file to a release.
+    /// </summary>
+    /// <param name="release">The release.</param>
+    /// <param name="name">The file name.</param>
+    /// <param name="bytes">The contents.</param>
+    /// <returns>The asset.</returns>
+    public Asset AddAsset(Release release, string name, byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(release);
+        var asset = new Asset(++ids, bytes);
+        release.Assets[name] = asset;
+        return asset;
+    }
+
     /// <inheritdoc/>
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.RequestUri!.Host == Storage.Host)
+        {
+            return FromStorage(request);
+        }
+
         var prefix = $"/repos/{Repository}/";
         var absolute = request.RequestUri!.AbsolutePath;
         if (!absolute.StartsWith(prefix, StringComparison.Ordinal))
@@ -90,7 +157,26 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         switch (request.Method.Method, segments)
         {
             case ("GET", ["releases", "tags", var tag]):
-                return Releases.TryGetValue(tag, out var found) ? Json(found) : new HttpResponseMessage(HttpStatusCode.NotFound);
+                // Like GitHub, the tag lookup finds only published releases.
+                return Releases.TryGetValue(Uri.UnescapeDataString(tag), out var found) && !found.Draft ? Json(found) : new HttpResponseMessage(HttpStatusCode.NotFound);
+            case ("GET", ["actions", "runs", var run, "artifacts"]):
+                return Page(request, Artifacts.Where(artifact => Id(artifact.ListedRun) == run).Select(artifact => (object)new Dictionary<string, object?>
+                {
+                    ["id"] = artifact.Id,
+                    ["name"] = artifact.Name,
+                    ["size_in_bytes"] = artifact.Size,
+                    ["expired"] = artifact.Expired,
+                    ["digest"] = artifact.Digest,
+                    ["workflow_run"] = new Dictionary<string, object> { ["id"] = artifact.Run },
+                }), items => new Dictionary<string, object> { ["total_count"] = items.Count, ["artifacts"] = items });
+            case ("GET", ["actions", "artifacts", var id, "zip"]):
+                return Artifacts.Any(artifact => Id(artifact.Id) == id) ? Redirect($"artifacts/{id}") : new HttpResponseMessage(HttpStatusCode.NotFound);
+            case ("GET", ["releases", var id, "assets"]):
+                return Page(request, Find(id).Assets.Select(asset => (object)AssetJson(asset.Key, asset.Value)), items => items);
+            case ("GET", ["releases", "assets", var id]):
+                return request.Headers.Accept.ToString() == "application/octet-stream" && Releases.Values.Any(value => value.Assets.Values.Any(asset => Id(asset.Id) == id))
+                    ? Redirect($"assets/{id}")
+                    : new HttpResponseMessage(HttpStatusCode.NotFound);
             case ("POST", ["releases", "generate-notes"]):
                 return GenerateNotes(JsonNode.Parse(Body(request))!.AsObject());
             case ("POST", ["releases"]):
@@ -140,6 +226,50 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
+    private static HttpResponseMessage Redirect(string path)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.Found);
+        response.Headers.Location = new Uri(Storage, $"{path}?signature=example");
+        return response;
+    }
+
+    // Lists one page of items as GitHub does, with per_page and page in the query.
+    private static HttpResponseMessage Page(HttpRequestMessage request, IEnumerable<object> items, Func<List<object>, object> wrap)
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query);
+        var size = int.Parse(query["per_page"] ?? "30", CultureInfo.InvariantCulture);
+        var page = int.Parse(query["page"] ?? "1", CultureInfo.InvariantCulture);
+        var body = JsonSerializer.Serialize(wrap([.. items.Skip((page - 1) * size).Take(size)]));
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    private HttpResponseMessage FromStorage(HttpRequestMessage request)
+    {
+        var token = request.Headers.Authorization is null ? string.Empty : " with a token";
+        StorageRequests.Add($"{request.RequestUri!.AbsolutePath}{token}");
+        if (token.Length > 0)
+        {
+            return new HttpResponseMessage(HttpStatusCode.BadRequest);
+        }
+
+        var bytes = request.RequestUri.AbsolutePath.Split('/') switch
+        {
+            ["", "artifacts", var id] => Artifacts.FirstOrDefault(artifact => Id(artifact.Id) == id)?.Bytes,
+            ["", "assets", var id] => Releases.Values.SelectMany(value => value.Assets.Values).FirstOrDefault(asset => Id(asset.Id) == id)?.Bytes,
+            _ => null,
+        };
+        return bytes is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+    }
+
+    private static Dictionary<string, object?> AssetJson(string name, Asset asset) => new()
+    {
+        ["id"] = asset.Id,
+        ["name"] = name,
+        ["size"] = asset.Bytes.Length,
+        ["state"] = asset.State,
+        ["digest"] = asset.Digest ?? $"sha256:{Convert.ToHexStringLower(SHA256.HashData(asset.Bytes))}",
+    };
+
     private Release Find(string id) => Releases.Values.Single(value => Id(value.Id) == id);
 
     private static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
@@ -148,8 +278,8 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
 
     private static HttpResponseMessage Json(Release release, HttpStatusCode status = HttpStatusCode.OK)
     {
-        var assets = release.Assets.Select(asset => new Dictionary<string, object> { ["id"] = asset.Value.Id, ["name"] = asset.Key, ["digest"] = $"sha256:{Convert.ToHexStringLower(SHA256.HashData(asset.Value.Bytes))}" });
-        var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = release.Id, ["tag_name"] = release.Tag, ["name"] = release.Name, ["body"] = release.Body, ["assets"] = assets });
+        var assets = release.Assets.Select(asset => AssetJson(asset.Key, asset.Value));
+        var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = release.Id, ["tag_name"] = release.Tag, ["name"] = release.Name, ["body"] = release.Body, ["draft"] = release.Draft, ["assets"] = assets });
         return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
@@ -158,7 +288,68 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
     /// </summary>
     /// <param name="Id">The asset ID.</param>
     /// <param name="Bytes">The uploaded contents.</param>
-    public sealed record Asset(long Id, byte[] Bytes);
+    public sealed record Asset(long Id, byte[] Bytes)
+    {
+        /// <summary>
+        /// The upload state that GitHub reports.
+        /// </summary>
+        public string State { get; set; } = "uploaded";
+
+        /// <summary>
+        /// The digest that GitHub reports, or null for the SHA-256 of <see cref="Bytes"/>.
+        /// </summary>
+        public string? Digest { get; set; }
+    }
+
+    /// <summary>
+    /// A workflow artifact.
+    /// </summary>
+    /// <param name="id">The artifact ID.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="bytes">The ZIP.</param>
+    /// <param name="run">The workflow run that uploaded it.</param>
+    public sealed class Artifact(long id, string name, byte[] bytes, long run)
+    {
+        /// <summary>
+        /// The artifact ID.
+        /// </summary>
+        public long Id { get; } = id;
+
+        /// <summary>
+        /// The name.
+        /// </summary>
+        public string Name { get; } = name;
+
+        /// <summary>
+        /// The ZIP that a download returns.
+        /// </summary>
+        public byte[] Bytes { get; } = bytes;
+
+        /// <summary>
+        /// The workflow run that the listing reports.
+        /// </summary>
+        public long Run { get; set; } = run;
+
+        /// <summary>
+        /// The workflow run whose listing includes the artifact.
+        /// </summary>
+        public long ListedRun { get; set; } = run;
+
+        /// <summary>
+        /// The size that the listing reports.
+        /// </summary>
+        public long Size { get; set; } = bytes.Length;
+
+        /// <summary>
+        /// Whether the listing reports the artifact as expired.
+        /// </summary>
+        public bool Expired { get; set; }
+
+        /// <summary>
+        /// The digest that the listing reports, or null for none.
+        /// </summary>
+        public string? Digest { get; set; } = $"sha256:{Convert.ToHexStringLower(SHA256.HashData(bytes))}";
+    }
 
     /// <summary>
     /// A GitHub Release.
@@ -194,6 +385,11 @@ public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultR
         /// Whether GitHub may mark the release as the latest. False for a release created with <c>make_latest</c> set to <c>false</c>.
         /// </summary>
         public bool Latest { get; } = latest;
+
+        /// <summary>
+        /// Whether the release is a draft, which the tag lookup does not find.
+        /// </summary>
+        public bool Draft { get; set; }
 
         /// <summary>
         /// The assets by name.

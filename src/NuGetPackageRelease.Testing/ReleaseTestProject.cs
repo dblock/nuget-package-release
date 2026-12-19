@@ -45,6 +45,7 @@ public sealed class ReleaseTestProject : IDisposable
         {
             ["GITHUB_ACTIONS"] = "true",
             ["GITHUB_REPOSITORY"] = Services.GitHub.Repository,
+            ["GITHUB_RUN_ID"] = SimulatedGitHub.DefaultRun.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["GITHUB_TOKEN"] = "github-token",
             ["NUGET_API_KEY"] = "api-key",
             [NprCli.RunnerVariable] = "1",
@@ -105,7 +106,7 @@ public sealed class ReleaseTestProject : IDisposable
     public SimulatedGitHub GitHub => Services.GitHub;
 
     /// <summary>
-    /// The environment variables that npr sees. They start as in the release workflow, with test credentials and <c>GITHUB_REPOSITORY</c> set to the simulated repository, so npr commits as <c>github-actions[bot]</c>. <c>NPR_RUNNER=1</c> makes npr release with the given hooks instead of starting a project runner.
+    /// The environment variables that npr sees. They start as in the release workflow, with test credentials and <c>GITHUB_REPOSITORY</c> set to the simulated repository and <c>GITHUB_RUN_ID</c> to <see cref="SimulatedGitHub.DefaultRun"/>, so npr commits as <c>github-actions[bot]</c>. <c>NPR_RUNNER=1</c> makes npr release with the given hooks instead of starting a project runner.
     /// </summary>
     public Dictionary<string, string?> Environment { get; }
 

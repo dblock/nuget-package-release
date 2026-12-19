@@ -168,6 +168,7 @@ public static class NprCli
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget),
             GitHub = mode == ReleaseMode.Release ? github : null,
             ReleaseNotes = config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!) : null,
+            Downloader = config.Download.Count > 0 ? Downloader(config, root, actions, host) : null,
             ConsumerSources = host.ConsumerSources,
             Clock = host.Clock,
             Sleep = host.Sleep,
@@ -231,6 +232,20 @@ public static class NprCli
 
         var token = GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken);
         return new GitHubClient(http, repository, token, host.GitHubApi, host.GitHubUploads);
+    }
+
+    // GitHub clients are created only when a download needs them, so a missing token or run is reported only then.
+    private static FileDownloader Downloader(NprConfig config, string root, bool actions, NprHost host)
+    {
+        var http = host.DownloadHttp;
+        GitHubClient Client(string repository) => new(http, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads);
+        return new FileDownloader(
+            http,
+            () => Client(config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner)
+                ?? throw new ReleaseException($"Release downloads need a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.")),
+            () => actions && Present(host.Environment("GITHUB_REPOSITORY")) is { } repository && long.TryParse(host.Environment("GITHUB_RUN_ID"), System.Globalization.CultureInfo.InvariantCulture, out var run) && run > 0
+                ? (Client(repository), run)
+                : throw new ReleaseException("Artifact downloads need a GitHub Actions run, with GITHUB_RUN_ID and GITHUB_REPOSITORY."));
     }
 
     private static string? RemoteRepository(string remote, string root, ProcessRunner runner)

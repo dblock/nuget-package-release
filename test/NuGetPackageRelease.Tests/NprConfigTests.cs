@@ -112,7 +112,7 @@ public class NprConfigTests
     [InlineData("""{"artifact-check-command": []}""", "npr.json setting \"artifact-check-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"assets-command": ["make"]}""", "npr.json sets \"assets-command\" without \"assets\".")]
     [InlineData("""{"artifact-check-command": ["make"]}""", "npr.json sets \"artifact-check-command\" without \"assets\".")]
-    [InlineData("""{"assets": ["a.zip"], "artifact-check-command": ["make"]}""", "npr.json sets \"assets\" without \"assets-command\", which builds them.")]
+    [InlineData("""{"assets": ["a.zip"], "artifact-check-command": ["make"]}""", "npr.json sets \"assets\" without \"assets-command\" or \"download\", which provide them.")]
     [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"]}""", "npr.json sets \"assets\" without \"artifact-check-command\", which checks them.")]
     [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"], "artifact-check-command": ["make"], "github-release": false}""", "npr.json sets \"assets\", which needs \"github-release\" to be true.")]
     public void RejectsInvalidReleaseAssets(string json, string message) =>

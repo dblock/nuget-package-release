@@ -51,6 +51,7 @@ on:
         default: ''
 
 permissions:
+  actions: read
   contents: write
   id-token: write
 

@@ -26,7 +26,7 @@ public enum ReleaseStep
     Commit,
 
     /// <summary>
-    /// Packs once, verifies the packages in a consumer, and builds, keeps, and checks the release assets.
+    /// Downloads files, packs once, verifies the packages in a consumer, and builds, keeps, and checks the release assets.
     /// </summary>
     Pack,
 
@@ -228,6 +228,11 @@ public sealed record ReleaseOptions
     public GitHubClient? GitHub { get; init; }
 
     /// <summary>
+    /// Downloads the files of the <c>download</c> setting, or null when there are none.
+    /// </summary>
+    public FileDownloader? Downloader { get; init; }
+
+    /// <summary>
     /// Generates the release notes instead of the changelog, or null to read the changelog. npr never reads or changes the changelog when this is set.
     /// </summary>
     public IReleaseNotesProvider? ReleaseNotes { get; init; }
@@ -309,7 +314,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         next = Config.NextVersion.After(version);
         var tag = $"v{version}";
 
-        Step(ReleaseStep.Guard, () => { });
+        // A misconfigured download directory fails before validation. The Pack step checks again before it downloads.
+        Step(ReleaseStep.Guard, () => FileDownloader.CheckDirectories(root, Config.Download, options.Runner));
         Step(ReleaseStep.Validate, () =>
         {
             foreach (var command in Config.Validation)
@@ -340,6 +346,13 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         Step(ReleaseStep.Pack, () =>
         {
+            // Downloads come first, so the packages and the assets can include the files.
+            if (Config.Download.Count > 0)
+            {
+                var downloader = options.Downloader ?? throw new ReleaseException("download needs a downloader in the release options.");
+                downloader.Download(root, Config.Download, Path.Combine(artifacts, "downloads"), options.Runner, options.Progress);
+            }
+
             packages = new Packer(options.Runner).Pack(root, Config.Pack, version, Path.Combine(artifacts, "packages"));
             var report = new PackageConsumer(options.Runner).Verify(packages, options.ConsumerSources, Path.Combine(artifacts, "consumer"));
             options.Progress($"Packed {string.Join(", ", packages.All.Select(package => package.FileName))}.");
@@ -403,7 +416,10 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             ["SOURCE_DATE_EPOCH"] = git.CommitTime(commit).ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
         var status = git.Status();
-        RunCommand("assets-command", Config.AssetsCommand!, root, variables, status, commit, directory: null);
+        if (Config.AssetsCommand is { } command)
+        {
+            RunCommand("assets-command", command, root, variables, status, commit, directory: null);
+        }
 
         // The inventory is named after the first package, since a release has one version but may have many packages.
         var retained = ReleaseAssets.Retain(root, Config.Assets, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));

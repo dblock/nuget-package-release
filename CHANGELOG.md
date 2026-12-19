@@ -6,6 +6,7 @@
 - [#24](https://github.com/dblock/nuget-package-release/pull/24): Add the `branches` setting, which releases patch versions from listed maintenance branches without replacing the latest GitHub Release - [@dblock](https://github.com/dblock).
 - [#25](https://github.com/dblock/nuget-package-release/pull/25): Add `changelog-format` `github-release-notes`, which publishes the release notes that GitHub generates from merged pull requests instead of a changelog, and keeps them in the release tag for reruns - [@dblock](https://github.com/dblock).
 - [#26](https://github.com/dblock/nuget-package-release/pull/26): Add `assets`, `assets-command`, and `artifact-check-command`, which build, check, and attach project-built files to the GitHub Release, with a SHA-256 inventory, and never replace a differing attached file - [@dblock](https://github.com/dblock).
+- [#27](https://github.com/dblock/nuget-package-release/pull/27): Add `download`, which downloads workflow artifacts, release assets, and pinned files before packing, so packages and release assets can include files built elsewhere. The reusable `release.yml` now requests `actions: read`, which breaks callers that set their permissions until they grant it too - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/08)

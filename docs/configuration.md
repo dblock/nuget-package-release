@@ -37,6 +37,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `assets` | none | Globs of more files to attach to the GitHub Release. See [Release Assets](#release-assets). |
 | `assets-command` | none | The command that builds the `assets`, after packing. |
 | `artifact-check-command` | none | The command that checks the kept copies of the `assets`. |
+| `download` | none | Files to download before packing. See [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 
 `validation` runs your tests, and its commands may build. `pack` only creates the packages, which npr then installs in a temporary consumer before publishing. Unknown settings and wrong types are errors.
 
@@ -67,13 +68,50 @@ A release can attach files that your project builds, such as self-contained exec
 }
 ```
 
-- The three settings go together, and need `github-release`. Without them a release works as before.
+- The three settings go together, and need `github-release`. Without them a release works as before. With [`download`](#download-files-built-elsewhere), `assets-command` is optional, and `assets` can select the downloaded files as they are.
 - `assets-command` runs from the repository root on the release commit, after npr packs and checks the packages, and before the tag, the bundle, or any publication. It gets `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT`, and `SOURCE_DATE_EPOCH`, the time of the release commit, and `{release-version}` and `{release-commit}` in its arguments expand to the same values. It runs before the copies exist, so `{artifact-directory}` stays as it is.
 - Each glob in `assets` is relative to the repository root and must match at least one regular file. `*` and `?` stay within a directory, `**` matches any number of directories, `[abc]` and `{a,b}` match one of their choices, and `[!abc]` matches any other character. `*` also matches names that start with `.`, so keep files such as `.gitkeep` out of the asset directory. npr never selects files in `.git`, does not walk into linked directories, and rejects symbolic links that a glob matches, two files with the same name, and a name that a package, the inventory, or `release.bundle` already has. GitHub renames release assets with other characters, so names may use only letters, digits, `.`, `_`, and `-`, and may not start or end with `.`.
 - npr copies the files unchanged into `assets` in the artifact directory, with an inventory, `<id>-<version>.assets.json`, named after the first package ID in alphabetical order. The inventory lists the package ID, the version, the release commit, and each file's name, size, and SHA-256. It is attached to the GitHub Release too.
 - `artifact-check-command` then checks those copies, not the originals. `{artifact-directory}` in its arguments, and `NPR_ASSET_DIRECTORY`, are the directory of the copies, and `{release-version}`, `{release-commit}`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` are the release identity, and `NPR_NEXT_VERSION` is set as for validation. npr checks the sizes and digests of the copies again after the check and before attaching them, and stops when they changed.
 - Neither command may change the repository, so write the output to a directory that Git ignores, such as `artifacts/`. npr stops when `git status` changes.
 - npr attaches the copies after the packages. A rerun reuses an attached asset with the same SHA-256, and stops without changing the release when one with the same name differs, because npr never replaces a release asset. A rerun builds the assets again, so make them reproducible, or delete a wrong asset on GitHub before running the release again.
+
+## Download Files Built Elsewhere
+
+A release can include files that npr does not build: binaries that other jobs built on Windows or macOS runners, assets of an earlier release, or a pinned file from the web. List them in `download`. npr downloads them after the release commit and before it packs, so the files can go into the packages or be selected by `assets`. Each entry names one source and an `into` directory:
+
+```json
+{
+  "download": [
+    { "artifact": "native-*", "into": "artifacts/native" },
+    { "release": "v1.2.0", "asset": "widget-1.2.0-*.zip", "into": "artifacts/previous" },
+    { "url": "https://example.com/tools/signer-2.1.zip", "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "into": "artifacts/tools" }
+  ]
+}
+```
+
+| Setting | Downloads |
+| --- | --- |
+| `artifact` | Every artifact of the current GitHub Actions run whose name matches, a name or a glob in which `*`, `?`, `[`, and `{` are glob characters. Each ZIP is extracted into `into`. The `npr-release-*` artifacts of npr never match. There must be at least one match, none expired or empty, and no two with the same name. |
+| `release` and `asset` | Every uploaded asset of this repository's published release with that tag whose name matches `asset`, a name or a glob. There must be at least one match. |
+| `url`, `sha256`, and `name` | One HTTPS file, saved as `name`, which defaults to the last segment of the path of the URL. The download fails unless its SHA-256 equals `sha256`. |
+
+- Before validation, and again before downloading anything, npr checks that every `into` is a repository-relative directory outside `.git` that Git ignores, such as one under `artifacts/`, that does not pass through a file or a symbolic link, and that is empty or does not exist yet.
+- Files land under `into` unchanged. Two downloads that write the same path fail instead of replacing each other, and a ZIP entry that is not a regular file or a directory, or that leaves its directory, is rejected. A download may be up to 1 GiB, and an artifact may expand to up to 1 GiB.
+- Artifact and release downloads check the size and SHA-256 digest that GitHub lists, when it lists one. They use the GitHub token, `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. GitHub redirects downloads to signed storage, which npr asks without the token. A `url` download never sends credentials. npr follows at most five redirects, and only to HTTPS.
+- Artifact downloads work only in a GitHub Actions run, and need the `actions: read` permission. npr reports a missing run only when an `artifact` entry needs it. See [Release Files Built by Other Jobs](github-actions.md#release-files-built-by-other-jobs).
+- Every run downloads again, because npr keeps nothing from an earlier run. Once a release published anything, re-run only the failed release job, since rebuilt artifacts may differ from what nuget.org or the GitHub Release already has, and npr then stops. A failed download leaves files, so remove the `into` directories before you run again in the same checkout. `npr release` after `npr prepare` in the same checkout needs that too.
+
+To pack downloaded files, add them to a project as items with `Pack="true"`. For example, to ship native libraries in the runtime folder that NuGet picks for each platform:
+
+```xml
+<ItemGroup>
+  <None Include="../artifacts/native/win-x64/*.dll" Pack="true" PackagePath="runtimes/win-x64/native/" />
+  <None Include="../artifacts/native/osx-arm64/*.dylib" Pack="true" PackagePath="runtimes/osx-arm64/native/" />
+</ItemGroup>
+```
+
+The consumer check then installs the packages with those files. npr does not compare packages with the files in Git, so downloaded files need no other setting.
 
 ## Maintenance Branches
 

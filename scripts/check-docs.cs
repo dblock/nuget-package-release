@@ -113,7 +113,13 @@ IEnumerable<string> CheckWorkflow(Block block)
     if (block.Code.Contains("/.github/workflows/release.yml@", StringComparison.Ordinal))
     {
         var inputs = WorkflowInputs(File.ReadAllText(Path.Combine(root, ".github", "workflows", "release.yml")));
-        var with = Regex.Match(block.Code, @"^(\s+)with:\n((?:\1\s+.*\n)+)", RegexOptions.Multiline);
+        // The inputs are in the with: of the job that calls the reusable workflow, not of an earlier step.
+        var with = Regex.Match(block.Code, @"/\.github/workflows/release\.yml@.*\n(\s+)with:\n((?:\1\s+.*\n)+)");
+        if (!with.Success)
+        {
+            errors.Add($"{block.Location}: put the with: of release.yml right after its uses:, so its inputs can be checked.");
+        }
+
         errors.AddRange(Regex.Matches(with.Groups[2].Value, @"^\s+([\w-]+):", RegexOptions.Multiline)
             .Select(match => match.Groups[1].Value)
             .Where(name => !inputs.Contains(name))

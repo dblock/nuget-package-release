@@ -13,7 +13,29 @@ namespace NuGetPackageRelease;
 /// <param name="Id">The asset ID.</param>
 /// <param name="Name">The file name.</param>
 /// <param name="Digest">The digest GitHub computed, such as <c>sha256:…</c>, when it has one.</param>
-public sealed record GitHubAsset(long Id, string Name, string? Digest);
+public sealed record GitHubAsset(long Id, string Name, string? Digest)
+{
+    /// <summary>
+    /// The size in bytes.
+    /// </summary>
+    public long Size { get; init; }
+
+    /// <summary>
+    /// The upload state, <c>uploaded</c> once the file is complete.
+    /// </summary>
+    public string State { get; init; } = "uploaded";
+}
+
+/// <summary>
+/// An artifact of a GitHub Actions workflow run.
+/// </summary>
+/// <param name="Id">The artifact ID.</param>
+/// <param name="Name">The name.</param>
+/// <param name="Size">The size of its ZIP in bytes.</param>
+/// <param name="Expired">Whether GitHub deleted its contents.</param>
+/// <param name="Digest">The digest GitHub computed, such as <c>sha256:…</c>, when it has one.</param>
+/// <param name="RunId">The workflow run that uploaded it.</param>
+public sealed record GitHubArtifact(long Id, string Name, long Size, bool Expired, string? Digest, long RunId);
 
 /// <summary>
 /// A published GitHub Release.
@@ -23,7 +45,13 @@ public sealed record GitHubAsset(long Id, string Name, string? Digest);
 /// <param name="Name">The title.</param>
 /// <param name="Body">The notes.</param>
 /// <param name="Assets">The attached files.</param>
-public sealed record GitHubRelease(long Id, string TagName, string Name, string Body, IReadOnlyList<GitHubAsset> Assets);
+public sealed record GitHubRelease(long Id, string TagName, string Name, string Body, IReadOnlyList<GitHubAsset> Assets)
+{
+    /// <summary>
+    /// Whether the release is a draft.
+    /// </summary>
+    public bool Draft { get; init; }
+}
 
 /// <summary>
 /// What publishing a GitHub Release did to an existing or new release.
@@ -346,6 +374,76 @@ public sealed partial class GitHubClient
         return new GitHubReleaseResult(release, created, updated, uploaded, reused);
     }
 
+    /// <summary>
+    /// Lists the artifacts of a workflow run, 100 at a time.
+    /// </summary>
+    /// <param name="run">The workflow run ID.</param>
+    /// <returns>The artifacts.</returns>
+    /// <exception cref="ReleaseException">GitHub failed.</exception>
+    public IReadOnlyList<GitHubArtifact> RunArtifacts(long run) =>
+        Pages($"repos/{Repository}/actions/runs/{run}/artifacts", document => document.GetProperty("artifacts"), artifact => new GitHubArtifact(
+            artifact.GetProperty("id").GetInt64(),
+            artifact.GetProperty("name").GetString()!,
+            artifact.GetProperty("size_in_bytes").GetInt64(),
+            artifact.GetProperty("expired").GetBoolean(),
+            artifact.TryGetProperty("digest", out var digest) ? digest.GetString() : null,
+            artifact.GetProperty("workflow_run").GetProperty("id").GetInt64()));
+
+    /// <summary>
+    /// Lists the assets of a release, 100 at a time.
+    /// </summary>
+    /// <param name="id">The release ID.</param>
+    /// <returns>The assets.</returns>
+    /// <exception cref="ReleaseException">GitHub failed.</exception>
+    public IReadOnlyList<GitHubAsset> ReleaseAssets(long id) => Pages($"repos/{Repository}/releases/{id}/assets", document => document, Asset);
+
+    // GitHub redirects downloads to signed storage, which gets no token.
+    internal (long Size, string Sha256) DownloadArtifact(long id, string path, long limit) =>
+        FileDownloader.Save(http, Request(HttpMethod.Get, new Uri(Api, $"repos/{Repository}/actions/artifacts/{id}/zip"), "application/vnd.github+json"), path, limit);
+
+    internal (long Size, string Sha256) DownloadAsset(long id, string path, long limit) =>
+        FileDownloader.Save(http, Request(HttpMethod.Get, new Uri(Api, $"repos/{Repository}/releases/assets/{id}"), "application/octet-stream"), path, limit);
+
+    private const int PageSize = 100;
+    private const int MaximumPages = 100;
+
+    private List<T> Pages<T>(string path, Func<JsonElement, JsonElement> items, Func<JsonElement, T> read)
+    {
+        var all = new List<T>();
+        for (var page = 1; page <= MaximumPages; page++)
+        {
+            var url = new Uri(Api, $"{path}?per_page={PageSize}&page={page}");
+            using var response = Send(HttpMethod.Get, url);
+            Check(response, HttpMethod.Get, url);
+            int count;
+            try
+            {
+                using var document = JsonDocument.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                var list = items(document.RootElement).EnumerateArray().Select(read).ToList();
+                count = list.Count;
+                all.AddRange(list);
+            }
+            catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+            {
+                throw new ReleaseException($"{url} did not return a list.", exception);
+            }
+
+            if (count < PageSize)
+            {
+                return all;
+            }
+        }
+
+        throw new ReleaseException($"{new Uri(Api, path)} has more than {PageSize * MaximumPages} items.");
+    }
+
+    private static GitHubAsset Asset(JsonElement asset) =>
+        new(asset.GetProperty("id").GetInt64(), asset.GetProperty("name").GetString()!, asset.TryGetProperty("digest", out var digest) ? digest.GetString() : null)
+        {
+            Size = asset.TryGetProperty("size", out var size) ? size.GetInt64() : 0,
+            State = asset.TryGetProperty("state", out var state) ? state.GetString() ?? string.Empty : "uploaded",
+        };
+
     private static string Sha256(string path)
     {
         using var stream = File.OpenRead(path);
@@ -354,13 +452,19 @@ public sealed partial class GitHubClient
 
     private static StringContent Payload(Dictionary<string, object> values) => new(JsonSerializer.Serialize(values), Encoding.UTF8, "application/json");
 
-    private HttpResponseMessage Send(HttpMethod method, Uri url, HttpContent? content = null)
+    private HttpRequestMessage Request(HttpMethod method, Uri url, string accept, HttpContent? content = null)
     {
-        using var request = new HttpRequestMessage(method, url) { Content = content };
+        var request = new HttpRequestMessage(method, url) { Content = content };
         request.Headers.UserAgent.ParseAdd(UserAgent);
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        request.Headers.Accept.ParseAdd(accept);
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return request;
+    }
+
+    private HttpResponseMessage Send(HttpMethod method, Uri url, HttpContent? content = null)
+    {
+        using var request = Request(method, url, "application/vnd.github+json", content);
         try
         {
             return http.Send(request);
@@ -388,10 +492,11 @@ public sealed partial class GitHubClient
         {
             using var document = JsonDocument.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
             var root = document.RootElement;
-            var assets = root.GetProperty("assets").EnumerateArray()
-                .Select(asset => new GitHubAsset(asset.GetProperty("id").GetInt64(), asset.GetProperty("name").GetString()!, asset.TryGetProperty("digest", out var digest) ? digest.GetString() : null))
-                .ToList();
-            return new GitHubRelease(root.GetProperty("id").GetInt64(), root.GetProperty("tag_name").GetString()!, root.GetProperty("name").GetString() ?? string.Empty, root.GetProperty("body").GetString() ?? string.Empty, assets);
+            var assets = root.GetProperty("assets").EnumerateArray().Select(Asset).ToList();
+            return new GitHubRelease(root.GetProperty("id").GetInt64(), root.GetProperty("tag_name").GetString()!, root.GetProperty("name").GetString() ?? string.Empty, root.GetProperty("body").GetString() ?? string.Empty, assets)
+            {
+                Draft = root.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True,
+            };
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

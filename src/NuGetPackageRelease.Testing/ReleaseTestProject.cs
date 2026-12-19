@@ -241,6 +241,7 @@ public sealed class ReleaseTestProject : IDisposable
         GitHubApi = SimulatedGitHub.Api,
         GitHubUploads = SimulatedGitHub.Uploads,
         GhAuthToken = ["git", "npr-no-gh"],
+        GhAttestationVerify = ["git", "npr-no-gh"],
         ConsumerSources = [.. ConsumerSources],
         Clock = new FixedClock(Now),
         Sleep = Sleeps.Add,

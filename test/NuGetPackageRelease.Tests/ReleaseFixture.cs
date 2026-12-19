@@ -69,6 +69,11 @@ internal sealed class ReleaseFixture : IDisposable
     public Dictionary<string, string?> Environment { get; } = new() { ["GH_TOKEN"] = "github-token", ["NUGET_API_KEY"] = "api-key" };
 
     /// <summary>
+    /// The command that replaces <c>gh attestation verify</c>, which fails unless a test sets another.
+    /// </summary>
+    public IReadOnlyList<string> GhAttestationVerify { get; set; } = ["git", "no-such-command"];
+
+    /// <summary>
     /// Requests for a GitHub Actions OpenID Connect token.
     /// </summary>
     public List<string> TokenRequests => Services.TokenRequests;
@@ -134,6 +139,7 @@ internal sealed class ReleaseFixture : IDisposable
         GitHubApi = SimulatedGitHub.Api,
         GitHubUploads = SimulatedGitHub.Uploads,
         GhAuthToken = ["git", "no-such-command"],
+        GhAttestationVerify = GhAttestationVerify,
         ConsumerSources = [],
         Clock = new FixedClock(Now),
         Sleep = Sleeps.Add,

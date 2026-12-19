@@ -47,6 +47,11 @@ on:
         required: false
         default: ''
         type: string
+      attestations:
+        description: Attestations to create for every published file before publication, separated by spaces or commas, such as build-provenance; the caller must grant attestations write
+        required: false
+        default: ''
+        type: string
     secrets:
       NUGET_API_KEY:
         description: Optional nuget.org API key, used instead of trusted publishing
@@ -65,11 +70,8 @@ on:
         description: The JSON result of npr
         value: ${{ jobs.release.outputs.result }}
 
-permissions:
-  actions: read
-  contents: write
-  id-token: write
-
+# No permissions block: the job uses the permissions of the caller, so only a caller that turns on
+# attestations needs attestations: write. GitHub checks a declared block against every caller.
 concurrency:
   group: npr-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: false
@@ -137,3 +139,4 @@ jobs:
           dotnet-version: ${{ inputs.dotnet-version }}
           nuget-user: ${{ inputs.nuget-user }}
           nuget-api-key: ${{ secrets.NUGET_API_KEY }}
+          attestations: ${{ inputs.attestations }}

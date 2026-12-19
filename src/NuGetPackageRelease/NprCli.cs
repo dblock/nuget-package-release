@@ -12,7 +12,7 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase publish --artifact-directory PATH [--artifact-id ID] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--root PATH] [--config FILE].\n       npr --help|--version.";
+    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION].\n       npr release --phase publish --artifact-directory PATH [--artifact-id ID] [--attestations KINDS] [--attestation-id ID] [--attestation-url URL] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION].\n       npr verify --release-version VERSION --artifact-directory PATH [--attestations KINDS] [--root PATH] [--config FILE].\n       npr --help|--version.";
 
     /// <summary>
     /// The exit code of a usage error.
@@ -24,7 +24,10 @@ public static class NprCli
     /// </summary>
     public const string RunnerVariable = "NPR_RUNNER";
 
-    private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version", "--phase", "--artifact-id"];
+    // The only kind of attestation that --attestations takes.
+    private const string BuildProvenance = "build-provenance";
+
+    private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version", "--phase", "--artifact-id", "--attestation-id", "--attestation-url", "--attestations"];
 
     /// <summary>
     /// Runs npr with the given arguments and returns the process exit code.
@@ -152,6 +155,38 @@ public static class NprCli
             artifactId = parsed;
         }
 
+        if (values.ContainsKey("--attestations") && mode != ReleaseMode.PublishPhase && args[0] != "verify")
+        {
+            return Fail(error, "--attestations works only with release --phase publish and verify.");
+        }
+
+        if ((values.ContainsKey("--attestation-id") || values.ContainsKey("--attestation-url")) && mode != ReleaseMode.PublishPhase)
+        {
+            return Fail(error, "--attestation-id and --attestation-url work only with release --phase publish.");
+        }
+
+        // Attestation kinds are separated by commas or spaces, and build-provenance is the only kind.
+        var kinds = values.GetValueOrDefault("--attestations", string.Empty).Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList();
+        if (kinds.FirstOrDefault(kind => kind != BuildProvenance) is { } unknown)
+        {
+            return Fail(error, $"--attestations must list {BuildProvenance}, not {unknown}.");
+        }
+
+        var attest = kinds.Count > 0;
+        if (!attest && (values.ContainsKey("--attestation-id") || values.ContainsKey("--attestation-url")))
+        {
+            return Fail(error, $"--attestation-id and --attestation-url need --attestations {BuildProvenance}.");
+        }
+
+        if (values.ContainsKey("--attestation-url") && !values.ContainsKey("--attestation-id"))
+        {
+            return Fail(error, "--attestation-url needs --attestation-id.");
+        }
+
+        var attestation = values.TryGetValue("--attestation-id", out var attestationId) && attestationId.Length > 0
+            ? new ReleaseAttestation(attestationId, Present(values.GetValueOrDefault("--attestation-url")))
+            : null;
+
         if (args[0] == "verify" && (version is null || !values.ContainsKey("--artifact-directory")))
         {
             return Fail(error, "verify needs --release-version and --artifact-directory.");
@@ -168,12 +203,12 @@ public static class NprCli
 
             if (mode is null)
             {
-                return Verify(root, config, values, version!, output, error, host);
+                return Verify(root, config, values, version!, attest, output, error, host);
             }
 
             return config.Runner is { } runner && host.Environment(RunnerVariable) != "1"
                 ? Dispatch(runner, args[0], root, values, output, error, host)
-                : Release(mode.Value, root, config, values, version, artifactId, output, error, host);
+                : Release(mode.Value, root, config, values, version, artifactId, (attest, attestation), output, error, host);
         }
         catch (Exception exception) when (exception is ReleaseException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
@@ -196,7 +231,7 @@ public static class NprCli
         return result.ExitCode;
     }
 
-    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, long? artifactId, TextWriter output, TextWriter error, NprHost host)
+    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, long? artifactId, (bool Required, ReleaseAttestation? Attestation) attest, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var artifacts = values.TryGetValue("--artifact-directory", out var directory)
@@ -220,6 +255,8 @@ public static class NprCli
             GitHub = publishes ? github : null,
             PreservedArtifact = artifactId is { } artifact ? Preserved(artifact, root, host) : null,
             RequirePreservedArtifact = actions,
+            RequireAttestation = attest.Required,
+            Attestation = attest.Attestation,
             ReleaseNotes = config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!) : null,
             Downloader = config.Download.Count > 0 ? Downloader(config, root, actions, host) : null,
             ConsumerSources = host.ConsumerSources,
@@ -273,7 +310,7 @@ public static class NprCli
         return 0;
     }
 
-    private static int Verify(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, TextWriter output, TextWriter error, NprHost host)
+    private static int Verify(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, bool attest, TextWriter output, TextWriter error, NprHost host)
     {
         var artifacts = Path.GetFullPath(Path.Combine(root, values["--artifact-directory"]));
         var tag = $"v{version}";
@@ -285,13 +322,24 @@ public static class NprCli
         }
 
         var packages = Packer.Read(directory, version);
+        var attested = attest ? VerifyAttestations(root, config, artifacts, packages, error, host) : null;
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
         var downloads = Path.Combine(Path.GetTempPath(), $"npr-{Guid.NewGuid():N}");
         try
         {
             var (status, attempts) = new NuGetVerifier(nuget, host.Sleep, error.WriteLine).Verify(packages.Packages, config.VerificationAttempts, TimeSpan.FromSeconds(config.VerificationDelaySeconds), downloads);
             var result = new ReleaseResult(version, tag, commit, [.. packages.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, package.IsSymbols ? "not-checked" : status == VerificationStatus.Verified ? "verified" : "not-verified"))], null, null, status, attempts);
-            output.WriteLine(Json("verify", result, artifacts).ToJsonString());
+            var json = Json("verify", result, artifacts);
+            if (attested is not null)
+            {
+                json["attestations"] = new JsonArray(new JsonObject
+                {
+                    ["kind"] = BuildProvenance,
+                    ["subjects"] = new JsonArray([.. attested.Select(name => new JsonObject { ["name"] = name })]),
+                });
+            }
+
+            output.WriteLine(json.ToJsonString());
             return status == VerificationStatus.Verified ? 0 : 1;
         }
         finally
@@ -303,6 +351,30 @@ public static class NprCli
         }
     }
 
+    // The packages and the release assets beside them must each have a build provenance attestation of the repository.
+    private static List<string> VerifyAttestations(string root, NprConfig config, string artifacts, PackedPackages packages, TextWriter error, NprHost host)
+    {
+        var repository = Repository(config, root, host.Environment("GITHUB_ACTIONS") == "true", host)
+            ?? throw new ReleaseException($"Checking attestations needs a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.");
+        var assets = Path.Combine(artifacts, PreparedRelease.AssetsDirectory);
+        var files = packages.All.Select(package => package.Path)
+            .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets).Order(StringComparer.Ordinal) : [])
+            .ToList();
+        foreach (var file in files)
+        {
+            IReadOnlyList<string> command = [.. host.GhAttestationVerify, file, "--repo", repository];
+            error.WriteLine($"Running {ProcessRunner.Display(command)}.");
+            var result = host.Runner.Run(command, root);
+            if (!result.Succeeded)
+            {
+                throw new ReleaseException($"{Path.GetFileName(file)} has no valid build provenance attestation of {repository}.\n{(result.Error + result.Output).Trim()}");
+            }
+        }
+
+        error.WriteLine($"Verified the build provenance attestations of {string.Join(", ", files.Select(file => Path.GetFileName(file)))}.");
+        return [.. files.Select(file => Path.GetFileName(file))];
+    }
+
     private static GitHubClient? GitHub(NprConfig config, string root, bool actions, HttpClient http, NprHost host, TextWriter error)
     {
         if (!config.GitHubRelease)
@@ -310,7 +382,7 @@ public static class NprCli
             return null;
         }
 
-        var repository = config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner);
+        var repository = Repository(config, root, actions, host);
         if (repository is null && config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes)
         {
             throw new ReleaseException($"{config.Remote} is not on GitHub, and changelog-format \"github-release-notes\" needs a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.");
@@ -333,7 +405,7 @@ public static class NprCli
         GitHubClient Client(string repository) => new(http, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads);
         return new FileDownloader(
             http,
-            () => Client(config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner)
+            () => Client(Repository(config, root, actions, host)
                 ?? throw new ReleaseException($"Release downloads need a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.")),
             () => actions && Present(host.Environment("GITHUB_REPOSITORY")) is { } repository && long.TryParse(host.Environment("GITHUB_RUN_ID"), System.Globalization.CultureInfo.InvariantCulture, out var run) && run > 0
                 ? (Client(repository), run)
@@ -353,6 +425,10 @@ public static class NprCli
         var github = new GitHubClient(host.DownloadHttp, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads);
         return new PreservedArtifact(github, id, run, attempt);
     }
+
+    // The configured repository, else the Actions repository, else the remote when it is on GitHub.
+    private static string? Repository(NprConfig config, string root, bool actions, NprHost host) =>
+        config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner);
 
     private static string? RemoteRepository(string remote, string root, ProcessRunner runner)
     {
@@ -384,6 +460,26 @@ public static class NprCli
         if (phase is not null)
         {
             json["phase"] = phase;
+        }
+
+        if (result.Attestation is { } attestation)
+        {
+            var attested = new JsonObject
+            {
+                ["kind"] = BuildProvenance,
+                ["id"] = attestation.Id,
+                ["subjects"] = new JsonArray([.. result.AttestedFiles.Select(file => new JsonObject
+                {
+                    ["name"] = file.Name,
+                    ["sha256"] = file.Sha256,
+                })]),
+            };
+            if (attestation.Url is not null)
+            {
+                attested["url"] = attestation.Url;
+            }
+
+            json["attestations"] = new JsonArray(attested);
         }
 
         if (result.Assets.Count > 0)

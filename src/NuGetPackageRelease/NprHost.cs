@@ -61,6 +61,11 @@ public sealed record NprHost
     public IReadOnlyList<string> GhAuthToken { get; init; } = GitHubClient.GhAuthToken;
 
     /// <summary>
+    /// The command that checks the build provenance attestation of a file, before the file and <c>--repo OWNER/REPO</c>.
+    /// </summary>
+    public IReadOnlyList<string> GhAttestationVerify { get; init; } = ["gh", "attestation", "verify"];
+
+    /// <summary>
     /// The sources the consumer check uses for dependencies outside the release.
     /// </summary>
     public IReadOnlyList<string> ConsumerSources { get; init; } = PackageConsumer.NuGetOrg;

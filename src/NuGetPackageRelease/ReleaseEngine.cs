@@ -131,10 +131,27 @@ public sealed record ReleasedPackage(string Id, string FileName, string ContentD
 public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Commit, IReadOnlyList<ReleasedPackage> Packages, ReleaseVersion? NextVersion, string? DevelopmentCommit, VerificationStatus Verification, int Attempts)
 {
     /// <summary>
+    /// The build provenance attestation of the published files, or null without one.
+    /// </summary>
+    public ReleaseAttestation? Attestation { get; init; }
+
+    /// <summary>
+    /// The files that the attestation covers: the packages, the release assets, and their inventory, or empty without an attestation.
+    /// </summary>
+    public IReadOnlyList<ReleaseAsset> AttestedFiles { get; init; } = [];
+
+    /// <summary>
     /// The release assets and the inventory that lists them, or empty without assets.
     /// </summary>
     public IReadOnlyList<ReleaseAsset> Assets { get; init; } = [];
 }
+
+/// <summary>
+/// A build provenance attestation that the workflow created for the prepared files before the publish phase.
+/// </summary>
+/// <param name="Id">The attestation ID.</param>
+/// <param name="Url">The URL of the attestation, when the workflow reported one.</param>
+public sealed record ReleaseAttestation(string Id, string? Url);
 
 /// <summary>
 /// The outcome of a preflight, which checks what a release needs without changing anything.
@@ -297,6 +314,16 @@ public sealed record ReleaseOptions
     public bool RequirePreservedArtifact { get; init; }
 
     /// <summary>
+    /// The build provenance attestation of the prepared files, which the publish phase records in its result.
+    /// </summary>
+    public ReleaseAttestation? Attestation { get; init; }
+
+    /// <summary>
+    /// Whether the publish phase fails without <see cref="Attestation"/>, because the workflow was asked to attest the files. The failure runs the failure callbacks.
+    /// </summary>
+    public bool RequireAttestation { get; init; }
+
+    /// <summary>
     /// Downloads the files of the <c>download</c> setting, or null when there are none.
     /// </summary>
     public FileDownloader? Downloader { get; init; }
@@ -344,6 +371,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private ReleaseVersion? next;
     private PackedPackages? packages;
     private ReleaseAssets? assets;
+    private List<ReleaseAsset> attested = [];
 
     private NprConfig Config => options.Config;
 
@@ -600,6 +628,17 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             preserved.Verify(artifacts, prepared.Paths, Path.Combine(artifacts, "preserved.zip"));
             options.Progress($"Verified the artifact {PreservedArtifact.Name(preserved.Run, preserved.Attempt)} against the prepared files.");
+        }
+
+        if (options.RequireAttestation && options.Attestation is null)
+        {
+            throw new ReleaseException("The release asked for build provenance attestations, but the workflow created none, so nothing is published.");
+        }
+
+        if (options.Attestation is { } attestation)
+        {
+            attested = [.. prepared.Files.Where(file => file.Path != ReleaseAssets.Bundle).Select(file => new ReleaseAsset(Path.GetFileName(file.Path), file.Size, file.Sha256))];
+            options.Progress($"The attestation {attestation.Id} covers {string.Join(", ", attested.Select(file => file.Name))}.");
         }
 
         options.Progress($"Publishing the prepared {tag} without packing again.");
@@ -1063,6 +1102,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         new(version, tag, commit, [.. packages!.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, outcomes[package.Path]))], developmentCommit is null ? null : next, developmentCommit, status, attempts)
         {
             Assets = assets is null ? [] : [.. assets.Files, new ReleaseAsset(Path.GetFileName(assets.Inventory), new FileInfo(assets.Inventory).Length, assets.InventorySha256)],
+            Attestation = attested.Count > 0 ? options.Attestation : null,
+            AttestedFiles = attested,
         };
 
     // Git reports real paths, so this also catches a path that reaches the repository through a symbolic link.

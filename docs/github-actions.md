@@ -19,6 +19,7 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 | `runs-on` | `ubuntu-latest` | The runner label of the release job. See [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container). |
 | `container` | none | A container image to run the release job in. |
 | `system-setup-command` | none | A command as JSON argv that runs first in the job, before any checkout. |
+| `attestations` | none | Attestations to create for every published file, such as `build-provenance`. See [Attest Build Provenance](#attest-build-provenance). |
 
 The optional `NUGET_API_KEY` secret publishes with an API key instead of trusted publishing.
 
@@ -26,7 +27,7 @@ The action passes its `github-token` input, which defaults to the workflow's tok
 
 ## Permissions
 
-The reusable workflow requests these permissions. A called workflow gets only the permissions its caller grants, so a caller that sets `permissions` must grant all three, as the [README](../README.md#usage) does.
+The reusable workflow declares no permissions, so its job runs with the permissions of the calling workflow. Declare these in the caller, as the [README](../README.md#usage) does, and add `attestations: write` when you set `attestations`.
 
 | Permission | Purpose |
 | --- | --- |
@@ -34,7 +35,7 @@ The reusable workflow requests these permissions. A called workflow gets only th
 | `contents: write` | Push the release commit, the tag, and the next version, and create the GitHub Release. |
 | `id-token: write` | Request the OpenID Connect token for nuget.org trusted publishing. |
 
-Version 0.1.0 of the workflow requests only `contents: write` and `id-token: write`. When you upgrade, add `actions: read` to the permissions of the calling workflow, or GitHub refuses to start the run.
+Version 0.1.0 of the workflow requests `contents: write` and `id-token: write` itself. Later versions request nothing, so a caller that relied on the default token permissions must now declare all three. A release without `actions: read` fails when it downloads its release artifact, before it publishes.
 
 ## Run on a Pinned Runner or Container
 
@@ -115,6 +116,19 @@ A release runs in [two phases](command-line.md) around the upload. The action fi
 
 The `version`, `tag`, `verification`, and `result` outputs of a release come from the publish phase, so they stay empty when a release fails.
 
+## Attest Build Provenance
+
+The reusable workflow and the composite [action](#action) accept `attestations`, a list of attestation kinds separated by spaces or commas, empty by default. The only kind is `build-provenance`. Set `attestations: build-provenance` to create a GitHub [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for every file the release publishes: each `.nupkg` and `.snupkg`, and the [release assets](configuration.md#release-assets) with their inventory. The pinned `actions/attest` step runs after the prepare phase and the upload of the release artifact, and before the step that verifies the artifact and publishes. When the attestation fails, npr fails the publish phase without publishing anything, and runs the [failure callbacks](configuration.md#callbacks).
+
+The calling workflow, or the job that runs the action, needs two permissions besides the ones of a release:
+
+| Permission | Purpose |
+| --- | --- |
+| `attestations: write` | Store the attestation in the repository. |
+| `id-token: write` | Sign the attestation with the job's OpenID Connect identity. Trusted publishing already needs it. |
+
+Attestations are available for public repositories, and for private ones on GitHub Enterprise Cloud. The publish phase records the attestation ID, its URL, and the name and SHA-256 of each attested file under `attestations` in its [JSON result](command-line.md#result). To check the attestations later, add `--attestations build-provenance` to [`npr verify`](command-line.md).
+
 ## Release Files Built by Other Jobs
 
 A release can include files that only another runner builds, such as native libraries for Windows and macOS. Build each in a job that the release job `needs`, upload it with `actions/upload-artifact`, and list the artifacts in [`download`](configuration.md#download-files-built-elsewhere). Downloading artifacts needs the `actions: read` permission, which the reusable workflow requests:
@@ -179,4 +193,4 @@ Use a release of the workflow that has `download`. With this `npr.json`, the rel
 
 ## Action
 
-To run the steps inside your own job instead, use the `dblock/nuget-package-release@v0.1.0` action with the same inputs, after checking out the repository with `fetch-depth: 0`. Give the job `actions: read`, `contents: write`, and `id-token: write`, since a release downloads its release artifact again before it publishes.
+To run the steps inside your own job instead, use the `dblock/nuget-package-release@v0.1.0` action with the same inputs, after checking out the repository with `fetch-depth: 0`. Give the job `actions: read`, `contents: write`, and `id-token: write`, since a release downloads its release artifact again before it publishes. The action also takes [`attestations`](#attest-build-provenance), which needs `attestations: write`.

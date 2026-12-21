@@ -10,3 +10,5 @@ npr
 nupkg
 slnx
 snupkg
+OCI
+zstd

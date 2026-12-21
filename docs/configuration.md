@@ -30,7 +30,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `workflow` | `numeric` | `numeric` releases the version file, and `semantic` chooses the version from commit messages. See [Semantic Releases](#semantic-releases). |
 | `channels` | none | Channels, such as `{"next": {}}`, that release a prerelease of every passing build. See [Prerelease Channels](#prerelease-channels). |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. After a [prerelease](#prereleases), `patch` is the next prerelease. |
-| `destinations` | `["nuget", "github"]` | Where a release goes. It must include `nuget`, and `["nuget"]` creates no GitHub Release. It replaces `github-release` of version 0.1.0: use `["nuget"]` for `"github-release": false`. |
+| `destinations` | `["nuget", "github"]` | Where a release goes. It must include `nuget`, and `["nuget"]` creates no GitHub Release. Add `container` to publish the `containers`. It replaces `github-release` of version 0.1.0: use `["nuget"]` for `"github-release": false`. |
 | `remote` | `origin` | The Git remote. |
 | `default-branch` | discovered | The default branch, which releases run from unless `branches` is set. |
 | `branches` | the default branch | The exact names of the branches that releases may run from. See [Maintenance Branches](#maintenance-branches). |
@@ -43,6 +43,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `assets` | none | Globs of more files to attach to the GitHub Release. See [Release Assets](#release-assets). |
 | `assets-command` | none | The command that builds the `assets`, after packing. |
 | `artifact-check-command` | none | The command that checks the kept copies of the `assets`. |
+| `containers` | none | Container images to push to registries. See [Container Images](#container-images). |
 | `download` | none | Files to download before packing. See [Download Files Built Elsewhere](#download-files-built-elsewhere). |
 | `content-audit-allow` | none | Globs of package paths that need not come from Git. See [Content Audit](#content-audit). |
 
@@ -82,6 +83,48 @@ A release can attach files that your project builds, such as self-contained exec
 - `artifact-check-command` then checks those copies, not the originals. `{artifact-directory}` in its arguments, and `NPR_ASSET_DIRECTORY`, are the directory of the copies, and `{release-version}`, `{release-commit}`, `NPR_RELEASE_VERSION`, and `NPR_RELEASE_COMMIT` are the release identity, and `NPR_NEXT_VERSION` is set as for validation. npr checks the sizes and digests of the copies again after the check and before attaching them, and stops when they changed.
 - Neither command may change the repository, so write the output to a directory that Git ignores, such as `artifacts/`. npr stops when `git status` changes.
 - npr attaches the copies after the packages. A rerun reuses an attached asset with the same SHA-256, and stops without changing the release when one with the same name differs, because npr never replaces a release asset. A rerun builds the assets again, so make them reproducible, or delete a wrong asset on GitHub before running the release again.
+
+## Container Images
+
+npr can push the container images that your build produces to registries, after it creates the GitHub Release. It talks to the registry itself, so the job needs no Docker or Podman. Save each image as a file and attach it as a [release asset](#release-assets). This example saves the images with `docker save`, from a script of your own, `build/images.sh`:
+
+```json
+{
+  "destinations": ["nuget", "github", "container"],
+  "assets-command": ["sh", "build/images.sh", "{release-version}"],
+  "artifact-check-command": ["sh", "build/check-images.sh"],
+  "assets": ["artifacts/images/widget-*.tar.gz"],
+  "containers": [
+    { "registry": "ghcr.io", "repository": "octocat/widget", "images": ["widget-*.tar.gz"] },
+    { "registry": "widget.azurecr.io", "repository": "widget", "images": ["widget-*.tar.gz"], "auth": "variables", "username-variable": "ACR_USERNAME", "token-variable": "ACR_TOKEN" }
+  ]
+}
+```
+
+| Setting | Description |
+| --- | --- |
+| `registry` | The registry host, such as `ghcr.io`, with a port if it needs one. npr uses HTTPS. |
+| `repository` | The repository in the registry, such as `octocat/widget`, in lowercase. |
+| `images` | Globs over the names of the release assets. Each matched file is one image, in the shape of `docker save` or an OCI layout archive with a `manifest.json`. |
+| `auth` | `github-token`, the default, only for `ghcr.io`, or `variables`. |
+| `username-variable`, `token-variable` | With `"auth": "variables"`, the environment variables that hold the login. |
+
+`containers` and `container` in `destinations` go together. They need `github` in `destinations` and `assets`. A registry and repository pair may appear once.
+
+`github-token` sends `GITHUB_ACTOR` and `GH_TOKEN` or `GITHUB_TOKEN` and works only when `registry` is `ghcr.io`, in any letter case and without a port. npr refuses the configuration otherwise, so that no other registry gets your GitHub token. Set `"auth": "variables"` for every other registry. npr sends a login only to the registry and to the HTTPS token service that the registry names, and ignores proxy settings for them. Without a login it asks the registry anonymously.
+
+- Several image files make one multi-platform image, with one entry for each platform. Two images for the same platform are an error.
+- A stable version gets the tags `1.2.3`, `1.2`, and `latest`. `1.2` and `latest` never move to an older version, so a patch of an older line leaves them.
+- A version tag is never replaced. npr reuses it when it holds the same image, and stops when it holds another.
+- A [prerelease](#prereleases) and a [channel](#prerelease-channels) build publish no image and take no tag. npr still reads their images.
+- Before it creates the release tag, npr builds the images and reads the tags of each registry, so a taken version stops the release while nothing is published. `npr prepare` does this too, so it needs access to the registries. `npr preflight` reads the tags, but builds no images.
+- Registries are published one at a time and independently. A failure names the failed ones. Run the release again, and npr pushes only what a registry lacks.
+- A rerun builds the assets again. npr never replaces a release asset, so finishing a registry after a failure needs image files that are the same byte for byte.
+- `npr verify` does not check registries.
+
+Compressed layers are pushed as they are. npr compresses plain layers with gzip and refuses zstd layers. An image file, and each uncompressed layer in it, may be at most 2 GiB.
+
+The first push to `ghcr.io` creates the package. If `ghcr.io` answers the first tag listing of a new package with 401 or 403 instead of an empty list, npr stops. Push any image to the repository once by hand, then run the release again.
 
 ## Download Files Built Elsewhere
 

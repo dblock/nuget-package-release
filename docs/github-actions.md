@@ -33,9 +33,42 @@ The reusable workflow declares no permissions, so its job runs with the permissi
 | --- | --- |
 | `actions: read` | Download the [release artifact](#release-artifact) again before publishing, and the artifacts of other jobs with [`download`](configuration.md#download-files-built-elsewhere). |
 | `contents: write` | Push the release commit, the tag, and the next version, and create the GitHub Release. |
+| `packages: write` | Push [container images](#publish-container-images) to `ghcr.io`. Only with `containers`. |
 | `id-token: write` | Request the OpenID Connect token for nuget.org trusted publishing. |
 
 Version 0.1.0 of the workflow requests `contents: write` and `id-token: write` itself. Later versions request nothing, so a caller that relied on the default token permissions must now declare all three. A release without `actions: read` fails when it downloads its release artifact, before it publishes.
+
+## Publish Container Images
+
+To publish [container images](configuration.md#container-images) to `ghcr.io`, the job that calls `release.yml` also needs `packages: write`, next to the [permissions](#permissions) that every release needs.
+
+The workflow and the action already pass the workflow's token to npr. After the first push, link the package to the repository in the package's settings on GitHub, and set its visibility.
+
+A registry with `"auth": "variables"` needs the [action](#action) in your own job, because `release.yml` cannot receive environment variables from its caller. Set them in the job's `env`, not in one step, because the preflight and the preparation read the registry too:
+
+```yaml
+name: Release
+on: workflow_dispatch
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      packages: write
+    env:
+      ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+      ACR_TOKEN: ${{ secrets.ACR_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dblock/nuget-package-release@v0.3.0
+        with:
+          nuget-user: octocat
+```
 
 ## Run on a Pinned Runner or Container
 

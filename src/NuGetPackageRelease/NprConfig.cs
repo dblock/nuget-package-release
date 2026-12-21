@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace NuGetPackageRelease;
 
@@ -69,7 +70,7 @@ public enum NextVersionKind
 /// <summary>
 /// The settings in the optional <c>npr.json</c>. Every setting has a default.
 /// </summary>
-public sealed record NprConfig
+public sealed partial record NprConfig
 {
     /// <summary>
     /// The default configuration file name.
@@ -187,6 +188,11 @@ public sealed record NprConfig
     public IReadOnlyList<Destination> Destinations { get; init; } = [Destination.NuGet, Destination.GitHub];
 
     /// <summary>
+    /// The registry repositories that get the container images of a release, when <see cref="Destinations"/> includes <see cref="Destination.Container"/>.
+    /// </summary>
+    public IReadOnlyList<ContainerSettings> Containers { get; init; } = [];
+
+    /// <summary>
     /// Whether a release creates a GitHub Release, because <see cref="Destinations"/> includes GitHub.
     /// </summary>
     public bool ReleasesOnGitHub => Destinations.Contains(Destination.GitHub);
@@ -294,7 +300,8 @@ public sealed record NprConfig
                     "assets" => config with { Assets = AssetPatterns(value, setting) },
                     "download" => config with { Download = Downloads(value, setting) },
                     "content-audit-allow" => config with { ContentAuditAllow = PackagePatterns(value, setting) },
-                    "destinations" => config with { Destinations = ChannelSettings.DestinationList(value, setting, "[\"nuget\", \"github\"]") },
+                    "destinations" => config with { Destinations = ChannelSettings.DestinationList(value, setting, "[\"nuget\", \"github\"]", containers: true) },
+                    "containers" => config with { Containers = ContainerEntries(value, setting) },
                     "github-release" => throw new ReleaseException($"{name} sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting."),
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },
@@ -358,6 +365,18 @@ public sealed record NprConfig
             throw new ReleaseException($"{name} sets \"destinations\" without \"nuget\", which every release publishes to.");
         }
 
+        if (Destinations.Contains(Destination.Container) != (Containers.Count > 0))
+        {
+            throw new ReleaseException(Containers.Count > 0
+                ? $"{name} sets \"containers\" without \"container\" in \"destinations\"."
+                : $"{name} lists \"container\" in \"destinations\" without \"containers\".");
+        }
+
+        if (Containers.Count > 0 && (!ReleasesOnGitHub || Assets.Count == 0))
+        {
+            throw new ReleaseException($"{name} sets \"containers\", which needs \"github\" in \"destinations\", and \"assets\" that provide the image files.");
+        }
+
         if (ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && !ReleasesOnGitHub)
         {
             throw new ReleaseException($"{name} sets \"changelog-format\" to \"github-release-notes\", which needs \"github\" in \"destinations\".");
@@ -406,6 +425,115 @@ public sealed record NprConfig
 
         return this;
     }
+
+    private static List<ContainerSettings> ContainerEntries(JsonElement value, string setting)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+        {
+            throw new ReleaseException($"{setting} must be a non-empty array of objects.");
+        }
+
+        var entries = new List<ContainerSettings>();
+        var seen = new HashSet<(string, string)>();
+        foreach (var item in value.EnumerateArray())
+        {
+            var entry = Container(item, $"{setting} entry {entries.Count + 1}");
+            if (!seen.Add((entry.Registry.ToLowerInvariant(), entry.Repository)))
+            {
+                throw new ReleaseException($"{setting} lists {entry.Name} more than once.");
+            }
+
+            entries.Add(entry);
+        }
+
+        return entries;
+    }
+
+    private static ContainerSettings Container(JsonElement value, string setting)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw new ReleaseException($"{setting} must be an object.");
+        }
+
+        string? registry = null, repository = null, username = null, token = null;
+        var auth = ContainerAuth.GitHubToken;
+        List<string>? images = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+        {
+            if (!seen.Add(property.Name))
+            {
+                throw new ReleaseException($"{setting} sets \"{property.Name}\" more than once.");
+            }
+
+            var name = $"{setting} setting \"{property.Name}\"";
+            switch (property.Name)
+            {
+                case "registry":
+                    registry = RegistryHost(String(property.Value, name), name);
+                    break;
+                case "repository":
+                    repository = String(property.Value, name);
+                    if (!ContainerRepository().IsMatch(repository))
+                    {
+                        throw new ReleaseException($"{name} must be lowercase letters, digits, '.', '_', and '-' in parts separated by '/', such as owner/widget.");
+                    }
+
+                    break;
+                case "images":
+                    images = property.Value.ValueKind == JsonValueKind.Array && property.Value.GetArrayLength() > 0
+                        ? [.. property.Value.EnumerateArray().Select(pattern => Glob.Parse(String(pattern, name), name).Pattern)]
+                        : throw new ReleaseException($"{name} must be a non-empty array of globs over asset names.");
+                    break;
+                case "auth":
+                    auth = String(property.Value, name) switch
+                    {
+                        "github-token" => ContainerAuth.GitHubToken,
+                        "variables" => ContainerAuth.Variables,
+                        _ => throw new ReleaseException($"{name} must be \"github-token\" or \"variables\"."),
+                    };
+                    break;
+                case "username-variable":
+                    username = String(property.Value, name);
+                    break;
+                case "token-variable":
+                    token = String(property.Value, name);
+                    break;
+                default:
+                    throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\".");
+            }
+        }
+
+        if (registry is null || repository is null || images is null)
+        {
+            throw new ReleaseException($"{setting} needs \"registry\", \"repository\", and \"images\".");
+        }
+
+        if (auth == ContainerAuth.GitHubToken && (username ?? token) is not null)
+        {
+            throw new ReleaseException($"{setting} takes \"username-variable\" and \"token-variable\" only with \"auth\": \"variables\".");
+        }
+
+        if (auth == ContainerAuth.Variables && (username is null || token is null))
+        {
+            throw new ReleaseException($"{setting} with \"auth\": \"variables\" needs \"username-variable\" and \"token-variable\".");
+        }
+
+        var entry = new ContainerSettings { Registry = registry, Repository = repository, Images = images, Auth = auth, UsernameVariable = username, TokenVariable = token };
+        entry.CheckLogin(setting);
+        return entry;
+    }
+
+    // A host, with an optional port, and nothing that would change which server a URL goes to.
+    private static string RegistryHost(string value, string setting) =>
+        value.IndexOfAny(['/', '\\', '?', '#', '@', '%']) < 0 && !value.Any(char.IsWhiteSpace)
+            && Uri.TryCreate($"https://{value}/", UriKind.Absolute, out var url) && url.Host.Length > 0 && url.AbsolutePath == "/"
+            ? value
+            : throw new ReleaseException($"{setting} must be a registry host, such as ghcr.io.");
+
+    [GeneratedRegex(@"\A[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*\z")]
+    private static partial Regex ContainerRepository();
 
     private static string String(JsonElement value, string setting) =>
         value.ValueKind == JsonValueKind.String && value.GetString()!.Trim().Length > 0
@@ -612,9 +740,9 @@ public sealed record ChannelSettings
         return settings;
     }
 
-    internal static IReadOnlyList<Destination> DestinationList(JsonElement value, string setting, string example)
+    internal static IReadOnlyList<Destination> DestinationList(JsonElement value, string setting, string example, bool containers = false)
     {
-        var message = $"{setting} must list one or more of \"nuget\" and \"github\", such as {example}.";
+        var message = $"{setting} must list one or more of {(containers ? "\"nuget\", \"github\", and \"container\"" : "\"nuget\" and \"github\"")}, such as {example}.";
         if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
         {
             throw new ReleaseException(message);
@@ -627,6 +755,7 @@ public sealed record ChannelSettings
             {
                 "nuget" => Destination.NuGet,
                 "github" => Destination.GitHub,
+                "container" when containers => Destination.Container,
                 _ => throw new ReleaseException(message),
             };
             if (destinations.Contains(destination))

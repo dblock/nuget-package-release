@@ -80,7 +80,7 @@ If nuget.org rejects the packages, see [Limitations](docs/limitations.md). A fai
 
 - [GitHub Actions](docs/github-actions.md): the workflow inputs and outputs, the release artifact, and the action.
 - [Command Line](docs/command-line.md): the `npr prepare`, `npr release`, and `npr verify` commands.
-- [Configuration](docs/configuration.md): the version file, the changelog, and every `npr.json` setting.
+- [Configuration](docs/configuration.md): the version file, the changelog, [container images](docs/configuration.md#container-images), and every `npr.json` setting.
 - [Hooks](docs/hooks.md): C# code that runs before or after a release step.
 - [Examples](docs/examples.md): hooks that update version pins, audit packages, and notify, with tests.
 - [Testing a Release](docs/testing.md): a whole release in a test, without a real service.

@@ -35,6 +35,14 @@ public sealed record NprHost
     /// </summary>
     internal HttpClient DownloadHttp => ReferenceEquals(Http, SharedHttp) ? SharedDownloadHttp : Http;
 
+    // Registry requests carry logins, so they use no proxy and never follow a redirect, and large layers take a while.
+    private static readonly HttpClient SharedRegistryHttp = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(10) }) { Timeout = TimeSpan.FromMinutes(30) };
+
+    /// <summary>
+    /// The HTTP client for container registries: <see cref="Http"/>, or for the shared default a client that does not follow redirects.
+    /// </summary>
+    internal HttpClient RegistryHttp => ReferenceEquals(Http, SharedHttp) ? SharedRegistryHttp : Http;
+
     /// <summary>
     /// The nuget.org push source.
     /// </summary>

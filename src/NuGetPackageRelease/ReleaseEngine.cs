@@ -310,6 +310,11 @@ public sealed record ReleaseOptions
     public GitHubClient? Rulesets { get; init; }
 
     /// <summary>
+    /// Publishes the images of <c>containers</c> to their registries, or null when there are none.
+    /// </summary>
+    public ContainerPublisher? Containers { get; init; }
+
+    /// <summary>
     /// The GitHub client, or null to skip the GitHub Release.
     /// </summary>
     public GitHubClient? GitHub { get; init; }
@@ -509,6 +514,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         version = null!;
         next = null;
         CheckReleaseNotes();
+        CheckContainers();
+        if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && ReleasesContainers && options.GitHub is null)
+        {
+            throw new ReleaseException(ContainersNeedGitHub);
+        }
+
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var artifacts = Path.GetFullPath(options.ArtifactDirectory);
@@ -594,6 +605,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             if (Config.Assets.Count > 0)
             {
                 assets = BuildAssets(root, Path.Combine(artifacts, "assets"), commit!);
+            }
+
+            // Before the tag, so that an unreadable image or a taken version stops the release while nothing is published.
+            if (ReleasesContainers)
+            {
+                options.Containers!.Check(Config.Containers, assets ?? throw new ReleaseException("containers needs assets, which provide the image files."), version, channel is null && !version.IsPrerelease, options.Progress);
             }
         });
 
@@ -717,6 +734,19 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 // A prerelease is never the latest GitHub Release.
                 var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], latest && !version.IsPrerelease, assets is null ? null : [.. assets.Paths], version.IsPrerelease);
                 options.Progress($"{(result.Created ? "Created" : "Reconciled")} the GitHub Release {tag}.");
+
+                // The registries follow the GitHub Release, and a channel or a prerelease publishes no image.
+                if (channel is null && ReleasesContainers)
+                {
+                    if (version.IsPrerelease)
+                    {
+                        options.Progress($"{version} is a prerelease, so no container image is published.");
+                    }
+                    else
+                    {
+                        options.Containers!.Publish(Config.Containers, assets!, version, options.Progress);
+                    }
+                }
             });
         }
 
@@ -744,6 +774,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         CheckReleaseNotes();
+        CheckContainers();
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var remote = Config.Remote;
@@ -804,6 +835,13 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         });
         Check(() => channel is not null && !Config.Channels[channel].Destinations.Contains(Destination.NuGet) ? $"The {channel} channel publishes nothing to nuget.org, so it needs no nuget.org credentials."
             : options.CredentialsCheck is { } credentials ? credentials() : "Skipped the nuget.org credentials, because no check is configured.");
+        if (ReleasesContainers)
+        {
+            Check(() => channel is not null || version.IsPrerelease ? $"{version} publishes no container image, so the registries were not read."
+                : options.GitHub is null ? throw new ReleaseException(ContainersNeedGitHub)
+                : options.Containers!.Preflight(Config.Containers, version));
+        }
+
         Check(() =>
         {
             if (options.Rulesets is not { } github)
@@ -838,6 +876,24 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         return new PreflightResult(version, tag, guard.Branch, checks);
+    }
+
+    private const string ContainersNeedGitHub = "Container publication follows the GitHub Release, and this release has none, because the repository is not on GitHub.";
+
+    private bool ReleasesContainers => Config.Destinations.Contains(Destination.Container);
+
+    private void CheckContainers()
+    {
+        if (ReleasesContainers && options.Containers is null)
+        {
+            throw new ReleaseException("containers needs a container publisher in the release options.");
+        }
+
+        // A configuration that code builds is refused here too, before anything runs.
+        foreach (var entry in Config.Containers)
+        {
+            entry.CheckLogin($"The container entry {entry.Name}");
+        }
     }
 
     private void CheckReleaseNotes()

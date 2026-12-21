@@ -13,7 +13,7 @@ The `NuGetPackageRelease` library implements the whole release in `ReleaseEngine
 - Consumers call the reusable `release.yml` workflow, or the composite `action.yml` that it uses, at a release tag. Both build `npr` from that tag, so a consumer needs no tool manifest.
 - The `NuGetPackageRelease.Testing` package lets consumers simulate a whole release, with a local Git remote, a simulated nuget.org feed, and a simulated GitHub API.
 
-Non-goals are author signing, independent versions per package, private or alternative feeds, reserving package IDs with placeholder versions, and managing nuget.org trusted publishing policies, which nuget.org only allows on its website.
+Non-goals are author signing, independent versions per package, private or alternative package feeds, building container images, reserving package IDs with placeholder versions, and managing nuget.org trusted publishing policies, which nuget.org only allows on its website.
 
 ## Release Order
 
@@ -27,6 +27,8 @@ Non-goals are author signing, independent versions per package, private or alter
 8. Push the release commit and tag together, then create the GitHub Release with the changelog notes, the packages, and the release assets.
 9. Advance to the next development version, commit, and push. Validation already ran on the release commit, so it does not run again.
 10. Wait, with a time limit, until nuget.org serves each released version. A timeout reports the release as unverified rather than failing it.
+
+With `container` in `destinations`, npr also checks the images and the registries after step 4, before the tag, and pushes the images after the GitHub Release of step 8. See [Container Images](#container-images).
 
 A rerun after a partial failure reconciles what already happened rather than trusting saved progress. nuget.org rejects an existing version with 409 Conflict and never overwrites or deletes versions. A package version that is already on nuget.org is reused only when its contents match the validated package, ignoring the repository signature that nuget.org adds to every package, and otherwise the release fails. Tags never move.
 
@@ -142,13 +144,23 @@ The release is created after the tag is on GitHub, with the tag as its title and
 
 `GitHubReleaseNotes` generates notes with `POST /repos/{owner}/{repo}/releases/generate-notes`, with `tag_name` set to the new tag, `target_commitish` to the commit the release starts from, and `previous_tag_name` to the previous release tag when there is one. It creates nothing on GitHub. GitHub always appends a `**Full Changelog**` comparison link, so the provider ignores that line when it checks that the notes are not empty, and keeps the body unchanged otherwise. It uses the same client, token, and API address as the GitHub Release, so tests answer it with `SimulatedGitHub`, which only answers `example.com`.
 
+## Container Images
+
+With `container` in `destinations`, npr pushes the images of `containers` to their registries with the OCI distribution API, as rust-crate-release does. npr is a registry client of its own, because a release job then needs only `packages: write`, with no Docker, Podman, or other tool. The setting is `containers` with an explicit `container` destination, so `destinations` still names every place a release goes.
+
+The input is the retained and verified release assets, never a second build. `ContainerImage` reads a `docker save` or OCI layout archive through its `manifest.json`, checks the digests, and writes the manifest and the index itself, so the same files always give the same digests. Plain layers are compressed with gzip without a time or a system, and compressed layers are pushed as they are. Another .NET version may compress differently, which only matters for archives with plain layers.
+
+The check runs at the end of packing, before the release tag, in every mode: it builds each index and fails when a registry holds another image under the version. Images are published after the GitHub Release, because a registry has no draft state and the release is the record that the version exists. Registries are independent, so each is tried and all failures are reported together. In each registry npr writes the missing blobs, then the manifests, then the index, plans the tags again, because the uploads take a while, writes them, and reads each one back. Tags are not atomic, so a release that lands between that second plan and a tag write is not detected. The release workflow's concurrency group keeps releases of one branch apart.
+
+`ContainerRegistry` sends a login only to the registry origin, with `Basic`, and to the HTTPS token service that a `Bearer` challenge names. `github-token` is accepted only when the registry is `ghcr.io`, so that a mistake or a change in `npr.json` cannot send the GitHub token to another host. Parsing refuses it, and so does the publisher for settings that code builds. npr does not publish to GitHub Enterprise Server, so no other GitHub registry is allowed. An upload location and a tag page must be on the registry origin, its HTTP client uses no proxy and follows no redirects, a response body over 4 MiB is not read, requests are not retried beyond the one login after a 401, and errors hold no URL or secret. Only a 404 means that a repository has no tags.
+
 ## Testing Package
 
 `ReleaseTestProject` creates a temporary checkout with a bare `origin`, its own Git configuration, and a fixed clock, and runs `NprCli.Run` in process with hooks, as a runner would. Its environment simulates GitHub Actions with a workflow token and an API key, so a release creates the GitHub Release and commits as `github-actions[bot]`, and it uses a new artifact directory for each run. `SimulatedServices` routes requests to `SimulatedNuGetFeed`, `SimulatedGitHub`, and a token endpoint by host, and throws for any other host. The `gh` command is replaced with a Git command that fails, so a missing token fails the release instead of reading the user's credentials. The tests of npr use the same simulators.
 
 ## Dependencies
 
-`npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages, and `HttpClient` for nuget.org, the token exchange, and the GitHub API. A small client of the few nuget.org endpoints keeps the tool free of dependencies and keeps the 201, 202, and 409 outcomes that the release reconciles, which `dotnet nuget push` and `NuGet.Protocol` hide or report differently. The simulated nuget.org encodes what is known about the real one, so a rule that nobody knows yet is found only by a real release. It runs `dotnet` and `git` as subprocesses, and `gh` only to read the token of a signed-in user.
+`npr` uses the .NET base class library only: `System.Text.Json` for configuration and registry responses, `System.IO.Compression` to read packages and compress image layers, `System.Formats.Tar` to read image files, and `HttpClient` for nuget.org, the token exchange, the GitHub API, and container registries. A small client of the few nuget.org endpoints keeps the tool free of dependencies and keeps the 201, 202, and 409 outcomes that the release reconciles, which `dotnet nuget push` and `NuGet.Protocol` hide or report differently. The simulated nuget.org encodes what is known about the real one, so a rule that nobody knows yet is found only by a real release. It runs `dotnet` and `git` as subprocesses, and `gh` only to read the token of a signed-in user.
 
 ## Benchmarks
 

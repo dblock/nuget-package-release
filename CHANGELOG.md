@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.2.1 (Next)
+## 0.3.0 (Next)
 
+- [#44](https://github.com/dblock/nuget-package-release/pull/44): Add `containers` and the `container` destination, which push the images of release assets to container registries, without Docker. The GitHub token goes only to `ghcr.io` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

@@ -42,6 +42,7 @@ dotnet npr preflight
 - The changelog has notes for the version.
 - `git push --dry-run` of the branch and the tag, which fails without push access, such as the `contents: write` permission in GitHub Actions. It sends nothing.
 - The nuget.org credentials. Trusted publishing exchanges the GitHub OpenID Connect token for a short-lived API key, as a release does, and never uses the key. An API key in `NUGET_API_KEY` can only be checked by publishing, so npr reports only that it is set.
+- With [container images](configuration.md#container-images), the login and the tags of each registry. It builds no images.
 - The GitHub [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) of the branch and the tag. A branch rule that requires pull requests, status checks, signed commits, deployments, or a merge queue, or that restricts updates, fails the check, and so does a tag rule that restricts creation or requires signatures. Rules that the token can bypass are fine. Classic branch protection needs admin access to read, so it only produces a warning. The rulesets are read from the repository of `github-repository`, or of the remote when it is on GitHub, also without a GitHub Release. Rules on commit messages, authors, or tag names are not checked.
 
 It reports every problem at once and exits with 1 when there is one. On success, its JSON has the `version`, `tag`, and `branch` that a release would use, and what each check found in `checks`.

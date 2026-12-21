@@ -14,4 +14,9 @@ public enum Destination
     /// GitHub, written <c>github</c>: npr creates or reconciles the GitHub Release, with the packages and the release assets.
     /// </summary>
     GitHub,
+
+    /// <summary>
+    /// Container registries, written <c>container</c>: npr pushes the images of the release assets to the registries of <c>containers</c>. It needs GitHub, and channels cannot list it.
+    /// </summary>
+    Container,
 }

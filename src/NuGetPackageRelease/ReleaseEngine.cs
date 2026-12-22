@@ -395,6 +395,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private Git git = null!;
     private ReleaseVersion version = null!;
     private ReleaseVersion? next;
+    private string? sourceDateEpoch;
     private PackedPackages? packages;
     private ReleaseAssets? assets;
     private List<ReleaseAsset> attested = [];
@@ -559,6 +560,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var versionFile = VersionFile.Find(root, Config.VersionFile);
         var guard = channel is null ? Guard(root, remote, versionFile) : ChannelGuard(remote, versionFile, channel, checkout: true);
         version = guard.Version;
+        CaptureTime(guard, channel);
         next = channel is null ? Config.NextVersion.After(version) : null;
         var tag = $"v{version}";
 
@@ -609,9 +611,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 downloader.Download(root, Config.Download, Path.Combine(artifacts, "downloads"), options.Runner, options.Progress);
             }
 
-            packages = new Packer(options.Runner).Pack(root, Config.Pack, version, Path.Combine(artifacts, "packages"));
+            packages = new Packer(Builder()).Pack(root, Config.Pack, version, Path.Combine(artifacts, "packages"));
             ContentAudit.Verify(git, commit!, packages.Packages, Config.GeneratedFiles, Config.Download.Select(entry => entry.Into));
-            var report = new PackageConsumer(options.Runner).Verify(packages, options.ConsumerSources, Path.Combine(artifacts, "consumer"));
+            var report = new PackageConsumer(Builder()).Verify(packages, options.ConsumerSources, Path.Combine(artifacts, "consumer"));
             options.Progress($"Packed {string.Join(", ", packages.All.Select(package => package.FileName))}.");
             if (report.Skipped.Count > 0)
             {
@@ -671,6 +673,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var versionFile = VersionFile.Find(root, Config.VersionFile);
         var guard = channel is null ? Guard(root, Config.Remote, versionFile) : ChannelGuard(Config.Remote, versionFile, channel, checkout: false);
         version = guard.Version;
+        CaptureTime(guard, channel);
         next = channel is null ? Config.NextVersion.After(version) : null;
         var tag = $"v{version}";
         if (guard.ReleaseCommit is not { } commit || commit != git.Commit("HEAD"))
@@ -799,6 +802,23 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         return Result(tag, commit, outcomes, developmentCommit, status, attempts) with { FloatingTags = floating };
+    }
+
+    /// <summary>
+    /// Runs <see cref="Preflight"/> as the first step of a release, so a problem that it finds runs the failure callbacks.
+    /// </summary>
+    /// <returns>What the preflight checked.</returns>
+    public PreflightResult PreflightRelease()
+    {
+        try
+        {
+            return Preflight();
+        }
+        catch (Exception exception)
+        {
+            Failed(exception);
+            throw;
+        }
     }
 
     /// <summary>
@@ -970,7 +990,6 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var variables = new Dictionary<string, string?>(Variables())
         {
             ["NPR_RELEASE_COMMIT"] = commit,
-            ["SOURCE_DATE_EPOCH"] = git.CommitTime(commit).ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
         var status = git.Status();
         if (Config.PackageCommand is { } command)
@@ -1081,30 +1100,48 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
             ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {Configuration.FileName}.");
 
-        // A workflow checks out the commit that CI tested, with a detached HEAD, which must be on the default branch.
+        // The default branch releases, or the listed branches, which replace it. A workflow checks out the commit that CI tested, with a detached HEAD.
+        IReadOnlyList<string> branches = Config.Branches is { } listed
+            ? [.. listed.OrderByDescending(name => name == defaultBranch)]
+            : [defaultBranch];
+        var described = Config.Branches is { } names ? $"the branches {string.Join(", ", names)}" : $"the default branch {defaultBranch}";
         var current = git.CurrentBranch();
-        if (current is not null && (Config.Branches is { } branches ? !branches.Contains(current, StringComparer.Ordinal) : current != defaultBranch))
+        if (current is not null && !branches.Contains(current, StringComparer.Ordinal))
         {
-            throw new ReleaseException($"Channel prereleases run on {(Config.Branches is { } list ? $"the branches {string.Join(", ", list)}" : $"the default branch {defaultBranch}")}, not on {current}.");
+            throw new ReleaseException($"Channel prereleases run on {described}, not on {current}.");
         }
 
-        if (current is null && Config.Branches is { } listed && !listed.Contains(defaultBranch, StringComparer.Ordinal))
-        {
-            throw new ReleaseException($"Channel prereleases run on the branches {string.Join(", ", listed)}, and a detached HEAD builds the default branch {defaultBranch}, which is not listed.");
-        }
-
-        var branch = current ?? defaultBranch;
         git.RequireClean();
         var head = git.Commit("HEAD")!;
-        var remoteTip = git.RemoteBranch(remote, branch) ?? throw new ReleaseException($"{remote} has no branch {branch}.");
-        git.Fetch(remote, branch);
 
         // The release commit of a prepare phase in this checkout is HEAD, with its tag, and the commit it was built from is its parent.
         var prepared = git.TagsAt(head, "v*").FirstOrDefault(tag => PrereleaseChannel.Parse(tag, channel) is not null);
         var source = prepared is null ? head : git.Commit($"{head}^") ?? head;
-        if (!git.IsAncestor(source, remoteTip))
+
+        // A detached HEAD builds the first release branch that has the commit, the default branch first.
+        var tips = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in current is null ? branches : [current])
         {
-            throw new ReleaseException($"{source} is not on {remote}/{branch}. A channel prerelease releases only commits that {branch} already has.");
+            if (git.RemoteBranch(remote, name) is { } tip)
+            {
+                git.Fetch(remote, name);
+                tips[name] = tip;
+                if (git.IsAncestor(source, tip))
+                {
+                    break;
+                }
+            }
+        }
+
+        var branch = current ?? tips.Keys.FirstOrDefault(name => git.IsAncestor(source, tips[name]));
+        if (branch is null || !tips.TryGetValue(branch, out var remoteTip) || !git.IsAncestor(source, remoteTip))
+        {
+            var expected = current ?? (branches.Count == 1 ? branches[0] : null);
+            throw new ReleaseException(expected is null
+                ? $"{source} is not on any of {described} of {remote}. A channel prerelease releases only commits that one of them already has."
+                : tips.ContainsKey(expected)
+                    ? $"{source} is not on {remote}/{expected}. A channel prerelease releases only commits that {expected} already has."
+                    : $"{remote} has no branch {expected}.");
         }
 
         var tags = git.RemoteTags(remote, "v*");
@@ -1130,11 +1167,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         var stable = ChannelBase(versionFile, source);
         var line = channelTags.Where(tag => tag.Stable == stable).OrderByDescending(tag => tag.Number).ToList();
-        var newest = channelTags.OrderByDescending(tag => tag.Stable).ThenByDescending(tag => tag.Number).Take(1).ToList();
+        var newest = Newest([.. channelTags.OrderByDescending(tag => tag.Stable).ThenByDescending(tag => tag.Number).Select(tag => (tag.Tag, tag.Commit))], remote, branch, remoteTip, branches);
 
         // A rerun after the tag was pushed finds the tag of a release commit that was built from the same commit, and reconciles that release.
-        git.FetchTagCommits(remote, line.Concat(newest).Select(tag => tag.Tag).Distinct(StringComparer.Ordinal));
-        var parents = git.Parents(line.Concat(newest).Select(tag => tag.Commit));
+        git.FetchTagCommits(remote, line.Select(tag => (tag.Tag, tag.Commit)).Concat(newest).Select(tag => tag.Tag).Distinct(StringComparer.Ordinal));
+        var parents = git.Parents(line.Select(tag => (tag.Tag, tag.Commit)).Concat(newest).Select(tag => tag.Commit));
         foreach (var tag in line.Where(tag => parents.GetValueOrDefault(tag.Commit) == source))
         {
             var reused = PrereleaseChannel.Version(stable, channel, tag.Number);
@@ -1175,6 +1212,41 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         return new(branch, false, created, source, null, Previous(channelTags.Select(tag => tag.Tag), created, source));
+    }
+
+    // The newest build of the channel that this branch has to number after. A build of another release branch belongs to another line.
+    private List<(string Tag, string Commit)> Newest(IReadOnlyList<(string Tag, string Commit)> builds, string remote, string branch, string tip, IReadOnlyList<string> branches)
+    {
+        if (branches.Count == 1 || builds.Count == 0)
+        {
+            return [.. builds.Take(1)];
+        }
+
+        var others = new List<string>();
+        foreach (var name in branches.Where(name => name != branch))
+        {
+            if (git.RemoteBranch(remote, name) is { } other)
+            {
+                git.Fetch(remote, name);
+                others.Add(other);
+            }
+        }
+
+        // Batches keep each git command below the argument limit of Windows, since tags accumulate with every build.
+        foreach (var batch in builds.Chunk(50))
+        {
+            git.FetchTagCommits(remote, batch.Select(build => build.Tag));
+            var parents = git.Parents(batch.Select(build => build.Commit));
+            foreach (var build in batch)
+            {
+                if (parents.GetValueOrDefault(build.Commit) is not { } built || git.IsAncestor(built, tip) || !others.Any(other => git.IsAncestor(built, other)))
+                {
+                    return [build];
+                }
+            }
+        }
+
+        return [];
     }
 
     // The next stable version: the version file, or the version that the commits choose in the semantic workflow.
@@ -1595,12 +1667,35 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
     }
 
-    private Dictionary<string, string?> Variables() => new()
+    // Builds take the time of the commit that the release started from, so a rerun gets the same time as the first run.
+    private void CaptureTime(GuardResult guard, string? channel)
     {
-        ["NPR_RELEASE_VERSION"] = version.ToString(),
-        ["NPR_NEXT_VERSION"] = next?.ToString() ?? string.Empty,
-        ["NPR_CHANNEL"] = options.PrereleaseChannel ?? string.Empty,
-    };
+        var captured = channel is null && guard.ReleaseCommit is { } released && git.Subject(released) == $"Release {version}."
+            ? git.Commit($"{released}^") ?? released
+            : guard.Source;
+        sourceDateEpoch = git.CommitTime(captured).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // Commands that build take the source date from their environment.
+    private ProcessRunner Builder() => new(new Dictionary<string, string?>(options.Runner.Environment) { ["SOURCE_DATE_EPOCH"] = sourceDateEpoch });
+
+    private Dictionary<string, string?> Variables()
+    {
+        var variables = new Dictionary<string, string?>
+        {
+            ["NPR_RELEASE_VERSION"] = version.ToString(),
+            ["NPR_NEXT_VERSION"] = next?.ToString() ?? string.Empty,
+            ["NPR_CHANNEL"] = options.PrereleaseChannel ?? string.Empty,
+        };
+
+        // A null value would remove a variable that the caller set.
+        if (sourceDateEpoch is not null)
+        {
+            variables["SOURCE_DATE_EPOCH"] = sourceDateEpoch;
+        }
+
+        return variables;
+    }
 
     private ReleaseResult Result(string tag, string commit, Dictionary<string, string> outcomes, string? developmentCommit, VerificationStatus status, int attempts) =>
         new(version, tag, commit, [.. packages!.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, outcomes[package.Path]))], developmentCommit is null ? null : next, developmentCommit, status, attempts)

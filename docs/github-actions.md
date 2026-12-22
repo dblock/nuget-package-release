@@ -2,9 +2,9 @@
 
 Release with the reusable `release.yml` workflow, from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup. Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
-The examples use v0.2.0. These need 0.3.0, which is not released yet: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), and dry runs that build packages. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names.
+The examples use v0.2.0. These need 0.3.0, which is not released yet: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names.
 
-The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. Releases of one branch queue, and each channel queues apart from releases.
+The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. Releases of a repository queue, also across branches, and each channel queues apart from releases. GitHub keeps only one pending run of a queue, so a third dispatch cancels the one that waits.
 
 ## Inputs
 
@@ -69,6 +69,8 @@ jobs:
 
 Then run `gh workflow run publish.yml -f dry-run=true`.
 
+A release runs [`npr preflight`](command-line.md#preflight) as its own step first, so it stops before any change when something is missing.
+
 It runs [`npr preflight`](command-line.md#preflight) and then `npr prepare`, so your validation and hooks run, but no `success-command` or `failure-command`. It keeps the packages and release assets as the release artifact. The job uses the `release` environment, so required reviewers approve dry runs too. The `verification` output is empty. In 0.2.0, a dry run only runs the preflight.
 
 ## Outputs
@@ -84,7 +86,7 @@ The outputs of a release stay empty when it fails.
 
 ## Release Artifact
 
-Each run keeps the packages, the [release assets](configuration.md#release-assets), a Git bundle, and `release.json` as the `npr-release-<run>-<attempt>` artifact, at most 1 GiB, to recover a failed release. The release downloads it again and publishes only the files that match what it prepared. If the upload fails, nothing is published.
+Each run keeps the packages, the [release assets](configuration.md#release-assets), a Git bundle, and `release.json` as the `npr-release-<run>-<attempt>` artifact, at most 1 GiB, for 30 days, to recover a failed release. The release downloads it again and publishes only the files that match what it prepared. If the upload fails, nothing is published.
 
 If a release fails, read its log and run it again. It reuses packages that nuget.org already has, and does not publish twice.
 
@@ -225,6 +227,6 @@ With this `npr.json`, the release job downloads both artifacts into `artifacts/n
 
 To run the release inside your own job, check out with `fetch-depth: 0`, then use `dblock/nuget-package-release@v0.2.0` with the same [inputs](#inputs), except `tool-ref`, `runs-on`, `container`, `system-setup-command`, and `dry-run`. Grant the job the [permissions](#permissions). The action also has:
 
-- `command`: `release` (default), `prepare`, `preflight`, or `dry-run` (from 0.3.0).
+- `command`: `release` (default), `prepare`, `preflight`, `release-preflight`, or `dry-run` (from 0.3.0). `release-preflight` is the preflight as a step before `release`, so a problem runs the failure callbacks.
 - `root`: the checkout path, `.` by default.
 - `nuget-api-key` and `github-token`, which defaults to the workflow's token.

@@ -6,7 +6,7 @@ branding:
   color: blue
 inputs:
   command:
-    description: release, prepare to stop after the local release commit and tag, preflight to check what a release needs without changing anything, or dry-run to preflight and then build the packages without publishing
+    description: release, prepare to stop after the local release commit and tag, preflight to check what a release needs without changing anything, release-preflight for the same check as part of a release, which runs the failure callbacks, or dry-run to preflight and then build the packages without publishing
     default: release
   root:
     description: Repository checkout path
@@ -103,7 +103,8 @@ runs:
           prepare | dry-run) arguments=(prepare --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
           release) arguments=(release --phase prepare --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
           preflight) arguments=(preflight --root "$NPR_ROOT") ;;
-          *) echo "The command must be prepare, release, preflight, or dry-run, not $NPR_COMMAND." >&2; exit 2 ;;
+          release-preflight) arguments=(release --phase preflight --root "$NPR_ROOT") ;;
+          *) echo "The command must be prepare, release, preflight, release-preflight, or dry-run, not $NPR_COMMAND." >&2; exit 2 ;;
         esac
         options=()
         if [[ -n "$NPR_CONFIG" ]]; then options+=(--config "$NPR_CONFIG"); fi
@@ -130,12 +131,13 @@ runs:
         } >> "$GITHUB_OUTPUT"
     - name: Keep Release Artifacts
       id: keep
-      if: always() && steps.prepare.outcome != 'skipped' && inputs.command != 'preflight'
+      if: always() && steps.prepare.outcome != 'skipped' && inputs.command != 'preflight' && inputs.command != 'release-preflight'
       uses: actions/upload-artifact@v7.0.2
       with:
         name: npr-release-${{ github.run_id }}-${{ github.run_attempt }}
         if-no-files-found: ignore
         compression-level: 0
+        retention-days: 30
         path: |
           ${{ runner.temp }}/npr-release/packages
           ${{ runner.temp }}/npr-release/assets

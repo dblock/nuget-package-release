@@ -45,8 +45,8 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
         Assert.Equal(["SHA256SUMS", "widget.zip", "Example.Widget-1.2.3.assets.json"], result.Assets.Select(asset => asset.Name));
         Assert.All(result.Assets, asset => Assert.Matches("^[0-9a-f]{64}$", asset.Sha256));
 
-        // The package command runs on the release commit with its identity, and the check sees the retained copies.
-        var epoch = fixture.Git.Git.CommitTime(result.Commit);
+        // The package command runs on the release commit with its identity and the source date of the commit it was made from, and the check sees the retained copies.
+        var epoch = fixture.Git.Git.CommitTime($"{result.Commit}^");
         Assert.Equal($"1.2.3 {result.Commit} {epoch} 1.2.3", File.ReadAllText(BuildLog).Trim());
         Assert.Equal([File.ReadAllText(Path.Combine(retained, "widget.zip")).Trim(), $"{retained} 1.2.3 {result.Commit}", retained], File.ReadAllLines(CheckLog).Select(line => line.Trim()));
         Assert.Contains("Built and checked the release assets SHA256SUMS, widget.zip.", fixture.Progress);

@@ -126,6 +126,8 @@ public sealed partial class Git
         return result.Succeeded ? result.Output.Trim() : null;
     }
 
+    internal string Subject(string revision) => Run("log", "-1", "--format=%s", "--end-of-options", revision).Trim();
+
     /// <summary>
     /// The commit time of a revision, in seconds since the Unix epoch.
     /// </summary>

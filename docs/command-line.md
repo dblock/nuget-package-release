@@ -35,11 +35,13 @@ It runs no hooks and never starts the `runner`. It checks:
 - The branch, a clean working tree at the remote tip, a free tag, and the [download](configuration.md#download-files-built-elsewhere) directories.
 - The changelog has notes for the version, and the [version references](configuration.md#version-references) match.
 - Push access to the branch and the tag, with `git push --dry-run`.
-- The nuget.org credentials, unless `destinations` has no `nuget`. An API key in `NUGET_API_KEY` can only be checked by publishing, so npr reports only that it is set.
+- The nuget.org credentials, unless `destinations` has no `nuget`. In GitHub Actions, npr masks a key that nuget.org issues. An API key in `NUGET_API_KEY` can only be checked by publishing, so npr reports only that it is set.
 - With [container images](configuration.md#container-images), the login and the tags of each registry. It builds no images.
 - The GitHub [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) of the branch and the tags. A branch rule that requires pull requests, status checks, signed commits, deployments, or a merge queue, or that restricts updates, fails the check. So does a tag rule that restricts creation or requires signatures, or, with [floating tags](configuration.md#floating-tags), that restricts creating or updating them or forbids non-fast-forward pushes. Rules that the token can bypass are fine. Rules on commit messages, authors, or tag names are not checked. Classic branch protection needs admin access to read, so it only warns.
 
 For a channel, the push and ruleset checks cover only the tag.
+
+`npr release --phase preflight` is the same check as the first step of a release: a problem runs the [failure callbacks](configuration.md#callbacks). The reusable workflow and the `release-preflight` action command use it.
 
 It reports every problem at once. On success, its JSON has the `version`, `tag`, and `branch` that a release would use, and what each check found in `checks`.
 

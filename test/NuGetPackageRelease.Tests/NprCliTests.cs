@@ -36,7 +36,7 @@ public class NprCliTests
     [InlineData("verify needs --release-version and --artifact-directory.", "verify", "--artifact-directory", "artifacts")]
     [InlineData("\"1.2\" is not a MAJOR.MINOR.PATCH version, with an optional prerelease such as 1.2.0-rc.1. Or name a channel of npr.json, such as next.", "release", "--release-version", "1.2")]
     [InlineData("Only release takes --phase.", "prepare", "--phase", "prepare")]
-    [InlineData("--phase must be prepare or publish, not tag.", "release", "--phase", "tag")]
+    [InlineData("--phase must be preflight, prepare, or publish, not tag.", "release", "--phase", "tag")]
     [InlineData("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel.", "release", "--phase", "publish")]
     [InlineData("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel.", "release", "--phase", "publish", "--artifact-directory", "a", "--release-version", "1.2.3")]
     [InlineData("Only release --phase publish takes --artifact-id.", "release", "--artifact-id", "1")]

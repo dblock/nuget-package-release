@@ -58,6 +58,13 @@ npr 0.3.0 no longer explains what replaced `github-release`. It reports an unkno
 
 `ContainerSettings` was never released.
 
+### Behavior
+
+- Releases of a repository queue across branches, not one queue per branch.
+- The reusable workflow runs a preflight before a release. It checks the committed changelog, so a project whose hook writes the release notes must commit them first. A problem that it finds runs the failure callbacks, once.
+- Validation, `pack`, and `package-command` get `SOURCE_DATE_EPOCH` of the commit that the release started from. `package-command` got the time of the release commit before.
+- A channel build of a detached commit on a listed maintenance branch is accepted.
+
 ### Testing Package
 
 | Old | New |

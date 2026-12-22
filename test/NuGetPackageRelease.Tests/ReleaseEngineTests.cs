@@ -326,4 +326,24 @@ public sealed class ReleaseEngineTests : IDisposable
     }
 
     public void Dispose() => fixture.Dispose();
+
+    [Fact]
+    public void BuildsWithTheSourceDateOfTheCommitTheReleaseStartedFrom()
+    {
+        var date = new Dictionary<string, string?> { ["GIT_COMMITTER_DATE"] = "2026-01-02T03:04:05Z" };
+        fixture.Runner.Check(["git", "commit", "--quiet", "--allow-empty", "-m", "The source."], fixture.Git.Path, date);
+        fixture.Git.Git.Push("origin", "master");
+        var expected = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var log = Path.Combine(fixture.Git.Temporary, "epoch.txt");
+        IReadOnlyList<string> record = ["git", "-c", $"alias.record=!f() {{ echo \"$SOURCE_DATE_EPOCH\" >> '{log.Replace('\\', '/')}'; }}; f", "record"];
+
+        fixture.Run(config: new Configuration { Validation = [record] });
+
+        // A rerun starts at the release commit, and builds with the same time.
+        fixture.Git.Run("checkout", "--quiet", "-B", "master", "v1.2.3");
+        fixture.Git.Run("push", "--quiet", "--force", "origin", "master");
+        fixture.Run(config: new Configuration { Validation = [record] });
+
+        Assert.Equal([expected, expected], File.ReadAllLines(log));
+    }
 }

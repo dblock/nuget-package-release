@@ -9,7 +9,8 @@ internal sealed class GitFixture : IDisposable
 
     public GitFixture()
     {
-        var global = directory.Write("gitconfig", $"[user]\n\tname = {Identity.Name}\n\temail = {Identity.Email}\n");
+        // Git's automatic maintenance runs in the background and deletes files while Dispose does.
+        var global = directory.Write("gitconfig", $"[user]\n\tname = {Identity.Name}\n\temail = {Identity.Email}\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[receive]\n\tautogc = false\n");
         Runner = new ProcessRunner(new Dictionary<string, string?>
         {
             ["GIT_CONFIG_GLOBAL"] = global,

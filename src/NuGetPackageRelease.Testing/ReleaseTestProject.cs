@@ -31,7 +31,8 @@ public sealed class ReleaseTestProject : IDisposable
         Directory = System.IO.Directory.CreateTempSubdirectory("npr-project-").FullName;
         Branch = branch;
         var config = System.IO.Path.Combine(Directory, "gitconfig");
-        File.WriteAllText(config, $"[user]\n\tname = {Identity.Name}\n\temail = {Identity.Email}\n");
+        // Git's automatic maintenance runs in the background and deletes files while Dispose does.
+        File.WriteAllText(config, $"[user]\n\tname = {Identity.Name}\n\temail = {Identity.Email}\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[receive]\n\tautogc = false\n");
         Runner = new ProcessRunner(new Dictionary<string, string?>
         {
             ["GIT_CONFIG_GLOBAL"] = config,

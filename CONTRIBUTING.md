@@ -39,13 +39,15 @@ Continuous integration has these conventions:
 
 Tests live in `test/NuGetPackageRelease.Tests` and use xUnit v3 on Microsoft.Testing.Platform. They call `NprCli.Run` directly and also run the built `npr.dll` in a subprocess. `scripts/check-package.cs` checks the tool, library, and testing packages, installs the tool from a local feed into a temporary tool manifest and runs it, runs npr from a console project that references the library, and runs a `ReleaseTestProject` from a console project that references the testing package.
 
+The simulators of `NuGetPackageRelease.Testing` answer only their `example.com` hosts and throw for any other, and `ReleaseTestProject` never runs `gh`. Never run the real `gh auth token` or `gh attestation verify` in a test.
+
 Release tests run real `git` against isolated bare remotes in temporary directories, and real `dotnet pack`, and simulate only nuget.org and GitHub with the public simulators of `NuGetPackageRelease.Testing`. They never contact nuget.org or publish. They cover hook ordering, failed remote pushes, delayed registry visibility and timeouts, and verification after the version advances.
 
 Add focused behavioral tests for new or fixed behavior, including errors and edge cases, and prefer real subprocesses and installed-package fixtures over mocks. Aim for coverage close to 100% of runtime code, inspect line and branch coverage with the coverage command above, and report gaps rather than adding trivial assertions or excluding real code. Use `example.com` addresses in fixtures.
 
 ## Examples
 
-The hooks of [Examples](docs/examples.md) live in `examples/Release`, and `examples/Release.Tests` runs whole releases with them using `ReleaseTestProject`. `dotnet test` runs them with the other tests. Keep the code in the documentation and in `examples/` in step.
+The hooks of [Examples](docs/examples.md) live in `examples/Release`, and `examples/Release.Tests` runs whole releases with them using `ReleaseTestProject`. `dotnet test` runs them with the other tests. Keep the code in the documentation and in `examples/` in step when you change hooks or their API. `npm run lint:examples` checks the code in the documentation, so write complete examples.
 
 ## Benchmarks
 
@@ -64,7 +66,7 @@ dotnet run -c Release --project bench/NuGetPackageRelease.Benchmarks -- --filter
 dotnet run -c Release --project bench/NuGetPackageRelease.Benchmarks -- --filter '*' --job dry
 ```
 
-Results go to `BenchmarkDotNet.Artifacts/results`, with a Markdown table in each `*-report-github.md` file. The benchmarks run in process, so they also run on .NET 11 with `DOTNET_ROLL_FORWARD=Major`. To compare a change, run the same command on the base branch and on the change, on the same idle machine, and put both tables in the PR. The quick profile runs each benchmark once, so use it only to check that the benchmarks work.
+Results go to `BenchmarkDotNet.Artifacts/results`, with a Markdown table in each `*-report-github.md` file. The benchmarks run in process, so they also run on .NET 11 with `DOTNET_ROLL_FORWARD=Major`. To compare a change, run the same command on the base branch and on the change, on the same idle machine, and put both tables in the PR. The quick profile runs each benchmark once, so use it only to check that the benchmarks work. Benchmarks must check their results. For a performance change, report before-and-after numbers from the full benchmarks.
 
 ## Pull Requests
 

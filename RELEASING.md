@@ -2,7 +2,7 @@
 
 Nothing here authorizes publishing. Setting up releases, dispatching the workflow, publishing, and tags each need explicit authorization from the maintainer.
 
-npr releases itself with the manually dispatched [Publish](.github/workflows/publish.yml) workflow. It calls the repository's own reusable `release.yml` with `tool-ref` set to the dispatched commit, so a release builds npr from the commit it releases. One release publishes `nuget-package-release`, `NuGetPackageRelease`, and `NuGetPackageRelease.Testing` at one version.
+npr releases itself with the manually dispatched [Publish](.github/workflows/publish.yml) workflow, which builds npr from the commit it releases. One release publishes `nuget-package-release`, `NuGetPackageRelease`, and `NuGetPackageRelease.Testing` at one version.
 
 ## Version
 
@@ -18,13 +18,11 @@ These steps are done once, with authorization.
 
 ## Validation
 
-Before dispatching, run the commands in [Contributing](CONTRIBUTING.md) on `master`, including packing and checking the exact packages with `scripts/check-package.cs`. The workflow runs `dotnet test`, packs once, and installs those exact packages in a temporary consumer before it publishes anything.
+Before dispatching, run the commands in [Contributing](CONTRIBUTING.md) on `master`, including packing and checking the packages.
 
 ## Publication
 
-Dispatch Publish from `master`, optionally with an explicit version. The workflow publishes the validated packages, pushes the release commit and the `v<version>` tag, creates the GitHub Release with the changelog notes and packages, and pushes the next development version. Its packages and recovery bundle are kept as the `npr-release-<run>-<attempt>` workflow artifact.
-
-Never overwrite or move an existing tag. nuget.org never overwrites or deletes a version, it can only hide one from search. If a release fails, read its log and rerun it: a rerun reuses published packages with the same contents and reconciles the tag and the GitHub Release.
+Dispatch Publish from `master`, optionally with an explicit version. Never overwrite or move an existing tag. nuget.org never overwrites or deletes a version, it can only hide one from search. If a release fails, read its log and rerun it. See [Release Artifact](docs/github-actions.md#release-artifact).
 
 ## Verification
 
@@ -34,4 +32,4 @@ After the release, check that nuget.org serves each package, that the tag and th
 dotnet run --project src/NuGetPackageRelease.Tool -- verify --release-version 0.1.0 --artifact-directory PATH
 ```
 
-`PATH` is the downloaded workflow artifact. nuget.org can take a while to show a new version, so a release that reports `not-visible` is not a failure.
+`PATH` is the downloaded workflow artifact. See [Verify](docs/command-line.md#verify). nuget.org can take a while to show a new version, so a release that reports `not-visible` is not a failure.

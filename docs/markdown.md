@@ -15,7 +15,7 @@ return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 });
 ```
 
-Edit files only before or after `Prepare`, or before `Next`, so that the release commits the change. Use `context.NextVersion` before `Next`.
+See [Hooks](hooks.md) for when a hook may edit files. Use `context.NextVersion` before `Next`.
 
 ## Selecting a Section
 

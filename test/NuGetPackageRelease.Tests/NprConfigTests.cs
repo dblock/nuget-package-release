@@ -149,7 +149,6 @@ public class NprConfigTests
     [InlineData("""{"github-release": true}""", "npr.json sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting.")]
     [InlineData("""{"github-release": false}""", "npr.json sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting.")]
     [InlineData("""{"destinations": []}""", "npr.json setting \"destinations\" must list one or more of \"nuget\", \"github\", and \"container\", such as [\"nuget\", \"github\"].")]
-    [InlineData("""{"destinations": ["github"]}""", "npr.json sets \"destinations\" without \"nuget\", which every release publishes to.")]
     [InlineData("""{"destinations": ["nuget", "nuget"]}""", "npr.json setting \"destinations\" lists \"nuget\" more than once.")]
     [InlineData("""{"branches": "master"}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
     [InlineData("""{"branches": []}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]

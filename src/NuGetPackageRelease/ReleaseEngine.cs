@@ -530,6 +530,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw new ReleaseException(ContainersNeedGitHub);
         }
 
+        // Without nuget.org, the GitHub Release is where the packages go.
+        if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && !Config.Destinations.Contains(Destination.NuGet) && options.GitHub is null)
+        {
+            throw new ReleaseException(GitHubOnlyNeedsGitHub);
+        }
+
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var artifacts = Path.GetFullPath(options.ArtifactDirectory);
@@ -742,7 +748,13 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 // The retained assets must still be the files that the artifact check saw.
                 assets?.Verify();
                 // A prerelease is never the latest GitHub Release.
-                var result = github.Publish(tag, tag, notes, [.. packages.All.Select(package => package.Path)], latest && !version.IsPrerelease, assets is null ? null : [.. assets.Paths], version.IsPrerelease);
+                IReadOnlyList<string> files = [.. packages.All.Select(package => package.Path)];
+                if (channel is null && !Config.Destinations.Contains(Destination.NuGet))
+                {
+                    files = github.WithoutAttachedPackages(tag, files);
+                }
+
+                var result = github.Publish(tag, tag, notes, files, latest && !version.IsPrerelease, assets is null ? null : [.. assets.Paths], version.IsPrerelease);
                 options.Progress($"{(result.Created ? "Created" : "Reconciled")} the GitHub Release {tag}.");
 
                 // The registries follow the GitHub Release, and a channel or a prerelease publishes no image.
@@ -858,6 +870,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             return $"{remote} would accept pushing {guard.Branch} and {tag}.";
         });
         Check(() => channel is not null && !Config.Channels[channel].Destinations.Contains(Destination.NuGet) ? $"The {channel} channel publishes nothing to nuget.org, so it needs no nuget.org credentials."
+            : channel is null && !Config.Destinations.Contains(Destination.NuGet)
+                ? options.GitHub is null ? throw new ReleaseException(GitHubOnlyNeedsGitHub) : "The release publishes nothing to nuget.org, so it needs no nuget.org credentials."
             : options.CredentialsCheck is { } credentials ? credentials() : "Skipped the nuget.org credentials, because no check is configured.");
         if (ReleasesContainers)
         {
@@ -903,6 +917,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     }
 
     private const string ContainersNeedGitHub = "Container publication follows the GitHub Release, and this release has none, because the repository is not on GitHub.";
+
+    private const string GitHubOnlyNeedsGitHub = "\"destinations\" has no \"nuget\", so the release needs a GitHub Release, and it has none, because the repository is not on GitHub.";
 
     private bool ReleasesContainers => Config.Destinations.Contains(Destination.Container);
 

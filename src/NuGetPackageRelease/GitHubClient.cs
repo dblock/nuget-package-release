@@ -443,6 +443,40 @@ public sealed partial class GitHubClient
     public IReadOnlyList<GitHubAsset> ReleaseAssets(long id) => Pages($"repos/{Repository}/releases/{id}/assets", document => document, Asset);
 
     // GitHub redirects downloads to signed storage, which gets no token.
+    // Without nuget.org, the GitHub Release is the only copy of a package, and every pack differs in bytes. So an attached
+    // package with the same contents stays, and one with other contents is never replaced.
+    internal IReadOnlyList<string> WithoutAttachedPackages(string tag, IReadOnlyList<string> files)
+    {
+        var release = FindRelease(tag);
+        var remaining = new List<string>();
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file);
+            var existing = release?.Assets.FirstOrDefault(asset => asset.Name == name);
+            if (existing is null || existing.Digest == Sha256(file))
+            {
+                remaining.Add(file);
+                continue;
+            }
+
+            var downloaded = Path.Combine(Path.GetTempPath(), $"npr-{Guid.NewGuid():N}.nupkg");
+            try
+            {
+                DownloadAsset(existing.Id, downloaded, int.MaxValue);
+                if (PackageFile.Read(downloaded).ContentDigest != PackageFile.Read(file).ContentDigest)
+                {
+                    throw new ReleaseException($"The GitHub Release {tag} already has a package {name} with other contents, and without nuget.org npr never replaces it. Delete the asset on GitHub if it is wrong, and run the release again.");
+                }
+            }
+            finally
+            {
+                File.Delete(downloaded);
+            }
+        }
+
+        return remaining;
+    }
+
     internal (long Size, string Sha256) DownloadArtifact(long id, string path, long limit) =>
         FileDownloader.Save(http, Request(HttpMethod.Get, new Uri(Api, $"repos/{Repository}/actions/artifacts/{id}/zip"), "application/vnd.github+json"), path, limit);
 

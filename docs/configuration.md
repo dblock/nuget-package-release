@@ -30,7 +30,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `workflow` | `numeric` | `numeric` releases the version file, and `semantic` chooses the version from commit messages. See [Semantic Releases](#semantic-releases). |
 | `channels` | none | Channels, such as `{"next": {}}`, that release a prerelease of every passing build. See [Prerelease Channels](#prerelease-channels). |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. After a [prerelease](#prereleases), `patch` is the next prerelease. |
-| `destinations` | `["nuget", "github"]` | Where a release goes. It must include `nuget`, and `["nuget"]` creates no GitHub Release. Add `container` to publish the `containers`. It replaces `github-release` of version 0.1.0: use `["nuget"]` for `"github-release": false`. |
+| `destinations` | `["nuget", "github"]` | Where a release goes. `["nuget"]` creates no GitHub Release, and `["github"]` is a [GitHub-only release](#releases-without-nuget). Add `container` to publish the `containers`. It replaces `github-release` of version 0.1.0: use `["nuget"]` for `"github-release": false`. |
 | `remote` | `origin` | The Git remote. |
 | `default-branch` | discovered | The default branch, which releases run from unless `branches` is set. |
 | `branches` | the default branch | The exact names of the branches that releases may run from. See [Maintenance Branches](#maintenance-branches). |
@@ -195,7 +195,7 @@ The globs match paths inside the package, with forward slashes, decoded and case
 | `NPR_CHANNEL` | The [channel](#prerelease-channels) of a channel prerelease, or empty. | The same. |
 | `NPR_TAG` | The tag. | Not set. |
 | `NPR_RELEASE_COMMIT` | The release commit. | Not set. |
-| `NPR_VERIFICATION` | `verified` or `not-visible`, or `pending` for a channel prerelease that publishes nothing to nuget.org. | Not set. |
+| `NPR_VERIFICATION` | `verified` or `not-visible`, or `pending` for a release or channel prerelease that publishes nothing to nuget.org. | Not set. |
 | `NPR_ERROR` | Not set. | The error of the release. |
 
 The success command runs after the last step, when the release is complete. When it fails, npr reports that the release succeeded but the command failed, and exits with 1 without a JSON result. A rerun then reconciles the release and runs the callbacks again. When the failure command fails, npr reports it, keeps the error of the release, and exits with 1.
@@ -355,6 +355,18 @@ gh release download "$tag" --repo example/widget --pattern '*.nupkg' --dir packa
 dotnet nuget add source "$PWD/packages" --name widget-next
 dotnet add package Example.Widget --version "${tag#v}"
 ```
+
+## Releases Without NuGet
+
+Leave `nuget` out of `destinations` to distribute the packages only as assets of the GitHub Release.
+
+```json
+{ "destinations": ["github"] }
+```
+
+The release validates, builds, commits, tags, pushes, and creates the GitHub Release with the packages, as any release does. It publishes and verifies nothing on nuget.org, so it needs no `nuget-user`, API key, or `id-token: write`. Its packages have the outcome `skipped`, and its `verification` is `pending`. The remote must be on GitHub, or the release stops before it changes anything.
+
+The GitHub Release is then the only copy of each package, and every build differs in bytes. A rerun keeps an attached package with the same contents, and stops at one with other contents rather than replace it.
 
 ## Floating Tags
 

@@ -18,5 +18,8 @@
     "eslint-plugin-markdown-preferences": "^0.44.0",
     "eslint-plugin-markdown-preferences-paragraph": "^0.3.0",
     "eslint-plugin-prose-spellcheck": "^0.2.0"
+  },
+  "overrides": {
+    "katex": "^0.19.1"
   }
 }

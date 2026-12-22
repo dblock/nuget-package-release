@@ -262,6 +262,16 @@ public sealed partial class Git
         return Commit("HEAD")!;
     }
 
+    // The text of a file in a commit, or null when the commit has no such file.
+    internal string? Contents(string commit, string path)
+    {
+        var result = Raw("cat-file", "blob", $"{commit}:{path}");
+        return result.Succeeded ? result.Output : null;
+    }
+
+    // Moves the current branch forward to a commit, and refuses to overwrite a changed file.
+    internal void Advance(string commit) => Run("reset", "--quiet", "--keep", commit, "--");
+
     /// <summary>
     /// Creates an annotated tag at HEAD, with the message exactly as given.
     /// </summary>
@@ -571,13 +581,17 @@ public sealed partial class Git
     /// <param name="branch">The branch.</param>
     /// <param name="tag">The tag.</param>
     /// <exception cref="ReleaseException">The remote would reject the push, or does not let this checkout push.</exception>
-    public void PushDryRun(string remote, string branch, string tag)
+    public void PushDryRun(string remote, string branch, string tag) => PushDryRun(remote, branch, "HEAD", tag);
+
+    // A rerun has its tag on the remote already, so it asks only about the branch.
+    internal void PushDryRun(string remote, string branch, string source, string? tag)
     {
-        var command = Command(["push", "--dry-run", "--porcelain", "--atomic", "--end-of-options", remote, $"HEAD:refs/heads/{branch}", $"HEAD:refs/tags/{tag}"]);
+        string[] references = tag is null ? [$"{source}:refs/heads/{branch}"] : [$"{source}:refs/heads/{branch}", $"{source}:refs/tags/{tag}"];
+        var command = Command(["push", "--dry-run", "--porcelain", "--atomic", "--end-of-options", remote, .. references]);
         var result = runner.Run(command, Root);
         if (!result.Succeeded)
         {
-            throw new ReleaseException($"{remote} would reject pushing {branch} and {tag}. The release needs to push both, which takes push access, such as the contents: write permission in GitHub Actions.\n{string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0))}");
+            throw new ReleaseException($"{remote} would reject pushing {branch}{(tag is null ? string.Empty : $" and {tag}")}. The release needs to push {(tag is null ? "it" : "both")}, which takes push access, such as the contents: write permission in GitHub Actions.\n{string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0))}");
         }
     }
 

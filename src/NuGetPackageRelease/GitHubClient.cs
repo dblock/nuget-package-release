@@ -199,6 +199,30 @@ public sealed partial class GitHubClient
         return response.StatusCode == HttpStatusCode.NotFound ? null : ReadRelease(Check(response, HttpMethod.Get, url), url);
     }
 
+    // GitHub creates a tag that it cannot find, on the default branch, so a release waits for a just pushed tag.
+    private void AwaitTag(string tag, Action<TimeSpan> sleep)
+    {
+        var url = new Uri(Api, $"repos/{Repository}/git/ref/tags/{Uri.EscapeDataString(tag)}");
+        for (var attempt = 1; ; attempt++)
+        {
+            using var response = Send(HttpMethod.Get, url);
+            if (response.StatusCode != HttpStatusCode.NotFound)
+            {
+                Check(response, HttpMethod.Get, url);
+                return;
+            }
+
+            if (attempt == TagAttempts)
+            {
+                throw new ReleaseException($"GitHub does not show the tag {tag} of {Repository}, so no GitHub Release is created, which would tag the default branch. Run the release again.");
+            }
+
+            sleep(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private const int TagAttempts = 6;
+
     /// <summary>
     /// Creates a published release for an existing tag.
     /// </summary>
@@ -337,7 +361,11 @@ public sealed partial class GitHubClient
     /// <param name="prerelease">Whether a new release is a prerelease, which is never the latest. An existing release keeps its state.</param>
     /// <returns>What changed.</returns>
     /// <exception cref="ReleaseException">GitHub failed or refused a change, or an attached file differs from one of <paramref name="assets"/>.</exception>
-    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest = true, IReadOnlyList<string>? assets = null, bool prerelease = false)
+    public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest = true, IReadOnlyList<string>? assets = null, bool prerelease = false) =>
+        Publish(null, tag, title, notes, files, latest, assets, prerelease);
+
+    // With a way to wait, for a tag that was just pushed, a new release is created only once GitHub shows the tag.
+    internal GitHubReleaseResult Publish(Action<TimeSpan>? wait, string tag, string title, string notes, IReadOnlyList<string> files, bool latest, IReadOnlyList<string>? assets, bool prerelease)
     {
         ArgumentNullException.ThrowIfNull(files);
         assets ??= [];
@@ -352,7 +380,16 @@ public sealed partial class GitHubClient
         }
 
         var created = release is null;
-        release ??= CreateRelease(tag, title, notes, latest, prerelease);
+        if (release is null)
+        {
+            if (wait is not null)
+            {
+                AwaitTag(tag, wait);
+            }
+
+            release = CreateRelease(tag, title, notes, latest, prerelease);
+        }
+
         var updated = !created && (release.Name != title || release.Body != notes);
         if (updated)
         {

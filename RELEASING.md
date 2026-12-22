@@ -22,7 +22,7 @@ Before dispatching, run the commands in [Contributing](CONTRIBUTING.md) on `mast
 
 ## Publication
 
-Dispatch Publish from `master`, optionally with an explicit version. Never overwrite or move an existing tag. nuget.org never overwrites or deletes a version, it can only hide one from search. If a release fails, read its log and rerun it. See [Release Artifact](docs/github-actions.md#release-artifact).
+Dispatch Publish from `master`, optionally with an explicit version. Never overwrite or move an existing tag. nuget.org never overwrites or deletes a version, it can only hide one from search. If a release fails, read its log and rerun it. A workflow rerun also accepts a tag that the failed run already pushed. If other commits reached the branch since, commit the next version by hand. See [Release Artifact](docs/github-actions.md#release-artifact).
 
 ## Verification
 

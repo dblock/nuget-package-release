@@ -95,6 +95,7 @@ Write [hooks](docs/hooks.md) in C# to run your own code before or after a releas
 - [Command Line](docs/command-line.md): the `npr prepare`, `npr release`, and `npr verify` commands.
 - [Configuration](docs/configuration.md): the version file, the changelog, [container images](docs/configuration.md#container-images), and every `npr.json` setting.
 - [Hooks](docs/hooks.md): C# code that runs before or after a release step.
+- [Updating Markdown Sections](docs/markdown.md): replace one section of a Markdown file in a hook.
 - [Examples](docs/examples.md): hooks that update version pins, audit packages, and notify, with tests.
 - [Testing a Release](docs/testing.md): a whole release in a test, without a real service.
 - [Limitations](docs/limitations.md): what npr does not do.

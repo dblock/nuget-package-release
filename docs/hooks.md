@@ -23,4 +23,6 @@ A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step
 
 Hooks before or after `Prepare` may change files, which go into the release commit, and so may hooks before `Next`, whose changes go into the development commit. Other hooks must leave files unchanged.
 
+Use [`MarkdownSection`](markdown.md) to replace one section of a Markdown file.
+
 See [Examples](examples.md) for hooks that update version pins, audit packages, and send notifications.

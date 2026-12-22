@@ -12,3 +12,6 @@ slnx
 snupkg
 OCI
 zstd
+ATX
+setext
+UTF

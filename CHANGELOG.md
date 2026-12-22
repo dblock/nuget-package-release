@@ -7,6 +7,7 @@
 - [#46](https://github.com/dblock/nuget-package-release/pull/46): Add `floating-tags`, which moves `v1` and `v1.2` tags to each stable release, never back from a later one - [@dblock](https://github.com/dblock).
 - [#47](https://github.com/dblock/nuget-package-release/pull/47): A workflow `dry-run` also builds the packages and keeps them, after the preflight, as `rust-crate-release` does. The action takes `command: dry-run` - [@dblock](https://github.com/dblock).
 - [#48](https://github.com/dblock/nuget-package-release/pull/48): Any release can leave `nuget` out of `destinations` for a GitHub-only release, not only a prerelease channel - [@dblock](https://github.com/dblock).
+- [#49](https://github.com/dblock/nuget-package-release/pull/49): Add `MarkdownSection`, which lets a hook replace one section of a Markdown file - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

@@ -99,7 +99,7 @@ Each source is a `Download` subtype, `ArtifactDownload`, `ReleaseAssetDownload`,
 
 npr releases [channels](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#prerelease-channels) through the same engine and workflow as releases.
 
-- A channel also builds listed maintenance branches. A detached HEAD builds the first release branch that has the commit, the default branch first.
+- A channel also builds listed maintenance branches. A detached HEAD builds the branch that started the run when it is a release branch, and the default branch otherwise, as in `npm-package-release`. When `branches` leaves out the default branch, the first listed branch takes its place. That branch is `workflow_run.head_branch` of the event payload after CI, and the ref otherwise. The library takes it as `ReleaseOptions.SourceBranch`.
 - npr detaches HEAD before any hook runs, commits the version file and version references, tags, and pushes only the tag.
 - The tag's commit has the built commit as its parent. That is how a rerun finds its tag instead of taking a new number. It is also how npr refuses a commit older than the newest build of the channel, of any base version, which a late CI run would otherwise number after newer code. A build of another release branch belongs to another line and does not count. The parents come from one `git rev-list` call, and tags from `git ls-remote`, since a checkout's tags may be stale.
 - Names exclude `major`, `minor`, and `patch`, which a version may mean.

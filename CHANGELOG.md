@@ -16,6 +16,7 @@
 - [#56](https://github.com/dblock/nuget-package-release/pull/56): Refuse a version lower than a release in the history of the branch, release `1.0.0` first in a semantic workflow, and leave its next development version off by default - [@dblock](https://github.com/dblock).
 - [#58](https://github.com/dblock/nuget-package-release/pull/58): Run validation on the files of the release, with the version and changelog set, before anything is committed or published, and put them back when the release fails there. The `Prepare` step now runs before `Validate` - [@dblock](https://github.com/dblock).
 - [#61](https://github.com/dblock/nuget-package-release/pull/61): Refuse a channel prerelease that is not higher than every stable release tagged in the history of the branch, as `npm-package-release` does. A stable tag of another branch no longer blocks one - [@dblock](https://github.com/dblock).
+- [#62](https://github.com/dblock/nuget-package-release/pull/62): A channel build of a detached commit builds the branch that CI ran on, not the first release branch that has the commit, so it is compared with the releases of that branch, as in `npm-package-release` - [@dblock](https://github.com/dblock).
 
 ## 0.2.0 (2026/12/19)
 

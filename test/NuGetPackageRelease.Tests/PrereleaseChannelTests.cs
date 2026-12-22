@@ -584,10 +584,52 @@ public sealed class PrereleaseChannelTests : IDisposable
         Assert.Equal("v2.0.0-next.1", Run(config: config).Tag);
         fixture.Git.Run("checkout", "--quiet", "--force", "--detach", maintenance);
 
-        var result = Run(config: config);
+        var result = new ReleaseEngine(Options(config) with { SourceBranch = "1-2-stable" }).Run(ReleaseMode.Release);
 
         Assert.Equal("v1.2.3-next.1", result.Tag);
         Assert.Equal(maintenance, fixture.Git.Git.Commit($"{result.Commit}^"));
+    }
+
+    [Fact]
+    public void PublishesAPreparedMaintenanceBuildWithoutASourceBranch()
+    {
+        // Outside GitHub Actions, only the prepare phase can tell the branch, because it detaches HEAD.
+        var config = Channel with { Branches = ["master", "1-2-stable"] };
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Run("commit", "--quiet", "--allow-empty", "-m", "Fix an older line.");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        var options = Options(config);
+        new ReleaseEngine(options).Run(ReleaseMode.PreparePhase);
+
+        var result = new ReleaseEngine(options).Run(ReleaseMode.PublishPhase);
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+    }
+
+    [Theory]
+    [InlineData("1-2-stable", null)]
+    [InlineData(null, "The version 1.2.3-next.1 must be higher than 2.0.0, which v2.0.0 released")]
+    [InlineData("feature", "The version 1.2.3-next.1 must be higher than 2.0.0, which v2.0.0 released")]
+    public void ComparesADetachedCommitWithTheReleasesOfTheBranchThatCiRanOn(string? sourceBranch, string? refusal)
+    {
+        // The maintenance branch is cut at a commit that the default branch has too.
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        var shared = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Git.Run("switch", "--quiet", "master");
+        fixture.Commit("LATER.md", "Later.\n");
+        StableTag("v2.0.0");
+        fixture.Git.Run("checkout", "--quiet", "--detach", shared);
+        var engine = new ReleaseEngine(Options(Channel with { Branches = ["master", "1-2-stable"] }) with { SourceBranch = sourceBranch });
+
+        if (refusal is null)
+        {
+            Assert.Equal("v1.2.3-next.1", engine.Run(ReleaseMode.Release).Tag);
+        }
+        else
+        {
+            Assert.StartsWith(refusal, Assert.Throws<ReleaseException>(() => engine.Run(ReleaseMode.Release)).Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -600,7 +642,7 @@ public sealed class PrereleaseChannelTests : IDisposable
 
         var head = fixture.Git.Git.Commit("HEAD");
 
-        Assert.Equal($"{head} is not on any of the branches master, 1-2-stable of origin. A channel prerelease releases only commits that one of them already has.", Fails(Channel with { Branches = ["master", "1-2-stable"] }).Message);
+        Assert.Equal($"{head} is not on origin/master. A channel prerelease releases only commits that master already has.", Fails(Channel with { Branches = ["master", "1-2-stable"] }).Message);
     }
 
     [Fact]
@@ -1116,6 +1158,82 @@ public sealed class PrereleaseChannelTests : IDisposable
         Assert.Empty(fixture.Git.Git.Status());
         Assert.Empty(fixture.Git.Git.RemoteTags("origin", "v*"));
         Assert.EndsWith("-next.1", Run().Tag, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("workflow_run", """{ "workflow_run": { "head_branch": "1-2-stable" } }""", "refs/heads/master", "1-2-stable")]
+    [InlineData("workflow_run", """{ "workflow_run": {} }""", "refs/heads/1-2-stable", "master")]
+    [InlineData("workflow_run", "[]", "refs/heads/1-2-stable", "master")]
+    [InlineData("workflow_run", null, "refs/heads/1-2-stable", "master")]
+    [InlineData("push", null, "refs/heads/1-2-stable", "1-2-stable")]
+    [InlineData("push", null, "refs/tags/v1", "master")]
+    public void ReadsTheBranchThatCiRanOnInGitHubActions(string name, string? payload, string reference, string branch)
+    {
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        fixture.Git.Run("switch", "--quiet", "master");
+        fixture.Commit("npr.json", """{ "validation": [], "branches": ["master", "1-2-stable"], "channels": { "next": {} } }""");
+        fixture.Git.Run("switch", "--quiet", "1-2-stable");
+        fixture.Git.Run("merge", "--quiet", "--ff-only", "master");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        fixture.Git.Run("checkout", "--quiet", "--detach");
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "event.json");
+        if (payload is not null)
+        {
+            File.WriteAllText(path, payload);
+            fixture.Environment["GITHUB_EVENT_PATH"] = path;
+        }
+
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_EVENT_NAME"] = name;
+        fixture.Environment["GITHUB_REF"] = reference;
+        fixture.Environment["GITHUB_REPOSITORY"] = "owner/name";
+
+        var (code, output, error) = fixture.Cli("preflight", "--release-version", "next");
+
+        Assert.True(code == 0, error);
+        Assert.Contains($"\"branch\":\"{branch}\"", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PreparesTheReleaseFromTheBranchThatCiRanOn()
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "branches": ["master", "1-2-stable"], "channels": { "next": {} } }""");
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        var shared = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Git.Run("switch", "--quiet", "master");
+        fixture.Commit("LATER.md", "Later.\n");
+        StableTag("v2.0.0");
+        fixture.Git.Run("checkout", "--quiet", "--detach", shared);
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "event.json");
+        File.WriteAllText(path, """{ "workflow_run": { "head_branch": "1-2-stable" } }""");
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_EVENT_NAME"] = "workflow_run";
+        fixture.Environment["GITHUB_EVENT_PATH"] = path;
+        fixture.Environment["GITHUB_REF"] = "refs/heads/master";
+        fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
+        var artifacts = Path.Combine(directory.Path, "release");
+
+        var (code, _, error) = fixture.Cli("release", "--phase", "prepare", "--release-version", "next", "--artifact-directory", artifacts);
+
+        Assert.True(code == 0, error);
+    }
+
+    [Fact]
+    public void RefusesAnUnreadableWorkflowRunEvent()
+    {
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_EVENT_NAME"] = "workflow_run";
+        fixture.Environment["GITHUB_EVENT_PATH"] = Path.Combine(fixture.Git.Path, "no-such-event.json");
+        fixture.Environment["GITHUB_REPOSITORY"] = "owner/name";
+
+        var (code, _, error) = fixture.Cli("preflight", "--release-version", "next");
+
+        Assert.NotEqual(0, code);
+        Assert.Contains("Could not read the workflow_run event in ", error, StringComparison.Ordinal);
     }
 
     private ReleaseOptions Options(Configuration? config = null) => fixture.Options(config ?? Channel) with { PrereleaseChannel = "next" };

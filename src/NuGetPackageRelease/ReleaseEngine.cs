@@ -300,6 +300,13 @@ public sealed record ReleaseOptions
     public string? PrereleaseChannel { get; init; }
 
     /// <summary>
+    /// The branch that started the run, such as the branch that CI tested before a <c>workflow_run</c>, or null when unknown.
+    /// A channel prerelease of a detached HEAD builds this branch when it is a release branch, and the default branch otherwise.
+    /// When the branches of the configuration leave out the default branch, the first listed branch takes its place.
+    /// </summary>
+    public string? SourceBranch { get; init; }
+
+    /// <summary>
     /// The nuget.org client, which publishes the packages.
     /// </summary>
     public required NuGetClient Publisher { get; init; }
@@ -1112,6 +1119,17 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             ? $"Build a commit that contains {tag}."
             : $"Build a newer commit, or set {channelVersionFile} to a higher version.";
 
+    private bool HasCommit(string remote, string branch, string commit)
+    {
+        if (git.RemoteBranch(remote, branch) is not { } tip)
+        {
+            return false;
+        }
+
+        git.Fetch(remote, branch);
+        return git.IsAncestor(commit, tip);
+    }
+
     // A channel release needs the configured channel, and its version comes from the channel, never from an option.
     private string? CheckChannel()
     {
@@ -1156,30 +1174,21 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var prepared = git.TagsAt(head, "v*").FirstOrDefault(tag => PrereleaseChannel.Parse(tag, channel) is not null);
         var source = prepared is null ? head : git.Commit($"{head}^") ?? head;
 
-        // A detached HEAD builds the first release branch that has the commit, the default branch first.
-        var tips = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var name in current is null ? branches : [current])
+        // A detached HEAD builds the branch that CI ran on when it is a release branch, and the first release branch otherwise, which is the default branch unless "branches" leaves it out.
+        // A prepared release has passed this check already, and its publish phase may not know which branch that was.
+        var branch = current
+            ?? (options.SourceBranch is { } started && branches.Contains(started, StringComparer.Ordinal) ? started
+                : prepared is null ? branches[0]
+                : branches.FirstOrDefault(name => HasCommit(remote, name, source)) ?? branches[0]);
+        if (git.RemoteBranch(remote, branch) is not { } remoteTip)
         {
-            if (git.RemoteBranch(remote, name) is { } tip)
-            {
-                git.Fetch(remote, name);
-                tips[name] = tip;
-                if (git.IsAncestor(source, tip))
-                {
-                    break;
-                }
-            }
+            throw new ReleaseException($"{remote} has no branch {branch}.");
         }
 
-        var branch = current ?? tips.Keys.FirstOrDefault(name => git.IsAncestor(source, tips[name]));
-        if (branch is null || !tips.TryGetValue(branch, out var remoteTip) || !git.IsAncestor(source, remoteTip))
+        git.Fetch(remote, branch);
+        if (!git.IsAncestor(source, remoteTip))
         {
-            var expected = current ?? (branches.Count == 1 ? branches[0] : null);
-            throw new ReleaseException(expected is null
-                ? $"{source} is not on any of {described} of {remote}. A channel prerelease releases only commits that one of them already has."
-                : tips.ContainsKey(expected)
-                    ? $"{source} is not on {remote}/{expected}. A channel prerelease releases only commits that {expected} already has."
-                    : $"{remote} has no branch {expected}.");
+            throw new ReleaseException($"{source} is not on {remote}/{branch}. A channel prerelease releases only commits that {branch} already has.");
         }
 
         var tags = git.RemoteTags(remote, "v*");

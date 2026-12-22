@@ -19,6 +19,8 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 | `runs-on` | `ubuntu-latest` | The runner label of the release job. See [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container). |
 | `container` | none | A container image to run the release job in. |
 | `system-setup-command` | none | A command as JSON argv that runs first in the job, before any checkout. |
+| `git-user-name` | `github-actions[bot]` | The author name of release and version commits and tags, instead of [`git-user-name`](configuration.md#settings) of `npr.json`. |
+| `git-user-email` | the email of the bot | The author email of release and version commits and tags, instead of `git-user-email` of `npr.json`. |
 | `attestations` | none | Attestations to create for every published file, such as `build-provenance`. See [Attest Build Provenance](#attest-build-provenance). |
 
 The optional `NUGET_API_KEY` secret publishes with an API key instead of trusted publishing.

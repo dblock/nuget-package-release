@@ -31,6 +31,8 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `channels` | none | Channels, such as `{"next": {}}`, that release a prerelease of every passing build. See [Prerelease Channels](#prerelease-channels). |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. After a [prerelease](#prereleases), `patch` is the next prerelease. |
 | `destinations` | `["nuget", "github"]` | Where a release goes. `["nuget"]` creates no GitHub Release, and `["github"]` is a [GitHub-only release](#releases-without-nuget). Add `container` to publish the `containers`. It replaces `github-release` of version 0.1.0: use `["nuget"]` for `"github-release": false`. |
+| `git-user-name` | the GitHub Actions bot | The author name of release and version commits and tags. See [Git Identity](#git-identity). |
+| `git-user-email` | the GitHub Actions bot | The author email of release and version commits and tags. |
 | `remote` | `origin` | The Git remote. |
 | `default-branch` | discovered | The default branch, which releases run from unless `branches` is set. |
 | `branches` | the default branch | The exact names of the branches that releases may run from. See [Maintenance Branches](#maintenance-branches). |
@@ -355,6 +357,16 @@ gh release download "$tag" --repo example/widget --pattern '*.nupkg' --dir packa
 dotnet nuget add source "$PWD/packages" --name widget-next
 dotnet add package Example.Widget --version "${tag#v}"
 ```
+
+## Git Identity
+
+In GitHub Actions, npr commits and tags as `github-actions[bot]`, and elsewhere as Git is configured. Set another identity, such as the account of a release bot.
+
+```json
+{ "git-user-name": "Release Bot", "git-user-email": "release@example.com" }
+```
+
+The `git-user-name` and `git-user-email` inputs of the workflow and the action win over `npr.json`, and the `NPR_GIT_USER_NAME` and `NPR_GIT_USER_EMAIL` variables do the same for the command line. A value must not be empty or have line breaks. The identity names the author and committer. As with any Git command, the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables of the runner, and the `author.*` and `committer.*` settings of Git, still win over it. It signs nothing, and pushing still uses the workflow's token.
 
 ## Releases Without NuGet
 

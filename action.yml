@@ -26,6 +26,12 @@ inputs:
   nuget-api-key:
     description: Optional nuget.org API key, used instead of trusted publishing
     default: ''
+  git-user-name:
+    description: Author name for release and version commits and tags, instead of git-user-name of npr.json and the GitHub Actions bot
+    default: ''
+  git-user-email:
+    description: Author email for release and version commits and tags, instead of git-user-email of npr.json and the GitHub Actions bot
+    default: ''
   github-token:
     description: Token for the GitHub Release
     default: ${{ github.token }}
@@ -89,6 +95,8 @@ runs:
         NUGET_USER: ${{ inputs.nuget-user }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        NPR_GIT_USER_NAME: ${{ inputs.git-user-name }}
+        NPR_GIT_USER_EMAIL: ${{ inputs.git-user-email }}
       # A release prepares first, so the workflow can keep the exact files before anything is published.
       run: |
         case "$NPR_COMMAND" in
@@ -158,6 +166,8 @@ runs:
         NUGET_USER: ${{ inputs.nuget-user }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        NPR_GIT_USER_NAME: ${{ inputs.git-user-name }}
+        NPR_GIT_USER_EMAIL: ${{ inputs.git-user-email }}
       # npr downloads the artifact again through the REST API, and publishes only when it matches the prepared files.
       run: |
         arguments=(release --phase publish --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS")

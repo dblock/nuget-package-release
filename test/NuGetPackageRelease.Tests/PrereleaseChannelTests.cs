@@ -557,6 +557,19 @@ public sealed class PrereleaseChannelTests : IDisposable
     }
 
     [Fact]
+    public void ReleasesFromAMaintenanceBranchBelowAStableReleaseOfMaster()
+    {
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        fixture.Git.Run("switch", "--quiet", "master");
+        fixture.Commit("LATER.md", "Later.\n");
+        StableTag("v2.0.0");
+        fixture.Git.Run("switch", "--quiet", "1-2-stable");
+
+        Assert.Equal("v1.2.3-next.1", Run(config: Channel with { Branches = ["master", "1-2-stable"] }).Tag);
+    }
+
+    [Fact]
     public void ReleasesADetachedCommitOfAListedMaintenanceBranch()
     {
         var config = Channel with { Branches = ["master", "1-2-stable"] };
@@ -627,12 +640,55 @@ public sealed class PrereleaseChannelTests : IDisposable
         Assert.Equal("A channel prerelease needs a stable version in Directory.Build.props, not 1.2.3-rc.1.", Fails().Message);
     }
 
-    [Fact]
-    public void RefusesAReleasedVersion()
+    [Theory]
+    [InlineData("v1.2.3", "1.2.3")]
+    [InlineData("v1.3.0", "1.3.0")]
+    public void RefusesAVersionNotHigherThanAStableReleaseOfTheBranch(string tag, string released)
     {
-        Tag("v1.2.3", fixture.Git.Git.Commit("HEAD")!);
+        Tag(tag, fixture.Git.Git.Commit("HEAD")!);
 
-        Assert.Equal("v1.2.3 is already released, and its prereleases would sort before it. Set Directory.Build.props to the next version.", Fails().Message);
+        Assert.Equal($"The version 1.2.3-next.1 must be higher than {released}, which {tag} released in the history of master. Build a newer commit, or set Directory.Build.props to a higher version.", Fails().Message);
+    }
+
+    [Fact]
+    public void ComparesAnOlderCommitWithTheReleasesOfTheWholeBranch()
+    {
+        var tested = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Commit("LATER.md", "Later.\n");
+        StableTag("v2.0.0");
+        fixture.Git.Run("checkout", "--quiet", "--detach", tested);
+
+        Assert.StartsWith("The version 1.2.3-next.1 must be higher than 2.0.0, which v2.0.0 released in the history of master.", Fails().Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RefusesAStableTagThatOnlyTheCheckoutHas()
+    {
+        fixture.Git.Run("tag", "v2.0.0");
+
+        Assert.StartsWith("The version 1.2.3-next.1 must be higher than 2.0.0, which v2.0.0 released", Fails().Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NamesTheReleaseToContainInASemanticWorkflow()
+    {
+        var tested = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Commit("LATER.md", "Later.\n");
+        StableTag("v2.0.0");
+        fixture.Git.Run("checkout", "--quiet", "--detach", tested);
+
+        Assert.EndsWith("released in the history of master. Build a commit that contains v2.0.0.", Fails(Channel with { Workflow = ReleaseWorkflow.Semantic }).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void IgnoresStableReleasesOfOtherBranchesAndPrereleases()
+    {
+        var elsewhere = fixture.Git.Run("commit-tree", "HEAD^{tree}", "-m", "Elsewhere.").Trim();
+        Tag("v1.2.3", elsewhere);
+        Tag("v2.0.0", elsewhere);
+        StableTag("v1.3.0-rc.1");
+
+        Assert.Equal("v1.2.3-next.1", Run().Tag);
     }
 
     [Fact]

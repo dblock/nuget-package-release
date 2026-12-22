@@ -65,6 +65,7 @@ npr 0.3.0 no longer explains what replaced `github-release`. It reports an unkno
 - Validation, `pack`, and `package-command` get `SOURCE_DATE_EPOCH` of the commit that the release started from. `package-command` got the time of the release commit before.
 - A channel build of a detached commit on a listed maintenance branch is accepted.
 - A new version must be higher than every release tagged in the history of the branch, and needs the full history. Release an older line from its maintenance branch.
+- A channel prerelease must be higher than every stable release tagged in the history of the branch, also one of a later commit than the build, and needs the full history. Before, only the tag of its own stable version stopped it. A stable tag of another branch no longer does.
 - The first release of a semantic workflow is `1.0.0`, not the version in the version file. Give a version to release another one. An Intridea `(Next)` heading must not name a higher version than the release.
 - Before the first stable tag, a semantic channel builds `1.0.0-next.N`. Earlier builds with a higher version, such as `1.2.3-next.1`, sort above them and count as newer. Tag the last published stable version first.
 - In a semantic workflow, `next-version` is `disabled` by default. Set it to `patch` to start the next development version after a release. Without it, add the `## [Unreleased]` or `## X.Y.Z (Next)` section before a release. Numeric workflows are unchanged.

@@ -5,6 +5,7 @@
 - [#44](https://github.com/dblock/nuget-package-release/pull/44): Add `containers` and the `container` destination, which push the images of release assets to container registries, without Docker. The GitHub token goes only to `ghcr.io` - [@dblock](https://github.com/dblock).
 - [#45](https://github.com/dblock/nuget-package-release/pull/45): Give the README the same layout as the other Releases as Code libraries and link to them, and point agents to the conventions they share - [@dblock](https://github.com/dblock).
 - [#46](https://github.com/dblock/nuget-package-release/pull/46): Add `floating-tags`, which moves `v1` and `v1.2` tags to each stable release, never back from a later one - [@dblock](https://github.com/dblock).
+- [#47](https://github.com/dblock/nuget-package-release/pull/47): A workflow `dry-run` also builds the packages and keeps them, after the preflight, as `rust-crate-release` does. The action takes `command: dry-run` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

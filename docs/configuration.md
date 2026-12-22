@@ -23,7 +23,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `timezone` | `UTC` | The IANA time zone of the release date. |
 | `version-references`, `release-references` | none | [Other files](#version-references) that hold a version. |
 | `workflow` | `numeric` | `numeric` releases the version file. [`semantic`](#semantic-releases) chooses the version from commit messages. |
-| `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. |
+| `next-version` | `patch`, or `disabled` in a [semantic workflow](#semantic-releases) | `patch`, `disabled`, or a version such as `2.0.0`. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
 | `destinations` | `["nuget", "github"]` | Where a release goes: `nuget`, `github`, and `container`. `["nuget"]` creates no GitHub Release, and `["github"]` [does not publish to nuget.org](#releases-without-nuget). |
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](#git-identity). |
@@ -99,9 +99,10 @@ Choose the version from [Conventional Commits](https://www.conventionalcommits.o
 | Only others, such as `docs:` or `chore:` | None. The release stops. |
 
 - Commits since the highest stable `vX.Y.Z` tag count. Types are lowercase. A commit and its `git revert` cancel each other.
-- Without a release tag, the first release is the version in the version file. Tag the last published version before switching an existing project.
+- Without a release tag, the first release is `1.0.0`, whatever the version file says, unless you give a version. Tag the last published version before switching an existing project.
 - `--release-version`, or the `version` input, replaces the choice and must be greater than the last release.
-- Keep a `## X.Y.Z (Next)` or `## [Unreleased]` section, and keep `next-version` as `patch`. With an explicit `next-version`, the chosen version may be lower than the pending heading, which an Intridea changelog rejects. A prerelease `next-version` is an error.
+- `next-version` is `disabled` by default, so the version file keeps the released version and no changelog section is started. Add a `## [Unreleased]` or `## X.Y.Z (Next)` section with your notes before a release. An Intridea heading must not name a higher version than the release, such as `1.0.0` for the first one.
+- With `next-version` set to `patch`, a release starts the next section. With an explicit `next-version`, the chosen version may be lower than the pending heading, which an Intridea changelog rejects. A prerelease `next-version` is an error.
 - The clone needs full history. The reusable workflow fetches it.
 - Prereleases and `branches` are not supported.
 
@@ -169,7 +170,7 @@ jobs:
 
 ### How a Channel Numbers Builds
 
-- The base is the version in the version file, which must be stable and not released yet. In a [semantic workflow](#semantic-releases), it is the version chosen from commits, or the next patch.
+- The base is the version in the version file, which must be stable and not released yet. In a [semantic workflow](#semantic-releases), it is `1.0.0` before the first release, then the version chosen from commits, or the next patch.
 - The number is one more than the highest tag of this channel and base on the remote. When another run pushes the same tag first, the release fails, and you run it again.
 - The commit must be on the default branch, or on a listed [maintenance branch](#maintenance-branches). A commit older than the newest build of its branch is refused. A build of another release branch does not count.
 - To build maintenance branches after CI, add them to `branches` of `workflow_run` and run CI on their pushes. Keep the `if`, which skips failed runs, pull requests, and forks.

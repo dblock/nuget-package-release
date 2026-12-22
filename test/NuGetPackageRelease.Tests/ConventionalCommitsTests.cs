@@ -103,22 +103,41 @@ public sealed class SemanticReleaseTests : IDisposable
     }
 
     [Fact]
-    public void ReleasesTheVersionFileFirst()
+    public void ReleasesOnePointZeroFirst()
     {
-        Assert.Equal("v1.2.3", fixture.Run(ReleaseMode.Prepare, Semantic).Tag);
-        Assert.Contains("Found no release tag, so the first release is the version in Directory.Build.props.", fixture.Progress);
+        fixture.Write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n- A widget.\n");
+        fixture.Git.Run("add", "CHANGELOG.md");
+        Commit("Widget/First.cs", "feat: start the widget");
+
+        var result = fixture.Run(config: Semantic);
+
+        Assert.Equal("v1.0.0", result.Tag);
+        Assert.Null(result.NextVersion);
+        Assert.Contains("<Version>1.0.0</Version>", fixture.Remote("master", "Directory.Build.props"), StringComparison.Ordinal);
+        Assert.Contains("Found no release tag, so the first release is 1.0.0.", fixture.Progress);
+    }
+
+    [Fact]
+    public void ReleasesAGivenVersionFirst()
+    {
+        var options = fixture.Options(Semantic with { ChangelogFormat = ChangelogFormat.Disabled }) with { Version = ReleaseVersion.Parse("0.1.0") };
+
+        Assert.Equal("v0.1.0", new ReleaseEngine(options).Run(ReleaseMode.Prepare).Tag);
     }
 
     [Fact]
     public void ReleasesTheDevelopmentVersionForAFix()
     {
-        // After the first release, the next development version and its changelog section are 1.2.4.
-        fixture.Run(config: Semantic);
+        // With a next version, the first release starts the 1.0.1 section.
+        var config = Semantic with { NextVersion = NextVersion.Patch };
+        fixture.Git.Run("tag", "v1.2.2", "HEAD~1");
+        Commit("Widget/Feature.cs", "fix: start");
+        fixture.Run(config: config);
         fixture.Write("CHANGELOG.md", fixture.Read("CHANGELOG.md").Replace("- Your contribution here.", "- A fix.\n- Your contribution here.", StringComparison.Ordinal));
         fixture.Git.Run("add", "CHANGELOG.md");
         Commit("Widget/Fix.cs", "fix: correct the widget");
 
-        var result = fixture.Run(config: Semantic);
+        var result = fixture.Run(config: config);
 
         Assert.Equal("v1.2.4", result.Tag);
         Assert.Equal(ReleaseVersion.Parse("1.2.5"), result.NextVersion);

@@ -13,6 +13,7 @@
 - [#53](https://github.com/dblock/nuget-package-release/pull/53): Shorten the documentation, describe only where npr differs from the common Releases as Code design, and pin the examples to v0.2.0 - [@dblock](https://github.com/dblock).
 - [#54](https://github.com/dblock/nuget-package-release/pull/54): Rename public names to the [common names](https://github.com/dblock/releases-as-code/blob/master/design/names.md), such as `package-command`, the `nuget-api-key` secret, and `LifecycleHooks`. This is a breaking change. [Upgrading](UPGRADING.md) lists each old and new name - [@dblock](https://github.com/dblock).
 - [#55](https://github.com/dblock/nuget-package-release/pull/55): Follow the common design more closely: mask the nuget.org key in the log, keep release artifacts for 30 days, queue releases per repository, run a preflight before a release, set `SOURCE_DATE_EPOCH` for every build from the commit the release started from, and build channels after CI on listed maintenance branches too - [@dblock](https://github.com/dblock).
+- [#56](https://github.com/dblock/nuget-package-release/pull/56): Refuse a version lower than a release in the history of the branch, release `1.0.0` first in a semantic workflow, and leave its next development version off by default - [@dblock](https://github.com/dblock).
 
 ## 0.2.0 (2026/12/19)
 

@@ -107,10 +107,16 @@ public sealed partial record Configuration
     /// </summary>
     public string? Placeholder { get; init; }
 
+    private readonly NextVersion? nextVersion;
+
     /// <summary>
-    /// The next development version.
+    /// The next development version. It defaults to a patch, and to none in a semantic workflow, which chooses versions from commits.
     /// </summary>
-    public NextVersion NextVersion { get; init; } = NextVersion.Patch;
+    public NextVersion NextVersion
+    {
+        get => nextVersion ?? (Workflow == ReleaseWorkflow.Semantic ? NextVersion.Disabled : NextVersion.Patch);
+        init => nextVersion = value;
+    }
 
     /// <summary>
     /// How a release chooses its version.

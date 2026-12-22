@@ -90,7 +90,7 @@ public sealed class GitHubReleaseNotesTests : IDisposable
         var unreachable = fixture.Git.Run("commit-tree", "-m", "Elsewhere.", "-p", widget, $"{widget}^{{tree}}");
         fixture.Git.Run("tag", "v1.2.1", "HEAD~1");
         fixture.Git.Run("tag", "--annotate", "--message", "Release 1.2.2.", "v1.2.2", widget);
-        fixture.Git.Run("tag", "v1.3.0-beta", widget);
+        fixture.Git.Run("tag", "v1.2.3-beta", widget);
         fixture.Git.Run("tag", "v2.0.0", unreachable);
         fixture.Commit("npr.json", Settings);
         var source = fixture.Git.Git.Commit("HEAD")!;

@@ -63,6 +63,25 @@ public sealed class ReferenceTests : IDisposable
     }
 
     [Fact]
+    public void RestoresTheReferencesWhenValidationFails()
+    {
+        fixture.Commit("Widget/Constants.cs", "const string Version = \"1.2.2\";\n");
+        fixture.Commit("README.md", "--version 1.2.2\n");
+        var config = new Configuration
+        {
+            Validation = [["git", "no-such-command"]],
+            VersionReferences = [new("Widget/Constants.cs", "const string Version = \"([^\"]+)\"")],
+            ReleaseReferences = [new("README.md", @"--version (\d+\.\d+\.\d+)")],
+        };
+
+        fixture.Fails(config: config);
+
+        Assert.Equal("const string Version = \"1.2.2\";\n", fixture.Read("Widget/Constants.cs"));
+        Assert.Equal("--version 1.2.2\n", fixture.Read("README.md"));
+        Assert.Empty(fixture.Git.Git.Status());
+    }
+
+    [Fact]
     public void NamesTheSettingForAnInvalidReferenceBuiltInCode()
     {
         var error = fixture.Fails(config: new Configuration { Validation = [], VersionReferences = [new("README.md", "(a)(b)")] });

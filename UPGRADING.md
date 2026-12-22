@@ -68,6 +68,7 @@ npr 0.3.0 no longer explains what replaced `github-release`. It reports an unkno
 - The first release of a semantic workflow is `1.0.0`, not the version in the version file. Give a version to release another one. An Intridea `(Next)` heading must not name a higher version than the release.
 - Before the first stable tag, a semantic channel builds `1.0.0-next.N`. Earlier builds with a higher version, such as `1.2.3-next.1`, sort above them and count as newer. Tag the last published stable version first.
 - In a semantic workflow, `next-version` is `disabled` by default. Set it to `patch` to start the next development version after a release. Without it, add the `## [Unreleased]` or `## X.Y.Z (Next)` section before a release. Numeric workflows are unchanged.
+- Validation runs after the version, references, and changelog are set, not before. It can no longer expect the previous version or the `(Next)` heading, and must not change the edited files. A failure before the release commit puts them back. The `Prepare` step runs before `Validate`, and the values of `ReleaseStep.Prepare` and `ReleaseStep.Validate` are swapped, so rebuild a custom runner.
 
 ### Testing Package
 

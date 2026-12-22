@@ -139,7 +139,7 @@ public sealed partial record Configuration
     public IReadOnlyDictionary<string, Channel> Channels { get; init; } = new Dictionary<string, Channel>();
 
     /// <summary>
-    /// The validation commands, run in order before any change.
+    /// The validation commands, run in order on the prepared files, before the release commit.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> Validation { get; init; } = [["dotnet", "test", "--configuration", "Release"]];
 

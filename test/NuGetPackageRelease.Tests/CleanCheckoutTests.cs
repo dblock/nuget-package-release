@@ -29,7 +29,7 @@ public sealed class CleanCheckoutTests : IDisposable
 
         var error = fixture.Fails(ReleaseMode.Prepare, config);
 
-        Assert.Equal($"{Intro} When validation generates the new files, add these lines to .gitignore:\n  TestResults/\nIt also changed tracked files. Make validation leave them unchanged:\n  R  CHANGES.md", error.Message);
+        Assert.Equal($"{Intro} When validation generates the new files, add these lines to .gitignore:\n  TestResults/\nIt also changed tracked files. Make validation leave them unchanged:\n  RM CHANGES.md\n   D CHANGELOG.md", error.Message);
     }
 
     [Fact]

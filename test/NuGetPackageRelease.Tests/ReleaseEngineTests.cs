@@ -118,6 +118,163 @@ public sealed class ReleaseEngineTests : IDisposable
         Assert.Empty(fixture.Feed.Requests);
     }
 
+    [Theory]
+    [InlineData(ReleaseMode.Release)]
+    [InlineData(ReleaseMode.Prepare)]
+    [InlineData(ReleaseMode.PreparePhase)]
+    public void ValidatesTheEditedFilesAndRestoresThemWhenValidationFails(ReleaseMode mode)
+    {
+        var head = fixture.Git.Git.Commit("HEAD");
+        var seen = Path.Combine(fixture.Git.Temporary, "seen.md");
+        IReadOnlyList<string> copy = OperatingSystem.IsWindows()
+            ? ["cmd", "/c", $"copy CHANGELOG.md {seen}"]
+            : ["cp", "CHANGELOG.md", seen];
+
+        fixture.Fails(mode, new Configuration { Validation = [copy, ["git", "no-such-command"]] });
+
+        Assert.Contains("## 1.2.3 (2026/12/07)", File.ReadAllText(seen), StringComparison.Ordinal);
+        Assert.Equal(ReleaseFixture.Changelog, fixture.Read("CHANGELOG.md"));
+        Assert.Empty(fixture.Git.Git.Status());
+        Assert.Equal(head, fixture.Git.Git.Commit("HEAD"));
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
+        Assert.Empty(fixture.Feed.Packages);
+
+        fixture.Run(config: new Configuration { Validation = [] });
+        Assert.Equal("Release 1.2.3.", fixture.Subject("v1.2.3"));
+    }
+
+    [Fact]
+    public void RestoresAnOverriddenVersionWhenValidationFails()
+    {
+        var manifest = fixture.Read("Directory.Build.props");
+        var options = fixture.Options(new Configuration { Validation = [["git", "no-such-command"]] }) with { Version = ReleaseVersion.Parse("1.3.0") };
+
+        Assert.Throws<ReleaseException>(() => new ReleaseEngine(options).Run(ReleaseMode.Release));
+
+        Assert.Equal(manifest, fixture.Read("Directory.Build.props"));
+        Assert.Empty(fixture.Git.Git.Status());
+    }
+
+    [Theory]
+    [InlineData("CHANGELOG.md")]
+    [InlineData("Directory.Build.props")]
+    public void StopsWhenValidationChangesAFile(string path)
+    {
+        var before = fixture.Read(path);
+        IReadOnlyList<string> append = OperatingSystem.IsWindows()
+            ? ["cmd", "/c", $"echo changed>> {path}"]
+            : ["sh", "-c", "echo changed >> \"$0\"", path];
+
+        var error = fixture.Fails(config: new Configuration { Validation = [append] });
+
+        Assert.Contains($"M {path}", error.Message, StringComparison.Ordinal);
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
+        if (path == "CHANGELOG.md")
+        {
+            Assert.Equal(before, fixture.Read(path));
+            Assert.Empty(fixture.Git.Git.Status());
+        }
+        else
+        {
+            // The release did not edit this file, so the change of validation stays for a person to look at.
+            Assert.EndsWith("changed", fixture.Read(path).TrimEnd(), StringComparison.Ordinal);
+            Assert.Equal([$" M {path}"], fixture.Git.Git.Status());
+        }
+    }
+
+    [Fact]
+    public void StopsWhenValidationRevertsAnEdit()
+    {
+        var error = fixture.Fails(config: new Configuration { Validation = [["git", "checkout", "--", "CHANGELOG.md"]] });
+
+        Assert.Contains("M CHANGELOG.md", error.Message, StringComparison.Ordinal);
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
+    }
+
+    [Fact]
+    public void RestoresFilesOfPrepareHooksAndLeavesNewFiles()
+    {
+        var manifest = fixture.Read("Directory.Build.props");
+        var hooks = new LifecycleHooks().After(ReleaseStep.Prepare, _ =>
+        {
+            fixture.Write("Directory.Build.props", manifest + "<!-- hook -->\n");
+            fixture.Write("HOOK.md", "Hook.\n");
+        });
+
+        fixture.Fails(config: new Configuration { Validation = [["git", "no-such-command"]] }, hooks: hooks);
+
+        Assert.Equal(manifest, fixture.Read("Directory.Build.props"));
+        Assert.Equal(["?? HOOK.md"], fixture.Git.Git.Status());
+        Assert.Contains(fixture.Progress, line => line.Contains("?? HOOK.md", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(ReleaseStep.Prepare)]
+    [InlineData(ReleaseStep.Validate)]
+    [InlineData(ReleaseStep.Commit)]
+    public void RestoresTheFilesWhenAHookFailsBeforeTheReleaseCommit(ReleaseStep step)
+    {
+        var hooks = new LifecycleHooks();
+        _ = step == ReleaseStep.Prepare
+            ? hooks.After(step, _ => throw new ReleaseException("Stopped."))
+            : hooks.Before(step, _ => throw new ReleaseException("Stopped."));
+
+        fixture.Fails(hooks: hooks);
+
+        Assert.Equal(ReleaseFixture.Changelog, fixture.Read("CHANGELOG.md"));
+        Assert.Empty(fixture.Git.Git.Status());
+    }
+
+    [Theory]
+    [InlineData(ReleaseStep.Validate)]
+    [InlineData(ReleaseStep.Commit)]
+    public void RefusesHooksThatChangeAnEditedFileAfterPrepare(ReleaseStep step)
+    {
+        var hooks = new LifecycleHooks().Before(step, _ => fixture.Write("CHANGELOG.md", "Hook.\n"));
+
+        var error = fixture.Fails(hooks: hooks);
+
+        Assert.Contains("changed files", error.Message, StringComparison.Ordinal);
+        Assert.Equal(ReleaseFixture.Changelog, fixture.Read("CHANGELOG.md"));
+    }
+
+    [Fact]
+    public void StopsWhenValidationRemovesANewFileOfAHook()
+    {
+        var hooks = new LifecycleHooks().After(ReleaseStep.Prepare, _ => fixture.Write("HOOK.md", "Hook.\n"));
+
+        var error = fixture.Fails(config: new Configuration { Validation = [["git", "clean", "--quiet", "--force"]] }, hooks: hooks);
+
+        Assert.Contains(" D HOOK.md", error.Message, StringComparison.Ordinal);
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
+        Assert.Empty(fixture.Git.Git.Status());
+    }
+
+    [Fact]
+    public void KeepsTheReleaseCommitWhenValidationFailsOnARerun()
+    {
+        fixture.Run(ReleaseMode.Prepare, new Configuration { Validation = [] });
+        var head = fixture.Git.Git.Commit("HEAD");
+
+        fixture.Fails(config: new Configuration { Validation = [["git", "no-such-command"]] });
+
+        Assert.Equal(head, fixture.Git.Git.Commit("HEAD"));
+        Assert.Equal(head, fixture.Git.Git.LocalTag("v1.2.3"));
+        Assert.Empty(fixture.Git.Git.Status());
+    }
+
+    [Fact]
+    public void ReportsTheValidationFailureWhenRestoringFails()
+    {
+        // The lock of the index makes Git refuse to restore.
+        var config = new Configuration { Validation = [["git", "config", "--file", ".git/index.lock", "a.b", "c"], ["git", "no-such-command"]] };
+
+        var error = fixture.Fails(config: config);
+
+        Assert.Contains("git no-such-command", error.Message, StringComparison.Ordinal);
+        Assert.Contains(fixture.Progress, line => line.StartsWith("Restoring the release files failed.", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ReleasesAnOverriddenVersion()
     {

@@ -1086,7 +1086,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     }
 
     // A new version is higher than every release tagged in the history of the branch, so an older line still releases from its own branch.
-    private void RequireNewer(string remote, string branch, ReleaseVersion released, string head)
+    // A channel prerelease, which names its version file, is compared with stable releases only, so a manual prerelease does not block it.
+    private void RequireNewer(string remote, string branch, ReleaseVersion released, string head, string? channelVersionFile = null)
     {
         // A shallow clone hides releases.
         git.RequireFullHistory();
@@ -1096,14 +1097,20 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             .Select(tag => tag.Key)
             .Concat(git.MergedTags(head))
             .Select(tag => (Tag: tag, Version: ReleaseVersion.TryParse(tag[1..])))
-            .Where(tag => tag.Version is not null && tag.Version > released)
+            .Where(tag => tag.Version is not null && tag.Version > released && (channelVersionFile is null || !tag.Version.IsPrerelease))
             .OrderByDescending(tag => tag.Version)
             .FirstOrDefault();
         if (tagged.Version is not null)
         {
-            throw new ReleaseException($"The version {released} must be higher than {tagged.Version}, which {tagged.Tag} released in the history of {branch}. Release a higher version, or release an older line from a maintenance branch.");
+            throw new ReleaseException($"The version {released} must be higher than {tagged.Version}, which {tagged.Tag} released in the history of {branch}. {Advice(tagged.Tag, channelVersionFile)}");
         }
     }
+
+    private string Advice(string tag, string? channelVersionFile) => channelVersionFile is null
+        ? "Release a higher version, or release an older line from a maintenance branch."
+        : Config.Workflow == ReleaseWorkflow.Semantic
+            ? $"Build a commit that contains {tag}."
+            : $"Build a newer commit, or set {channelVersionFile} to a higher version.";
 
     // A channel release needs the configured channel, and its version comes from the channel, never from an option.
     private string? CheckChannel()
@@ -1225,11 +1232,6 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             return new(branch, false, reused, source, tag.Commit, Previous(channelTags.Select(tag => tag.Tag), reused, source));
         }
 
-        if (tags.ContainsKey($"v{stable}") || git.LocalTag($"v{stable}") is not null)
-        {
-            throw new ReleaseException($"v{stable} is already released, and its prereleases would sort before it. Set {versionFile.RelativePath} to the next version.");
-        }
-
         // The highest channel version must be the newest build, so a late run of an older commit does not take a higher one.
         if (newest.Count > 0 && parents.GetValueOrDefault(newest[0].Commit) is { } built && !git.IsAncestor(built, source))
         {
@@ -1237,6 +1239,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         var created = PrereleaseChannel.Version(stable, channel, line.Count == 0 ? 1 : line[0].Number + 1);
+
+        // The source may be an older commit than the tip, so the build is compared with everything released on the branch.
+        RequireNewer(remote, branch, created, remoteTip, versionFile.RelativePath);
         if (git.LocalTag($"v{created}") is not null)
         {
             throw new ReleaseException($"The local tag v{created} is not on {remote}. Delete it with git tag -d v{created}.");

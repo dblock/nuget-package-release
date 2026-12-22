@@ -136,6 +136,8 @@ Then release with the channel name as the version: `--release-version next`, or 
 { "channels": { "next": { "destinations": ["github", "nuget"], "keep": 10 } } }
 ```
 
+A build must be higher than every stable release tagged in the history of the branch, so after `1.2.0` is released there, a numeric workflow needs a higher version in the version file. A build of an older commit is compared with the releases up to the tip of the branch. Stable tags of other branches do not count. A detached commit that several listed branches have is compared with the first of them, the default branch first, so give a maintenance branch a commit of its own.
+
 A channel with `github` needs `github` in the top-level `destinations`. Without `github`, release assets are built and checked but attached nowhere.
 
 ### Release a Build After CI

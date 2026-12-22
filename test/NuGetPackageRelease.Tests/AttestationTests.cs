@@ -16,7 +16,7 @@ public sealed class AttestationTests : IDisposable
     [Fact]
     public void RecordsTheAttestationOfThePublishedFiles()
     {
-        fixture.Commit("npr.json", """{ "validation": [], "assets-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["Widget/Widget.cs"] }""");
+        fixture.Commit("npr.json", """{ "validation": [], "package-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["Widget/Widget.cs"] }""");
         var prepared = fixture.Cli("release", "--phase", "prepare", "--artifact-directory", ArtifactDirectory);
         Assert.True(prepared.Code == 0, prepared.Error);
 
@@ -65,7 +65,7 @@ public sealed class AttestationTests : IDisposable
     [Fact]
     public void VerifiesTheAttestationOfEveryReleasedFile()
     {
-        fixture.Commit("npr.json", """{ "validation": [], "github-repository": "example/widget", "assets-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["Widget/Widget.cs"] }""");
+        fixture.Commit("npr.json", """{ "validation": [], "github-repository": "example/widget", "package-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["Widget/Widget.cs"] }""");
         Assert.Equal(0, fixture.Cli("release", "--artifact-directory", ArtifactDirectory).Code);
         fixture.GhAttestationVerify = Recorder();
 

@@ -9,7 +9,7 @@ public sealed class FloatingTagsTests : IDisposable
 {
     private const string Stable = "1-2-stable";
 
-    private static readonly NprConfig Both = new() { Validation = [], FloatingTags = [FloatingTag.Major, FloatingTag.Minor] };
+    private static readonly Configuration Both = new() { Validation = [], FloatingTags = [FloatingTag.Major, FloatingTag.Minor] };
 
     private readonly ReleaseFixture fixture = new();
 
@@ -108,7 +108,7 @@ public sealed class FloatingTagsTests : IDisposable
         var other = RemoteGit("commit-tree", "-m", "Elsewhere.", "HEAD^{tree}");
 
         // v1 moves after npr has read the release tag, as another release would move it, so the lease fails the push.
-        var race = new ReleaseHooks().Before(ReleaseStep.FloatingTags, _ => AddPushHook($"#!/bin/sh\ngit --git-dir '{fixture.Git.Remote.Replace('\\', '/')}' update-ref refs/tags/v1 {other}\n"));
+        var race = new LifecycleHooks().Before(ReleaseStep.FloatingTags, _ => AddPushHook($"#!/bin/sh\ngit --git-dir '{fixture.Git.Remote.Replace('\\', '/')}' update-ref refs/tags/v1 {other}\n"));
 
         var error = fixture.Fails(config: Both, hooks: race);
 
@@ -148,7 +148,7 @@ public sealed class FloatingTagsTests : IDisposable
     {
         fixture.GitHub.AddRuleset("Frozen", "tag", ["refs/tags/v1"], "update");
 
-        Assert.Contains("No ruleset of example/widget blocks pushing master or creating v1.2.3.", Preflight(new NprConfig { Validation = [] }).Checks);
+        Assert.Contains("No ruleset of example/widget blocks pushing master or creating v1.2.3.", Preflight(new Configuration { Validation = [] }).Checks);
     }
 
     [Fact]
@@ -219,7 +219,7 @@ public sealed class FloatingTagsTests : IDisposable
     public void RejectsOtherValues(string value) =>
         Assert.Equal(
             "npr.json setting \"floating-tags\" must be a nonempty list of distinct \"major\" and \"minor\".",
-            Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{"floating-tags": {{value}}}""")).Message);
+            Assert.Throws<ReleaseException>(() => Configuration.Parse($$"""{"floating-tags": {{value}}}""")).Message);
 
     public void Dispose() => fixture.Dispose();
 
@@ -231,10 +231,10 @@ public sealed class FloatingTagsTests : IDisposable
         return [.. json.RootElement.GetProperty("floating-tags").EnumerateArray().Select(tag => tag.GetString())];
     }
 
-    private PreflightResult Preflight(NprConfig config)
+    private PreflightResult Preflight(Configuration config)
     {
         var options = fixture.Options(config);
-        return new ReleaseEngine(options with { Rulesets = options.GitHub }).Preflight();
+        return new ReleaseEngine(options with { Rulesets = options.Host }).Preflight();
     }
 
     private void AddPushHook(string script)

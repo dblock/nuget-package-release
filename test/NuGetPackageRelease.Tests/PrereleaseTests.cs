@@ -99,7 +99,7 @@ public sealed class PrereleaseTests : IDisposable
     {
         UsePrerelease();
 
-        var error = fixture.Fails(ReleaseMode.Prepare, new NprConfig { Workflow = ReleaseWorkflow.Semantic, Validation = [] });
+        var error = fixture.Fails(ReleaseMode.Prepare, new Configuration { Workflow = ReleaseWorkflow.Semantic, Validation = [] });
 
         Assert.Equal("The semantic workflow releases only stable versions, not 1.2.3-rc.1. Set a stable version in Directory.Build.props, or release prereleases with the numeric workflow.", error.Message);
     }
@@ -107,7 +107,7 @@ public sealed class PrereleaseTests : IDisposable
     [Fact]
     public void RejectsAGivenPrereleaseInTheSemanticWorkflow()
     {
-        var options = fixture.Options(new NprConfig { Workflow = ReleaseWorkflow.Semantic, Validation = [] }) with { Version = ReleaseVersion.Parse("1.3.0-rc.1") };
+        var options = fixture.Options(new Configuration { Workflow = ReleaseWorkflow.Semantic, Validation = [] }) with { Version = ReleaseVersion.Parse("1.3.0-rc.1") };
 
         var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options).Run(ReleaseMode.Prepare));
 
@@ -116,11 +116,11 @@ public sealed class PrereleaseTests : IDisposable
 
     [Fact]
     public void RejectsAPrereleaseNextVersionInTheSemanticWorkflow() =>
-        Assert.Equal("npr.json sets \"next-version\" to the prerelease 1.3.0-rc.1, and a semantic workflow releases only stable versions.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "workflow": "semantic", "next-version": "1.3.0-rc.1" }""")).Message);
+        Assert.Equal("npr.json sets \"next-version\" to the prerelease 1.3.0-rc.1, and a semantic workflow releases only stable versions.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "workflow": "semantic", "next-version": "1.3.0-rc.1" }""")).Message);
 
     [Fact]
     public void AcceptsAPrereleaseNextVersion() =>
-        Assert.Equal("1.3.0-rc.1", NprConfig.Parse("""{ "next-version": "1.3.0-rc.1" }""").NextVersion.ToString());
+        Assert.Equal("1.3.0-rc.1", Configuration.Parse("""{ "next-version": "1.3.0-rc.1" }""").NextVersion.ToString());
 
     [Fact]
     public void ReleasesAPrereleaseInAKeepAChangelog()

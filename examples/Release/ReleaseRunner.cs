@@ -9,7 +9,7 @@ public static class ReleaseRunner
 {
     public static int Run(string[] args, TextWriter output, TextWriter error, Action<string> notify, NprHost? host = null)
     {
-        var hooks = new ReleaseHooks().WithVersionPins().WithPackageAudit().WithNotices(notify);
+        var hooks = new LifecycleHooks().WithVersionPins().WithPackageAudit().WithNotices(notify);
         return NprCli.Run(args, output, error, (host ?? new NprHost()) with { Hooks = hooks });
     }
 }

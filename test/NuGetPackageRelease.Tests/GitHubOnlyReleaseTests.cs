@@ -5,7 +5,7 @@ namespace NuGetPackageRelease.Tests;
 
 public sealed class GitHubOnlyReleaseTests : IDisposable
 {
-    private static readonly NprConfig GitHubOnly = new() { Destinations = [Destination.GitHub], Validation = [] };
+    private static readonly Configuration GitHubOnly = new() { Destinations = [Destination.GitHub], Validation = [] };
 
     private readonly ReleaseFixture fixture = new();
 
@@ -39,8 +39,8 @@ public sealed class GitHubOnlyReleaseTests : IDisposable
     {
         var head = fixture.Git.Run("rev-parse", "HEAD");
 
-        var release = Assert.Throws<ReleaseException>(() => new ReleaseEngine(fixture.Options(GitHubOnly) with { GitHub = null }).Run(ReleaseMode.Release));
-        var preflight = Assert.Throws<ReleaseException>(() => new ReleaseEngine(fixture.Options(GitHubOnly) with { GitHub = null }).Preflight());
+        var release = Assert.Throws<ReleaseException>(() => new ReleaseEngine(fixture.Options(GitHubOnly) with { Host = null }).Run(ReleaseMode.Release));
+        var preflight = Assert.Throws<ReleaseException>(() => new ReleaseEngine(fixture.Options(GitHubOnly) with { Host = null }).Preflight());
 
         Assert.Contains("the release needs a GitHub Release", release.Message, StringComparison.Ordinal);
         Assert.Contains("the release needs a GitHub Release", preflight.Message, StringComparison.Ordinal);
@@ -81,7 +81,7 @@ public sealed class GitHubOnlyReleaseTests : IDisposable
     [Fact]
     public void KeepsTheAttachedPackagesOnARerun()
     {
-        var hooks = new ReleaseHooks().After(ReleaseStep.Host, _ => throw new ReleaseException("Stopped."));
+        var hooks = new LifecycleHooks().After(ReleaseStep.Host, _ => throw new ReleaseException("Stopped."));
         fixture.Fails(config: GitHubOnly, hooks: hooks);
         var attached = fixture.GitHub.Releases["v1.2.3"].Assets.ToDictionary(asset => asset.Key, asset => asset.Value.Id);
 
@@ -93,7 +93,7 @@ public sealed class GitHubOnlyReleaseTests : IDisposable
     [Fact]
     public void NeverReplacesAnAttachedPackageWithOtherContents()
     {
-        var hooks = new ReleaseHooks().After(ReleaseStep.Host, _ => throw new ReleaseException("Stopped."));
+        var hooks = new LifecycleHooks().After(ReleaseStep.Host, _ => throw new ReleaseException("Stopped."));
         fixture.Fails(config: GitHubOnly, hooks: hooks);
         var assets = fixture.GitHub.Releases["v1.2.3"].Assets;
         var name = assets.Keys.Single(key => key.EndsWith(".nupkg", StringComparison.Ordinal));

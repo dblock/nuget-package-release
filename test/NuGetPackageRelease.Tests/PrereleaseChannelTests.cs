@@ -7,9 +7,9 @@ namespace NuGetPackageRelease.Tests;
 /// </summary>
 public sealed class PrereleaseChannelTests : IDisposable
 {
-    private static readonly NprConfig Channel = new() { Validation = [], Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() } };
+    private static readonly Configuration Channel = new() { Validation = [], Channels = new Dictionary<string, Channel> { ["next"] = new() } };
 
-    private static readonly NprConfig NuGetChannel = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
+    private static readonly Configuration NuGetChannel = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
 
     private readonly ReleaseFixture fixture = new();
 
@@ -67,49 +67,49 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void ReadsTheChannels()
     {
-        Assert.Equal(["next", "nightly"], NprConfig.Parse("""{ "channels": { "next": {}, "nightly": {} } }""").Channels.Keys);
-        Assert.Empty(NprConfig.Parse("{}").Channels);
-        Assert.Equal("npr.json setting \"channels\" has the channel \"Next\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not major, minor, patch.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "Next": {} } }""")).Message);
-        Assert.Equal("npr.json setting \"channels\" has the channel \"patch\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not major, minor, patch.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "patch": {} } }""")).Message);
-        Assert.Equal("npr.json setting \"channels\" has the channel \"next\" more than once.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {}, "next": {} } }""")).Message);
-        Assert.Equal("npr.json setting \"channels\" must be an object of channels, such as {\"next\": {}}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": ["next"] }""")).Message);
-        Assert.Equal("npr.json setting \"channels\" channel \"next\" must be an object, such as {}.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": true } }""")).Message);
-        Assert.Equal("npr.json setting \"channels\" channel \"next\" has an unknown setting \"latest\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "latest": true } } }""")).Message);
-        Assert.Equal("npr.json sets the channel \"next\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": {} }, "destinations": ["nuget"] }""")).Message);
+        Assert.Equal(["next", "nightly"], Configuration.Parse("""{ "channels": { "next": {}, "nightly": {} } }""").Channels.Keys);
+        Assert.Empty(Configuration.Parse("{}").Channels);
+        Assert.Equal("npr.json setting \"channels\" has the channel \"Next\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not major, minor, patch.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "Next": {} } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" has the channel \"patch\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not major, minor, patch.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "patch": {} } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" has the channel \"next\" more than once.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "next": {}, "next": {} } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" must be an object of channels, such as {\"next\": {}}.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": ["next"] }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" must be an object, such as {}.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "next": true } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" has an unknown setting \"latest\".", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "next": { "latest": true } } }""")).Message);
+        Assert.Equal("npr.json sets the channel \"next\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "next": {} }, "destinations": ["nuget"] }""")).Message);
     }
 
     [Fact]
     public void ReadsTheDestinations()
     {
-        Assert.Equal([Destination.GitHub], NprConfig.Parse("""{ "channels": { "next": {} } }""").Channels["next"].Destinations);
-        Assert.Equal([Destination.GitHub, Destination.NuGet], NprConfig.Parse("""{ "channels": { "next": { "destinations": ["github", "nuget"] } } }""").Channels["next"].Destinations);
-        Assert.Equal([Destination.NuGet], NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] } }, "destinations": ["nuget"] }""").Channels["next"].Destinations);
-        Assert.Equal("npr.json sets the channel \"nightly\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"] }, "nightly": { "destinations": ["nuget", "github"] } }, "destinations": ["nuget"] }""")).Message);
+        Assert.Equal([Destination.GitHub], Configuration.Parse("""{ "channels": { "next": {} } }""").Channels["next"].Destinations);
+        Assert.Equal([Destination.GitHub, Destination.NuGet], Configuration.Parse("""{ "channels": { "next": { "destinations": ["github", "nuget"] } } }""").Channels["next"].Destinations);
+        Assert.Equal([Destination.NuGet], Configuration.Parse("""{ "channels": { "next": { "destinations": ["nuget"] } }, "destinations": ["nuget"] }""").Channels["next"].Destinations);
+        Assert.Equal("npr.json sets the channel \"nightly\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "next": { "destinations": ["nuget"] }, "nightly": { "destinations": ["nuget", "github"] } }, "destinations": ["nuget"] }""")).Message);
         foreach (var invalid in new[] { "[]", "\"github\"", "[\"npm\"]", "[1]" })
         {
-            Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" must list one or more of \"nuget\" and \"github\", such as [\"github\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{ "channels": { "next": { "destinations": {{invalid}} } } }""")).Message);
+            Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" must list one or more of \"nuget\" and \"github\", such as [\"github\"].", Assert.Throws<ReleaseException>(() => Configuration.Parse($$"""{ "channels": { "next": { "destinations": {{invalid}} } } }""")).Message);
         }
 
-        Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" lists \"nuget\" more than once.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget", "nuget"] } } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" lists \"nuget\" more than once.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "next": { "destinations": ["nuget", "nuget"] } } }""")).Message);
     }
 
     [Fact]
     public void ReadsTheRetention()
     {
-        Assert.Null(NprConfig.Parse("""{ "channels": { "next": {} } }""").Channels["next"].Keep);
-        Assert.Equal(10, NprConfig.Parse("""{ "channels": { "next": { "keep": 10 } } }""").Channels["next"].Keep);
+        Assert.Null(Configuration.Parse("""{ "channels": { "next": {} } }""").Channels["next"].Keep);
+        Assert.Equal(10, Configuration.Parse("""{ "channels": { "next": { "keep": 10 } } }""").Channels["next"].Keep);
         foreach (var invalid in new[] { "0", "1001", "1.5", "\"10\"" })
         {
-            Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"keep\" must be a whole number from 1 to 1000.", Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{ "channels": { "next": { "keep": {{invalid}} } } }""")).Message);
+            Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"keep\" must be a whole number from 1 to 1000.", Assert.Throws<ReleaseException>(() => Configuration.Parse($$"""{ "channels": { "next": { "keep": {{invalid}} } } }""")).Message);
         }
 
-        Assert.Equal("npr.json setting \"channels\" channel \"next\" sets \"keep\", which deletes GitHub prereleases, so its \"destinations\" must include \"github\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{ "channels": { "next": { "destinations": ["nuget"], "keep": 2 } } }""")).Message);
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" sets \"keep\", which deletes GitHub prereleases, so its \"destinations\" must include \"github\".", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{ "channels": { "next": { "destinations": ["nuget"], "keep": 2 } } }""")).Message);
     }
 
     [Fact]
     public void KeepsTheNewestPrereleasesOfTheChannel()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 2 } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Keep = 2 } } };
         var head = fixture.Git.Git.Commit("HEAD")!;
 
         // Releases that are not builds of this channel stay.
@@ -120,7 +120,7 @@ public sealed class PrereleaseChannelTests : IDisposable
                 Tag(tag, head);
             }
 
-            fixture.GitHub.Releases[tag] = new SimulatedGitHub.Release(1000 + fixture.GitHub.Releases.Count, tag, tag, string.Empty, true) { Prerelease = prerelease, Draft = draft };
+            fixture.GitHub.Releases[tag] = new SimulatedReleaseHost.Release(1000 + fixture.GitHub.Releases.Count, tag, tag, string.Empty, true) { Prerelease = prerelease, Draft = draft };
         }
 
         for (var build = 1; build <= 4; build++)
@@ -143,7 +143,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void PrunesAgainAfterAFailure()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Keep = 1 } } };
         var first = fixture.Git.Git.Commit("HEAD")!;
         Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
 
@@ -152,7 +152,7 @@ public sealed class PrereleaseChannelTests : IDisposable
         fixture.Git.Run("checkout", "--quiet", "master");
         fixture.Commit("A.md", "A.\n");
         var failures = new List<Exception>();
-        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options(config) with { Hooks = new ReleaseHooks().OnFailure(failures.Add) }).Run(ReleaseMode.Release));
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options(config) with { Hooks = new LifecycleHooks().OnFailure(failures.Add) }).Run(ReleaseMode.Release));
         Assert.StartsWith("The release of v1.2.3-next.2 succeeded, but pruning the older builds of the next channel failed. The next build prunes again.", error.Message, StringComparison.Ordinal);
         Assert.Empty(failures);
         Assert.True(fixture.GitHub.Releases["v1.2.3-next.2"].Prerelease);
@@ -176,7 +176,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void SkipsTheRetentionWithoutAGitHubRelease()
     {
-        var config = Channel with { Destinations = [Destination.NuGet], Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.NuGet], Keep = 1 } } };
+        var config = Channel with { Destinations = [Destination.NuGet], Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.NuGet], Keep = 1 } } };
 
         Run(config: config);
 
@@ -187,7 +187,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     public void PrunesATagWithoutARelease()
     {
         // A tag whose release is gone, such as after its deletion failed halfway, goes too.
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Keep = 1 } } };
         Tag("v1.2.3-next.1", fixture.Git.Git.Commit("HEAD")!);
         fixture.Commit("A.md", "A.\n");
 
@@ -199,7 +199,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void KeepsTheTagsOfBuildsOnNuGetOrg()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet], Keep = 1 } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet], Keep = 1 } } };
         Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
         fixture.Git.Run("checkout", "--quiet", "master");
         fixture.Commit("A.md", "A.\n");
@@ -214,12 +214,12 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void LooksOnlyAtTheHighestOlderBuildsOfAChannelOnNuGetOrg()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet], Keep = 1 } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet], Keep = 1 } } };
         var head = fixture.Git.Git.Commit("HEAD")!;
         for (var build = 1; build <= 22; build++)
         {
             Tag($"v1.2.3-next.{build}", head);
-            fixture.GitHub.Releases[$"v1.2.3-next.{build}"] = new SimulatedGitHub.Release(1000 + build, $"v1.2.3-next.{build}", string.Empty, string.Empty, true) { Prerelease = true };
+            fixture.GitHub.Releases[$"v1.2.3-next.{build}"] = new SimulatedReleaseHost.Release(1000 + build, $"v1.2.3-next.{build}", string.Empty, string.Empty, true) { Prerelease = true };
         }
 
         fixture.Commit("A.md", "A.\n");
@@ -234,7 +234,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void PrunesAtMostTwentyBuildsAtATime()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Keep = 1 } } };
         var head = fixture.Git.Git.Commit("HEAD")!;
         for (var build = 1; build <= 22; build++)
         {
@@ -254,18 +254,18 @@ public sealed class PrereleaseChannelTests : IDisposable
     public void ChecksTheTagDeletionRulesOfTheRetention()
     {
         fixture.GitHub.AddRuleset("Keep tags", "tag", ["refs/tags/v*"], "deletion");
-        var options = Options(Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Keep = 1 } } });
+        var options = Options(Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Keep = 1 } } });
 
-        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options with { Rulesets = options.GitHub }).Preflight());
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options with { Rulesets = options.Host }).Preflight());
 
         Assert.Contains("The ruleset \"Keep tags\" of the tag v1.2.3-next.1 restricts deletion.", error.Message, StringComparison.Ordinal);
-        Assert.Equal("v1.2.3-next.1", new ReleaseEngine(Options() with { Rulesets = options.GitHub }).Preflight().Tag);
+        Assert.Equal("v1.2.3-next.1", new ReleaseEngine(Options() with { Rulesets = options.Host }).Preflight().Tag);
     }
 
     [Fact]
     public void PublishesToNuGetOrg()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
 
         var result = Run(config: config);
 
@@ -280,7 +280,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void PublishesOnlyToNuGetOrg()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.NuGet] } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.NuGet] } } };
 
         var result = Run(config: config);
 
@@ -295,7 +295,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     public void PushesTheTagBeforePublishingToNuGetOrg()
     {
         var steps = new List<string>();
-        var hooks = new ReleaseHooks()
+        var hooks = new LifecycleHooks()
             .Before(ReleaseStep.Push, _ => steps.Add("push"))
             .After(ReleaseStep.Push, _ => steps.Add($"pushed {fixture.Feed.Packages.Count}"))
             .Before(ReleaseStep.Publish, _ => steps.Add($"publish {fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1") is not null}"))
@@ -310,7 +310,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     public void ReconcilesARerunAfterPublishingToNuGetOrgFailed()
     {
         var source = fixture.Git.Git.Commit("HEAD")!;
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Publish, _ => throw new InvalidOperationException("nuget.org is down."));
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Publish, _ => throw new InvalidOperationException("nuget.org is down."));
         Assert.Throws<InvalidOperationException>(() => new ReleaseEngine(Options(NuGetChannel) with { Hooks = hooks }).Run(ReleaseMode.Release));
         var tagged = fixture.Git.Git.RemoteTag("origin", "v1.2.3-next.1");
         Assert.NotNull(tagged);
@@ -368,7 +368,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void ChecksTheCredentialsOfAChannelThatPublishesToNuGetOrg()
     {
-        var config = Channel with { Channels = new Dictionary<string, ChannelSettings> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
+        var config = Channel with { Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } };
 
         var result = new ReleaseEngine(Options(config) with { CredentialsCheck = () => "Checked the credentials." }).Preflight();
 
@@ -485,7 +485,7 @@ public sealed class PrereleaseChannelTests : IDisposable
         fixture.GitHub.PullRequestNotes = string.Empty;
         var options = Options();
 
-        new ReleaseEngine(options with { ReleaseNotes = new GitHubReleaseNotes(options.GitHub!, requirePullRequests: false) }).Run(ReleaseMode.Release);
+        new ReleaseEngine(options with { ReleaseNotes = new GitHubReleaseNotes(options.Host!, requirePullRequests: false) }).Run(ReleaseMode.Release);
 
         var request = Assert.Single(fixture.GitHub.GeneratedNotesRequests);
         Assert.Equal("v1.2.3-next.3", request["tag_name"]!.GetValue<string>());
@@ -502,7 +502,7 @@ public sealed class PrereleaseChannelTests : IDisposable
         Tag("v1.2.2-next.7", head);
         var options = Options();
 
-        new ReleaseEngine(options with { ReleaseNotes = new GitHubReleaseNotes(options.GitHub!, requirePullRequests: false) }).Run(ReleaseMode.Release);
+        new ReleaseEngine(options with { ReleaseNotes = new GitHubReleaseNotes(options.Host!, requirePullRequests: false) }).Run(ReleaseMode.Release);
 
         Assert.Equal("v1.2.2", Assert.Single(fixture.GitHub.GeneratedNotesRequests)["previous_tag_name"]!.GetValue<string>());
     }
@@ -521,8 +521,8 @@ public sealed class PrereleaseChannelTests : IDisposable
         fixture.Commit("README.md", "Version 1.2.3.\nInstall 1.2.2.\n");
         var config = Channel with
         {
-            VersionReferences = [VersionReference.Parse(JsonDocument.Parse("""{ "file": "README.md", "pattern": "Version (\\S+)\\." }""").RootElement, "test")],
-            ReleaseReferences = [VersionReference.Parse(JsonDocument.Parse("""{ "file": "README.md", "pattern": "Install (\\S+)\\." }""").RootElement, "test")],
+            VersionReferences = [Reference.Parse(JsonDocument.Parse("""{ "file": "README.md", "pattern": "Version (\\S+)\\." }""").RootElement, "test")],
+            ReleaseReferences = [Reference.Parse(JsonDocument.Parse("""{ "file": "README.md", "pattern": "Install (\\S+)\\." }""").RootElement, "test")],
         };
 
         Run(config: config);
@@ -580,8 +580,8 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void RefusesAProjectWithoutTheChannel()
     {
-        Assert.Equal("npr.json declares no channels, so npr releases no next prereleases. Add \"channels\": {\"next\": {}} to opt in.", Fails(new NprConfig { Validation = [] }).Message);
-        Assert.Equal("npr.json declares no channel next. The declared channels are beta, nightly.", Fails(Channel with { Channels = new Dictionary<string, ChannelSettings> { ["nightly"] = new(), ["beta"] = new() } }).Message);
+        Assert.Equal("npr.json declares no channels, so npr releases no next prereleases. Add \"channels\": {\"next\": {}} to opt in.", Fails(new Configuration { Validation = [] }).Message);
+        Assert.Equal("npr.json declares no channel next. The declared channels are beta, nightly.", Fails(Channel with { Channels = new Dictionary<string, Channel> { ["nightly"] = new(), ["beta"] = new() } }).Message);
         Assert.Equal("A next prerelease chooses its own version, so it takes no release version.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Version = ReleaseVersion.Parse("1.2.3") }).Run(ReleaseMode.Release)).Message);
     }
 
@@ -620,7 +620,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     [Fact]
     public void FailsWhenAnotherRunTookTheTag()
     {
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Push, _ => Tag("v1.2.3-next.1", fixture.Git.Git.Commit("refs/heads/master")!));
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Push, _ => Tag("v1.2.3-next.1", fixture.Git.Git.Commit("refs/heads/master")!));
 
         var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Hooks = hooks }).Run(ReleaseMode.Release));
 
@@ -813,7 +813,7 @@ public sealed class PrereleaseChannelTests : IDisposable
         var head = fixture.Git.Git.Commit("HEAD");
 
         var options = Options();
-        var result = new ReleaseEngine(options with { Rulesets = options.GitHub, CredentialsCheck = () => throw new InvalidOperationException("A channel checks no credentials.") }).Preflight();
+        var result = new ReleaseEngine(options with { Rulesets = options.Host, CredentialsCheck = () => throw new InvalidOperationException("A channel checks no credentials.") }).Preflight();
 
         Assert.Equal("v1.2.3-next.3", result.Tag);
         Assert.Equal(
@@ -930,7 +930,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     {
         var log = Path.Combine(fixture.Git.Temporary, "callback.txt");
         string? branch = "unknown";
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Prepare, _ => branch = fixture.Git.Git.CurrentBranch());
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Prepare, _ => branch = fixture.Git.Git.CurrentBranch());
         var config = Channel with { SuccessCommand = ["git", "-c", $"alias.record=!f() {{ echo \"$NPR_CHANNEL $NPR_RELEASE_VERSION\" > '{log.Replace('\\', '/')}'; }}; f", "record"] };
 
         new ReleaseEngine(Options(config) with { Hooks = hooks }).Run(ReleaseMode.Release);
@@ -1015,11 +1015,11 @@ public sealed class PrereleaseChannelTests : IDisposable
 
     public void Dispose() => fixture.Dispose();
 
-    private ReleaseOptions Options(NprConfig? config = null) => fixture.Options(config ?? Channel) with { PrereleaseChannel = "next" };
+    private ReleaseOptions Options(Configuration? config = null) => fixture.Options(config ?? Channel) with { PrereleaseChannel = "next" };
 
-    private ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, NprConfig? config = null) => new ReleaseEngine(Options(config)).Run(mode);
+    private ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, Configuration? config = null) => new ReleaseEngine(Options(config)).Run(mode);
 
-    private ReleaseException Fails(NprConfig? config = null) => Assert.Throws<ReleaseException>(() => Run(config: config));
+    private ReleaseException Fails(Configuration? config = null) => Assert.Throws<ReleaseException>(() => Run(config: config));
 
     // Creates a lightweight tag on the remote only, as another clone would.
     private void Tag(string tag, string commit) => fixture.Git.Run("push", "--quiet", "origin", $"{commit}:refs/tags/{tag}");

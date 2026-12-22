@@ -19,7 +19,7 @@ public enum ContainerAuth
 /// <summary>
 /// One entry of the <c>containers</c> of <c>npr.json</c>: a registry repository that gets the images of a release.
 /// </summary>
-public sealed record ContainerSettings
+public sealed record ContainerTarget
 {
     /// <summary>
     /// The registry host, such as <c>ghcr.io</c>.

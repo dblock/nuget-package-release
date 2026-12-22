@@ -53,7 +53,7 @@ public sealed class ContentAuditTests : IDisposable
 
         var error = Assert.Throws<ReleaseException>(() => ContentAudit.Verify(git.Git, Commit, [package], [], []));
 
-        Assert.Equal("Example.Widget.1.2.3.nupkg has files that are neither build output nor in Git at the release commit, nor downloaded. Commit them, or list generated files in \"content-audit-allow\" in npr.json:\nREADME.md\nbuild/Generated.props\ncontent/a b.txt\npackage/notes.txt", error.Message);
+        Assert.Equal("Example.Widget.1.2.3.nupkg has files that are neither build output nor in Git at the release commit, nor downloaded. Commit them, or list generated files in \"generated-files\" in npr.json:\nREADME.md\nbuild/Generated.props\ncontent/a b.txt\npackage/notes.txt", error.Message);
     }
 
     [Fact]
@@ -111,19 +111,19 @@ public sealed class ContentAuditTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"content-audit-allow": []}""", "npr.json setting \"content-audit-allow\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
-    [InlineData("""{"content-audit-allow": "build/*"}""", "npr.json setting \"content-audit-allow\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
-    [InlineData("""{"content-audit-allow": [1]}""", "npr.json setting \"content-audit-allow\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
-    [InlineData("""{"content-audit-allow": ["build//a"]}""", "npr.json setting \"content-audit-allow\" must be paths inside the package with forward slashes, without . or .. segments, not \"build//a\".")]
-    [InlineData("""{"content-audit-allow": [""]}""", "npr.json setting \"content-audit-allow\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
-    [InlineData("""{"content-audit-allow": ["/build/a.props"]}""", "npr.json setting \"content-audit-allow\" must be paths inside the package with forward slashes, without . or .. segments, not \"/build/a.props\".")]
-    [InlineData("""{"content-audit-allow": ["build/../a"]}""", "npr.json setting \"content-audit-allow\" must be paths inside the package with forward slashes, without . or .. segments, not \"build/../a\".")]
-    [InlineData("""{"content-audit-allow": ["build\\a"]}""", "npr.json setting \"content-audit-allow\" must be paths inside the package with forward slashes, without . or .. segments, not \"build\\a\".")]
-    [InlineData("""{"content-audit-allow": ["build/[a"]}""", "npr.json setting \"content-audit-allow\" \"build/[a\" has a [ without a matching ].")]
-    public void RejectsInvalidAllowances(string json, string message) => Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
+    [InlineData("""{"generated-files": []}""", "npr.json setting \"generated-files\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
+    [InlineData("""{"generated-files": "build/*"}""", "npr.json setting \"generated-files\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
+    [InlineData("""{"generated-files": [1]}""", "npr.json setting \"generated-files\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
+    [InlineData("""{"generated-files": ["build//a"]}""", "npr.json setting \"generated-files\" must be paths inside the package with forward slashes, without . or .. segments, not \"build//a\".")]
+    [InlineData("""{"generated-files": [""]}""", "npr.json setting \"generated-files\" must be a non-empty array of package paths or globs, such as [\"build/*.props\"].")]
+    [InlineData("""{"generated-files": ["/build/a.props"]}""", "npr.json setting \"generated-files\" must be paths inside the package with forward slashes, without . or .. segments, not \"/build/a.props\".")]
+    [InlineData("""{"generated-files": ["build/../a"]}""", "npr.json setting \"generated-files\" must be paths inside the package with forward slashes, without . or .. segments, not \"build/../a\".")]
+    [InlineData("""{"generated-files": ["build\\a"]}""", "npr.json setting \"generated-files\" must be paths inside the package with forward slashes, without . or .. segments, not \"build\\a\".")]
+    [InlineData("""{"generated-files": ["build/[a"]}""", "npr.json setting \"generated-files\" \"build/[a\" has a [ without a matching ].")]
+    public void RejectsInvalidAllowances(string json, string message) => Assert.Equal(message, Assert.Throws<ReleaseException>(() => Configuration.Parse(json)).Message);
 
     [Fact]
-    public void ParsesAllowances() => Assert.Equal(["build/*.props", "**/*.g.cs"], NprConfig.Parse("""{"content-audit-allow": ["build/*.props", "**/*.g.cs"]}""").ContentAuditAllow);
+    public void ParsesAllowances() => Assert.Equal(["build/*.props", "**/*.g.cs"], Configuration.Parse("""{"generated-files": ["build/*.props", "**/*.g.cs"]}""").GeneratedFiles);
 
     public void Dispose() => git.Dispose();
 
@@ -168,7 +168,7 @@ public sealed class ReleaseEngineContentAuditTests : IDisposable
     {
         var error = fixture.Fails(ReleaseMode.Prepare);
 
-        Assert.Equal("Example.Widget.1.2.3.nupkg has files that are neither build output nor in Git at the release commit, nor downloaded. Commit them, or list generated files in \"content-audit-allow\" in npr.json:\nbuild/Example.Widget.props", error.Message);
+        Assert.Equal("Example.Widget.1.2.3.nupkg has files that are neither build output nor in Git at the release commit, nor downloaded. Commit them, or list generated files in \"generated-files\" in npr.json:\nbuild/Example.Widget.props", error.Message);
         Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
     }
 
@@ -180,7 +180,7 @@ public sealed class ReleaseEngineContentAuditTests : IDisposable
         fixture.Commit("icon.png", "not really a picture\n");
         fixture.Commit("Widget/Example.Widget.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <PackageReadmeFile>README.md</PackageReadmeFile>\n    <PackageLicenseFile>LICENSE</PackageLicenseFile>\n    <PackageIcon>icon.png</PackageIcon>\n    <IncludeSymbols>true</IncludeSymbols>\n    <SymbolPackageFormat>snupkg</SymbolPackageFormat>\n  </PropertyGroup>\n  <ItemGroup>\n    <None Include=\"../README.md;../LICENSE;../icon.png\" Pack=\"true\" PackagePath=\"/\" />\n    <None Include=\"../out/Example.Widget.props\" Pack=\"true\" PackagePath=\"buildTransitive/\" />\n  </ItemGroup>\n</Project>\n");
 
-        var result = fixture.Run(ReleaseMode.Prepare, new NprConfig { Validation = [], ContentAuditAllow = ["buildTransitive/Example.Widget.props"] });
+        var result = fixture.Run(ReleaseMode.Prepare, new Configuration { Validation = [], GeneratedFiles = ["buildTransitive/Example.Widget.props"] });
 
         Assert.Contains(result.Packages, package => package.FileName.EndsWith(".snupkg", StringComparison.Ordinal));
     }
@@ -188,7 +188,7 @@ public sealed class ReleaseEngineContentAuditTests : IDisposable
     [Fact]
     public void ReleasesAnAllowedGeneratedFile()
     {
-        var result = fixture.Run(ReleaseMode.Prepare, new NprConfig { Validation = [], ContentAuditAllow = ["build/*.props"] });
+        var result = fixture.Run(ReleaseMode.Prepare, new Configuration { Validation = [], GeneratedFiles = ["build/*.props"] });
 
         Assert.Equal("v1.2.3", result.Tag);
     }

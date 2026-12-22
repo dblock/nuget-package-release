@@ -84,7 +84,7 @@ public sealed class ConventionalCommitsTests
 /// </summary>
 public sealed class SemanticReleaseTests : IDisposable
 {
-    private static readonly NprConfig Semantic = new() { Workflow = ReleaseWorkflow.Semantic, Validation = [] };
+    private static readonly Configuration Semantic = new() { Workflow = ReleaseWorkflow.Semantic, Validation = [] };
 
     private readonly ReleaseFixture fixture = new();
 
@@ -207,7 +207,7 @@ public sealed class SemanticReleaseTests : IDisposable
 
         var options = fixture.Options(Semantic);
 
-        Assert.Equal(ReleaseVersion.Parse("1.3.0"), new ReleaseEngine(options with { Rulesets = options.GitHub }).Preflight().Version);
+        Assert.Equal(ReleaseVersion.Parse("1.3.0"), new ReleaseEngine(options with { Rulesets = options.Host }).Preflight().Version);
     }
 
     public void Dispose() => fixture.Dispose();

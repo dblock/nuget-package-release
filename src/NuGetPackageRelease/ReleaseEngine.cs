@@ -8,7 +8,7 @@ public enum ReleaseStep
     /// <summary>
     /// Checks the branch, the work tree, the remote, the version, and the tag.
     /// </summary>
-    Guard,
+    Capture,
 
     /// <summary>
     /// Runs the validation commands.
@@ -28,7 +28,7 @@ public enum ReleaseStep
     /// <summary>
     /// Downloads files, packs once, verifies the packages in a consumer, and builds, keeps, and checks the release assets.
     /// </summary>
-    Pack,
+    Build,
 
     /// <summary>
     /// Creates the local tag and the recovery bundle.
@@ -51,7 +51,7 @@ public enum ReleaseStep
     Host,
 
     /// <summary>
-    /// Moves the floating tags, such as <c>v1</c> and <c>v1.2</c>, to the release commit. It runs only for a stable release with <see cref="NprConfig.FloatingTags"/>.
+    /// Moves the floating tags, such as <c>v1</c> and <c>v1.2</c>, to the release commit. It runs only for a stable release with <see cref="Configuration.FloatingTags"/>.
     /// </summary>
     FloatingTags,
 
@@ -156,7 +156,7 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
     public string? PrereleaseChannel { get; init; }
 
     /// <summary>
-    /// The floating tags that point at the release commit, such as <c>v1</c> and <c>v1.2</c>. It is empty without <see cref="NprConfig.FloatingTags"/>.
+    /// The floating tags that point at the release commit, such as <c>v1</c> and <c>v1.2</c>. It is empty without <see cref="Configuration.FloatingTags"/>.
     /// </summary>
     public IReadOnlyList<string> FloatingTags { get; init; } = [];
 }
@@ -184,17 +184,17 @@ public sealed record PreflightResult(ReleaseVersion Version, string Tag, string 
 /// <param name="Root">The repository root.</param>
 /// <param name="Version">The release version.</param>
 /// <param name="NextVersion">The next development version, or null when disabled.</param>
-/// <param name="Packages">The packed packages, once the pack step has run.</param>
+/// <param name="Packages">The packed packages, once the build step has run.</param>
 /// <param name="Completed">The steps that already ran.</param>
-public sealed record ReleaseStepContext(ReleaseStep Step, string Root, ReleaseVersion Version, ReleaseVersion? NextVersion, PackedPackages? Packages, IReadOnlyList<ReleaseStep> Completed);
+public sealed record ReleaseHookContext(ReleaseStep Step, string Root, ReleaseVersion Version, ReleaseVersion? NextVersion, PackedPackages? Packages, IReadOnlyList<ReleaseStep> Completed);
 
 /// <summary>
 /// Code that runs before or after release steps, in the order it was added.
 /// Only prepare and next hooks may change files, and the release commits their changes.
 /// </summary>
-public sealed class ReleaseHooks
+public sealed class LifecycleHooks
 {
-    private readonly List<(ReleaseStep Step, bool Before, Action<ReleaseStepContext> Hook)> hooks = [];
+    private readonly List<(ReleaseStep Step, bool Before, Action<ReleaseHookContext> Hook)> hooks = [];
     private readonly List<Action<ReleaseResult>> successes = [];
     private readonly List<Action<Exception>> failures = [];
 
@@ -204,7 +204,7 @@ public sealed class ReleaseHooks
     /// <param name="step">The step.</param>
     /// <param name="hook">The hook.</param>
     /// <returns>These hooks.</returns>
-    public ReleaseHooks Before(ReleaseStep step, Action<ReleaseStepContext> hook) => Add(step, before: true, hook);
+    public LifecycleHooks Before(ReleaseStep step, Action<ReleaseHookContext> hook) => Add(step, before: true, hook);
 
     /// <summary>
     /// Adds a hook that runs after a step.
@@ -212,14 +212,14 @@ public sealed class ReleaseHooks
     /// <param name="step">The step.</param>
     /// <param name="hook">The hook.</param>
     /// <returns>These hooks.</returns>
-    public ReleaseHooks After(ReleaseStep step, Action<ReleaseStepContext> hook) => Add(step, before: false, hook);
+    public LifecycleHooks After(ReleaseStep step, Action<ReleaseHookContext> hook) => Add(step, before: false, hook);
 
     /// <summary>
     /// Adds a hook that runs once after a whole release succeeds, and not after a prepare. When it throws, npr reports that the release succeeded but the hook failed, and fails.
     /// </summary>
     /// <param name="hook">The hook, which gets the result.</param>
     /// <returns>These hooks.</returns>
-    public ReleaseHooks OnSuccess(Action<ReleaseResult> hook)
+    public LifecycleHooks OnSuccess(Action<ReleaseResult> hook)
     {
         ArgumentNullException.ThrowIfNull(hook);
         successes.Add(hook);
@@ -231,7 +231,7 @@ public sealed class ReleaseHooks
     /// </summary>
     /// <param name="hook">The hook, which gets the error.</param>
     /// <returns>These hooks.</returns>
-    public ReleaseHooks OnFailure(Action<Exception> hook)
+    public LifecycleHooks OnFailure(Action<Exception> hook)
     {
         ArgumentNullException.ThrowIfNull(hook);
         failures.Add(hook);
@@ -242,10 +242,10 @@ public sealed class ReleaseHooks
 
     internal IReadOnlyList<Action<Exception>> Failures => failures;
 
-    internal IEnumerable<Action<ReleaseStepContext>> For(ReleaseStep step, bool before) =>
+    internal IEnumerable<Action<ReleaseHookContext>> For(ReleaseStep step, bool before) =>
         hooks.Where(hook => hook.Step == step && hook.Before == before).Select(hook => hook.Hook);
 
-    private ReleaseHooks Add(ReleaseStep step, bool before, Action<ReleaseStepContext> hook)
+    private LifecycleHooks Add(ReleaseStep step, bool before, Action<ReleaseHookContext> hook)
     {
         ArgumentNullException.ThrowIfNull(hook);
         hooks.Add((step, before, hook));
@@ -271,7 +271,7 @@ public sealed record ReleaseOptions
     /// <summary>
     /// The configuration.
     /// </summary>
-    public NprConfig Config { get; init; } = new();
+    public Configuration Config { get; init; } = new();
 
     /// <summary>
     /// Runs <c>git</c>, <c>dotnet</c>, and the validation commands.
@@ -300,9 +300,9 @@ public sealed record ReleaseOptions
     public string? PrereleaseChannel { get; init; }
 
     /// <summary>
-    /// The nuget.org client.
+    /// The nuget.org client, which publishes the packages.
     /// </summary>
-    public required NuGetClient NuGet { get; init; }
+    public required NuGetClient Publisher { get; init; }
 
     /// <summary>
     /// Returns the API key, called once and only when a package needs pushing.
@@ -325,9 +325,9 @@ public sealed record ReleaseOptions
     public ContainerPublisher? Containers { get; init; }
 
     /// <summary>
-    /// The GitHub client, or null to skip the GitHub Release.
+    /// The GitHub client that makes the GitHub Release, or null to skip it.
     /// </summary>
-    public GitHubClient? GitHub { get; init; }
+    public GitHubClient? Host { get; init; }
 
     /// <summary>
     /// The release artifact that the publish phase downloads again and compares with the kept files before it publishes, or null to skip the check.
@@ -382,11 +382,11 @@ public sealed record ReleaseOptions
     /// <summary>
     /// The hooks.
     /// </summary>
-    public ReleaseHooks Hooks { get; init; } = new();
+    public LifecycleHooks Hooks { get; init; } = new();
 }
 
 /// <summary>
-/// Runs a release: guard, validate, prepare, commit, pack, tag, publish, push, host, next, and verify.
+/// Runs a release: capture, validate, prepare, commit, build, tag, publish, push, host, next, and verify.
 /// </summary>
 /// <param name="options">The services and settings.</param>
 public sealed class ReleaseEngine(ReleaseOptions options)
@@ -402,9 +402,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     // A long history lists only the newest commits in the notes of a channel prerelease.
     private const int MaximumNoteCommits = 50;
 
-    private NprConfig Config => options.Config;
+    private Configuration Config => options.Config;
 
-    private NuGetVerifier Verifier => new(options.NuGet, options.Sleep, options.Progress);
+    private NuGetVerifier Verifier => new(options.Publisher, options.Sleep, options.Progress);
 
     /// <summary>
     /// Runs the release.
@@ -525,13 +525,13 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         next = null;
         CheckReleaseNotes();
         CheckContainers();
-        if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && ReleasesContainers && options.GitHub is null)
+        if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && ReleasesContainers && options.Host is null)
         {
             throw new ReleaseException(ContainersNeedGitHub);
         }
 
         // Without nuget.org, the GitHub Release is where the packages go.
-        if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && !Config.Destinations.Contains(Destination.NuGet) && options.GitHub is null)
+        if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && !Config.Destinations.Contains(Destination.NuGet) && options.Host is null)
         {
             throw new ReleaseException(GitHubOnlyNeedsGitHub);
         }
@@ -600,7 +600,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             options.Progress($"Reusing the release commit {commit} of {tag}.");
         }
 
-        Step(ReleaseStep.Pack, () =>
+        Step(ReleaseStep.Build, () =>
         {
             // Downloads come first, so the packages and the assets can include the files.
             if (Config.Download.Count > 0)
@@ -610,7 +610,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             }
 
             packages = new Packer(options.Runner).Pack(root, Config.Pack, version, Path.Combine(artifacts, "packages"));
-            ContentAudit.Verify(git, commit!, packages.Packages, Config.ContentAuditAllow, Config.Download.Select(entry => entry.Into));
+            ContentAudit.Verify(git, commit!, packages.Packages, Config.GeneratedFiles, Config.Download.Select(entry => entry.Into));
             var report = new PackageConsumer(options.Runner).Verify(packages, options.ConsumerSources, Path.Combine(artifacts, "consumer"));
             options.Progress($"Packed {string.Join(", ", packages.All.Select(package => package.FileName))}.");
             if (report.Skipped.Count > 0)
@@ -692,7 +692,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         prepared.Verify(artifacts);
         packages = Packer.Read(Path.Combine(artifacts, PreparedRelease.PackagesDirectory), version);
         assets = prepared.Assets(artifacts);
-        completed.AddRange([ReleaseStep.Guard, ReleaseStep.Validate, ReleaseStep.Prepare, ReleaseStep.Commit, ReleaseStep.Pack, ReleaseStep.Tag]);
+        completed.AddRange([ReleaseStep.Capture, ReleaseStep.Validate, ReleaseStep.Prepare, ReleaseStep.Commit, ReleaseStep.Build, ReleaseStep.Tag]);
         if (options.PreservedArtifact is { } preserved)
         {
             preserved.Verify(artifacts, prepared.Paths, Path.Combine(artifacts, "preserved.zip"));
@@ -741,7 +741,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Step(ReleaseStep.Push, () => Push(remote, branch, tag, commit));
         }
 
-        if (options.GitHub is { } github && Config.ReleasesOnGitHub && destinations.Contains(Destination.GitHub))
+        if (options.Host is { } github && Config.ReleasesOnGitHub && destinations.Contains(Destination.GitHub))
         {
             Step(ReleaseStep.Host, () =>
             {
@@ -802,10 +802,10 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     }
 
     /// <summary>
-    /// Checks what a release needs without changing the working tree, the branches, the tags, the remote, nuget.org, or GitHub, and without running hooks: the guard, the changelog, a dry run of the push, the nuget.org credentials, and the GitHub rulesets that would block the push.
+    /// Checks what a release needs without changing the working tree, the branches, the tags, the remote, nuget.org, or GitHub, and without running hooks: the capture checks, the changelog, a dry run of the push, the nuget.org credentials, and the GitHub rulesets that would block the push.
     /// </summary>
     /// <returns>What each check found.</returns>
-    /// <exception cref="ReleaseException">The guard failed, or a check found a problem. The message lists every problem.</exception>
+    /// <exception cref="ReleaseException">The capture checks failed, or a check found a problem. The message lists every problem.</exception>
     public PreflightResult Preflight()
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -840,7 +840,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         Check(() =>
         {
-            // A preflight runs no hooks, so it checks the download directories and the references without the Guard step.
+            // A preflight runs no hooks, so it checks the download directories and the references without the capture step.
             FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
             CheckReferences(root);
             var state = channel is null ? $"{guard.Branch} is clean and at the tip of {remote}/{guard.Branch}, and {tag} is not taken."
@@ -871,12 +871,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         });
         Check(() => channel is not null && !Config.Channels[channel].Destinations.Contains(Destination.NuGet) ? $"The {channel} channel publishes nothing to nuget.org, so it needs no nuget.org credentials."
             : channel is null && !Config.Destinations.Contains(Destination.NuGet)
-                ? options.GitHub is null ? throw new ReleaseException(GitHubOnlyNeedsGitHub) : "The release publishes nothing to nuget.org, so it needs no nuget.org credentials."
+                ? options.Host is null ? throw new ReleaseException(GitHubOnlyNeedsGitHub) : "The release publishes nothing to nuget.org, so it needs no nuget.org credentials."
             : options.CredentialsCheck is { } credentials ? credentials() : "Skipped the nuget.org credentials, because no check is configured.");
         if (ReleasesContainers)
         {
             Check(() => channel is not null || version.IsPrerelease ? $"{version} publishes no container image, so the registries were not read."
-                : options.GitHub is null ? throw new ReleaseException(ContainersNeedGitHub)
+                : options.Host is null ? throw new ReleaseException(ContainersNeedGitHub)
                 : options.Containers!.Preflight(Config.Containers, version));
         }
 
@@ -944,8 +944,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
     }
 
-    // A misconfigured download directory fails before validation. The Pack step checks again before it downloads.
-    private void GuardStep(string root) => Step(ReleaseStep.Guard, () =>
+    // A misconfigured download directory fails before validation. The build step checks again before it downloads.
+    private void GuardStep(string root) => Step(ReleaseStep.Capture, () =>
     {
         FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
         CheckReferences(root);
@@ -973,9 +973,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             ["SOURCE_DATE_EPOCH"] = git.CommitTime(commit).ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
         var status = git.Status();
-        if (Config.AssetsCommand is { } command)
+        if (Config.PackageCommand is { } command)
         {
-            RunCommand("assets-command", command, root, variables, status, commit, directory: null);
+            RunCommand("package-command", command, root, variables, status, commit, directory: null);
         }
 
         // The inventory is named after the first package, since a release has one version but may have many packages.
@@ -1008,7 +1008,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private GuardResult Guard(string root, string remote, VersionFile versionFile)
     {
         var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
-            ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {NprConfig.FileName}.");
+            ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {Configuration.FileName}.");
         var branch = git.CurrentBranch();
         if (Config.Branches is { } branches)
         {
@@ -1066,8 +1066,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         if (!Config.Channels.ContainsKey(channel))
         {
             throw new ReleaseException(Config.Channels.Count == 0
-                ? $"{NprConfig.FileName} declares no channels, so npr releases no {channel} prereleases. Add \"channels\": {{\"{channel}\": {{}}}} to opt in."
-                : $"{NprConfig.FileName} declares no channel {channel}. The declared channels are {string.Join(", ", Config.Channels.Keys.Order(StringComparer.Ordinal))}.");
+                ? $"{Configuration.FileName} declares no channels, so npr releases no {channel} prereleases. Add \"channels\": {{\"{channel}\": {{}}}} to opt in."
+                : $"{Configuration.FileName} declares no channel {channel}. The declared channels are {string.Join(", ", Config.Channels.Keys.Order(StringComparer.Ordinal))}.");
         }
 
         return options.Version is null
@@ -1079,7 +1079,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private GuardResult ChannelGuard(string remote, VersionFile versionFile, string channel, bool checkout)
     {
         var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
-            ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {NprConfig.FileName}.");
+            ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {Configuration.FileName}.");
 
         // A workflow checks out the commit that CI tested, with a detached HEAD, which must be on the default branch.
         var current = git.CurrentBranch();
@@ -1278,7 +1278,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             return;
         }
 
-        if (options.GitHub is not { } github || !Config.ReleasesOnGitHub)
+        if (options.Host is not { } github || !Config.ReleasesOnGitHub)
         {
             options.Progress($"Skipped the retention of the {channel} channel, because {(Config.ReleasesOnGitHub ? "the release has no GitHub repository" : "the top-level \"destinations\" do not include \"github\"")}.");
             return;
@@ -1502,7 +1502,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             }
 
             key ??= options.ApiKey();
-            var outcome = options.NuGet.Push(package, key);
+            var outcome = options.Publisher.Push(package, key);
             if (outcome == PushOutcome.AlreadyExists && !package.IsSymbols && !Verifier.Published(package, downloads))
             {
                 throw new ReleaseException($"nuget.org already has {package.Id} {version}, but does not serve it yet. Run the release again once it does.");
@@ -1587,7 +1587,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         foreach (var hook in options.Hooks.For(step, before))
         {
             var status = editable ? null : git.Status();
-            hook(new ReleaseStepContext(step, git.Root, version, next, packages, [.. completed]));
+            hook(new ReleaseHookContext(step, git.Root, version, next, packages, [.. completed]));
             if (status is not null && !status.SequenceEqual(git.Status()))
             {
                 throw new ReleaseException($"A hook {(before ? "before" : "after")} the {step.ToString().ToLowerInvariant()} step changed files. Only hooks of the prepare step and hooks before the next step may change files.");

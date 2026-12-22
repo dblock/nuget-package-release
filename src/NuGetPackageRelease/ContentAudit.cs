@@ -5,7 +5,7 @@ using System.Text;
 namespace NuGetPackageRelease;
 
 /// <summary>
-/// Checks that every file of a package that is neither build output nor NuGet metadata has the bytes of a file in Git at the release commit, of a downloaded file, or is allowed by <c>content-audit-allow</c>.
+/// Checks that every file of a package that is neither build output nor NuGet metadata has the bytes of a file in Git at the release commit, of a downloaded file, or is allowed by <c>generated-files</c>.
 /// </summary>
 /// <remarks>
 /// A package does not record where its files came from, so files are matched by their Git object ID, which Git computes from their bytes.
@@ -43,7 +43,7 @@ internal static class ContentAudit
             return ids;
         });
 
-        var globs = allow.Select(pattern => Glob.Parse(pattern, "content-audit-allow")).ToList();
+        var globs = allow.Select(pattern => Glob.Parse(pattern, "generated-files")).ToList();
         foreach (var package in packages)
         {
             using var archive = ZipFile.OpenRead(package.Path);
@@ -69,7 +69,7 @@ internal static class ContentAudit
             if (unknown.Count > 0)
             {
                 unknown.Sort(StringComparer.Ordinal);
-                throw new ReleaseException($"{package.FileName} has files that are neither build output nor in Git at the release commit, nor downloaded. Commit them, or list generated files in \"content-audit-allow\" in {NprConfig.FileName}:\n{string.Join("\n", unknown)}");
+                throw new ReleaseException($"{package.FileName} has files that are neither build output nor in Git at the release commit, nor downloaded. Commit them, or list generated files in \"generated-files\" in {Configuration.FileName}:\n{string.Join("\n", unknown)}");
             }
         }
     }

@@ -70,7 +70,7 @@ public enum NextVersionKind
 /// <summary>
 /// The settings in the optional <c>npr.json</c>. Every setting has a default.
 /// </summary>
-public sealed partial record NprConfig
+public sealed partial record Configuration
 {
     /// <summary>
     /// The default configuration file name.
@@ -120,17 +120,17 @@ public sealed partial record NprConfig
     /// <summary>
     /// Other files that hold the version of the package, set to the release version in the release commit and to the next version in the development commit.
     /// </summary>
-    public IReadOnlyList<VersionReference> VersionReferences { get; init; } = [];
+    public IReadOnlyList<Reference> VersionReferences { get; init; } = [];
 
     /// <summary>
     /// Files that point at the latest release, such as an install command in the README, set to the release version in the release commit only.
     /// </summary>
-    public IReadOnlyList<VersionReference> ReleaseReferences { get; init; } = [];
+    public IReadOnlyList<Reference> ReleaseReferences { get; init; } = [];
 
     /// <summary>
     /// The prerelease channels by name, such as <c>next</c>. A release version that names one releases a channel prerelease.
     /// </summary>
-    public IReadOnlyDictionary<string, ChannelSettings> Channels { get; init; } = new Dictionary<string, ChannelSettings>();
+    public IReadOnlyDictionary<string, Channel> Channels { get; init; } = new Dictionary<string, Channel>();
 
     /// <summary>
     /// The validation commands, run in order before any change.
@@ -145,7 +145,7 @@ public sealed partial record NprConfig
     /// <summary>
     /// The command that builds the release assets after packing, or null. It runs from the repository root on the release commit.
     /// </summary>
-    public IReadOnlyList<string>? AssetsCommand { get; init; }
+    public IReadOnlyList<string>? PackageCommand { get; init; }
 
     /// <summary>
     /// The command that checks the retained copies of the release assets, or null.
@@ -160,12 +160,12 @@ public sealed partial record NprConfig
     /// <summary>
     /// Globs of package paths, such as <c>build/*.props</c>, that the content audit allows although Git does not have their bytes.
     /// </summary>
-    public IReadOnlyList<string> ContentAuditAllow { get; init; } = [];
+    public IReadOnlyList<string> GeneratedFiles { get; init; } = [];
 
     /// <summary>
     /// Files to download after the release commit and before packing, from the current workflow run, this repository's releases, or the web.
     /// </summary>
-    public IReadOnlyList<DownloadEntry> Download { get; init; } = [];
+    public IReadOnlyList<Download> Download { get; init; } = [];
 
     /// <summary>
     /// The command that runs after <c>npr release</c> succeeds, or null.
@@ -200,7 +200,7 @@ public sealed partial record NprConfig
     /// <summary>
     /// The registry repositories that get the container images of a release, when <see cref="Destinations"/> includes <see cref="Destination.Container"/>.
     /// </summary>
-    public IReadOnlyList<ContainerSettings> Containers { get; init; } = [];
+    public IReadOnlyList<ContainerTarget> Containers { get; init; } = [];
 
     /// <summary>
     /// The floating tags that each stable release moves to its commit, written <c>"floating-tags": ["major", "minor"]</c>. It is empty by default, which moves no tag.
@@ -244,12 +244,12 @@ public sealed partial record NprConfig
     /// <param name="path">An explicit relative path, or null for <c>npr.json</c>.</param>
     /// <returns>The configuration.</returns>
     /// <exception cref="ReleaseException">The file is invalid, has unknown settings, or an explicit file is missing.</exception>
-    public static NprConfig Load(string root, string? path = null)
+    public static Configuration Load(string root, string? path = null)
     {
         var full = RepositoryPath.Resolve(root, path ?? FileName, "config");
         if (!File.Exists(full))
         {
-            return path is null ? new NprConfig() : throw new ReleaseException($"The configuration file \"{path}\" does not exist.");
+            return path is null ? new Configuration() : throw new ReleaseException($"The configuration file \"{path}\" does not exist.");
         }
 
         return Parse(File.ReadAllText(full), path ?? FileName);
@@ -262,7 +262,7 @@ public sealed partial record NprConfig
     /// <param name="name">The file name, used in errors.</param>
     /// <returns>The configuration.</returns>
     /// <exception cref="ReleaseException">The JSON is invalid or has unknown settings.</exception>
-    public static NprConfig Parse(string json, string name = FileName)
+    public static Configuration Parse(string json, string name = FileName)
     {
         JsonDocument document;
         try
@@ -281,7 +281,7 @@ public sealed partial record NprConfig
                 throw new ReleaseException($"{name} must contain a JSON object.");
             }
 
-            var config = new NprConfig();
+            var config = new Configuration();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in document.RootElement.EnumerateObject())
             {
@@ -310,15 +310,14 @@ public sealed partial record NprConfig
                     "runner" => config with { Runner = Command(value, setting) },
                     "success-command" => config with { SuccessCommand = Command(value, setting) },
                     "failure-command" => config with { FailureCommand = Command(value, setting) },
-                    "assets-command" => config with { AssetsCommand = Command(value, setting) },
+                    "package-command" => config with { PackageCommand = Command(value, setting) },
                     "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
                     "assets" => config with { Assets = AssetPatterns(value, setting) },
                     "download" => config with { Download = Downloads(value, setting) },
-                    "content-audit-allow" => config with { ContentAuditAllow = PackagePatterns(value, setting) },
-                    "destinations" => config with { Destinations = ChannelSettings.DestinationList(value, setting, "[\"nuget\", \"github\"]", containers: true) },
+                    "generated-files" => config with { GeneratedFiles = PackagePatterns(value, setting) },
+                    "destinations" => config with { Destinations = Channel.DestinationList(value, setting, "[\"nuget\", \"github\"]", containers: true) },
                     "containers" => config with { Containers = ContainerEntries(value, setting) },
                     "floating-tags" => config with { FloatingTags = NuGetPackageRelease.FloatingTags.Kinds(value, setting) },
-                    "github-release" => throw new ReleaseException($"{name} sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting."),
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },
                     "git-user-name" => config with { GitUserName = GitIdentity(String(value, setting), setting) },
@@ -376,7 +375,7 @@ public sealed partial record NprConfig
     public DateOnly ReleaseDate(DateTimeOffset now) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(Timezone)).DateTime);
 
-    private NprConfig Validated(string name)
+    private Configuration Validated(string name)
     {
         if (ChangelogFormat is ChangelogFormat.Disabled or ChangelogFormat.KeepAChangelog or ChangelogFormat.GitHubReleaseNotes && Placeholder is not null)
         {
@@ -421,14 +420,14 @@ public sealed partial record NprConfig
             throw new ReleaseException($"{name} sets the channel \"{github}\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].");
         }
 
-        if (Assets.Count == 0 && (AssetsCommand is not null || ArtifactCheckCommand is not null))
+        if (Assets.Count == 0 && (PackageCommand is not null || ArtifactCheckCommand is not null))
         {
-            throw new ReleaseException($"{name} sets \"{(AssetsCommand is not null ? "assets-command" : "artifact-check-command")}\" without \"assets\".");
+            throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\".");
         }
 
-        if (Assets.Count > 0 && AssetsCommand is null && Download.Count == 0)
+        if (Assets.Count > 0 && PackageCommand is null && Download.Count == 0)
         {
-            throw new ReleaseException($"{name} sets \"assets\" without \"assets-command\" or \"download\", which provide them.");
+            throw new ReleaseException($"{name} sets \"assets\" without \"package-command\" or \"download\", which provide them.");
         }
 
         if (Assets.Count > 0 && ArtifactCheckCommand is null)
@@ -444,14 +443,14 @@ public sealed partial record NprConfig
         return this;
     }
 
-    private static List<ContainerSettings> ContainerEntries(JsonElement value, string setting)
+    private static List<ContainerTarget> ContainerEntries(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
         {
             throw new ReleaseException($"{setting} must be a non-empty array of objects.");
         }
 
-        var entries = new List<ContainerSettings>();
+        var entries = new List<ContainerTarget>();
         var seen = new HashSet<(string, string)>();
         foreach (var item in value.EnumerateArray())
         {
@@ -467,7 +466,7 @@ public sealed partial record NprConfig
         return entries;
     }
 
-    private static ContainerSettings Container(JsonElement value, string setting)
+    private static ContainerTarget Container(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
@@ -538,7 +537,7 @@ public sealed partial record NprConfig
             throw new ReleaseException($"{setting} with \"auth\": \"variables\" needs \"username-variable\" and \"token-variable\".");
         }
 
-        var entry = new ContainerSettings { Registry = registry, Repository = repository, Images = images, Auth = auth, UsernameVariable = username, TokenVariable = token };
+        var entry = new ContainerTarget { Registry = registry, Repository = repository, Images = images, Auth = auth, UsernameVariable = username, TokenVariable = token };
         entry.CheckLogin(setting);
         return entry;
     }
@@ -620,14 +619,14 @@ public sealed partial record NprConfig
         return patterns;
     }
 
-    private static IReadOnlyList<DownloadEntry> Downloads(JsonElement value, string setting) =>
+    private static IReadOnlyList<Download> Downloads(JsonElement value, string setting) =>
         value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0
-            ? [.. value.EnumerateArray().Select((item, index) => DownloadEntry.Parse(item, $"{setting} item {index + 1}"))]
+            ? [.. value.EnumerateArray().Select((item, index) => NuGetPackageRelease.Download.Parse(item, $"{setting} item {index + 1}"))]
             : throw new ReleaseException($"{setting} must be a non-empty array of downloads, such as [{{\"artifact\": \"binary-*\", \"into\": \"artifacts/downloads\"}}].");
 
-    private static IReadOnlyList<VersionReference> References(JsonElement value, string setting) =>
+    private static IReadOnlyList<Reference> References(JsonElement value, string setting) =>
         value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0
-            ? [.. value.EnumerateArray().Select((item, index) => VersionReference.Parse(item, $"{setting} item {index + 1}"))]
+            ? [.. value.EnumerateArray().Select((item, index) => Reference.Parse(item, $"{setting} item {index + 1}"))]
             : throw new ReleaseException($"{setting} must be a non-empty array of references, such as [{{\"file\": \"README.md\", \"pattern\": \"--version (\\\\d+\\\\.\\\\d+\\\\.\\\\d+)\"}}].");
 
     private static string RemoteName(string value, string setting) =>
@@ -635,14 +634,14 @@ public sealed partial record NprConfig
             ? throw new ReleaseException($"{setting} must be a Git remote name.")
             : value;
 
-    private static Dictionary<string, ChannelSettings> ChannelMap(JsonElement value, string setting)
+    private static Dictionary<string, Channel> ChannelMap(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
             throw new ReleaseException($"{setting} must be an object of channels, such as {{\"next\": {{}}}}.");
         }
 
-        var channels = new Dictionary<string, ChannelSettings>(StringComparer.Ordinal);
+        var channels = new Dictionary<string, Channel>(StringComparer.Ordinal);
         foreach (var channel in value.EnumerateObject())
         {
             if (!NuGetPackageRelease.PrereleaseChannel.IsValidName(channel.Name))
@@ -650,7 +649,7 @@ public sealed partial record NprConfig
                 throw new ReleaseException($"{setting} has the channel \"{channel.Name}\", but a channel name must be lowercase letters, digits, and hyphens, starting with a letter, and not {string.Join(", ", NuGetPackageRelease.PrereleaseChannel.Reserved)}.");
             }
 
-            if (!channels.TryAdd(channel.Name, ChannelSettings.Parse(channel.Value, $"{setting} channel \"{channel.Name}\"")))
+            if (!channels.TryAdd(channel.Name, Channel.Parse(channel.Value, $"{setting} channel \"{channel.Name}\"")))
             {
                 throw new ReleaseException($"{setting} has the channel \"{channel.Name}\" more than once.");
             }
@@ -720,7 +719,7 @@ public sealed partial record NprConfig
 /// <summary>
 /// The settings of one channel in <c>channels</c> of <c>npr.json</c>.
 /// </summary>
-public sealed record ChannelSettings
+public sealed record Channel
 {
     /// <summary>
     /// Where the channel releases, written <c>"destinations": ["github", "nuget"]</c>. The default is GitHub only.
@@ -732,20 +731,20 @@ public sealed record ChannelSettings
     /// </summary>
     public int? Keep { get; init; }
 
-    internal static ChannelSettings Parse(JsonElement value, string setting)
+    internal static Channel Parse(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
             throw new ReleaseException($"{setting} must be an object, such as {{}}.");
         }
 
-        var settings = new ChannelSettings();
+        var settings = new Channel();
         foreach (var property in value.EnumerateObject())
         {
             settings = property.Name switch
             {
                 "destinations" => settings with { Destinations = DestinationList(property.Value, $"{setting} setting \"destinations\"", "[\"github\"]") },
-                "keep" => settings with { Keep = NprConfig.Integer(property.Value, $"{setting} setting \"keep\"", 1, 1000) },
+                "keep" => settings with { Keep = Configuration.Integer(property.Value, $"{setting} setting \"keep\"", 1, 1000) },
                 _ => throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\"."),
             };
         }

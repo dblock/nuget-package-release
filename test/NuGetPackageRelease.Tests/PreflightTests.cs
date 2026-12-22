@@ -97,7 +97,7 @@ public sealed class PreflightTests : IDisposable
     [Fact]
     public void RunsNoHooks()
     {
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Guard, context => throw new ReleaseException("A hook ran."));
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Capture, context => throw new ReleaseException("A hook ran."));
         var result = new ReleaseEngine(Options() with { Hooks = hooks }).Preflight();
         Assert.Equal("v1.2.3", result.Tag);
     }
@@ -105,7 +105,7 @@ public sealed class PreflightTests : IDisposable
     [Fact]
     public void RefusesGeneratedNotesWithoutAProvider()
     {
-        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options(new NprConfig { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes })).Preflight());
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options(new Configuration { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes })).Preflight());
         Assert.Equal("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.", error.Message);
     }
 
@@ -155,7 +155,7 @@ public sealed class PreflightTests : IDisposable
     [Fact]
     public void ReportsGeneratedNotes()
     {
-        var result = new ReleaseEngine(Options(new NprConfig { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes }) with { ReleaseNotes = new FixedNotes() }).Preflight();
+        var result = new ReleaseEngine(Options(new Configuration { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes }) with { ReleaseNotes = new FixedNotes() }).Preflight();
         Assert.Contains("GitHub generates the release notes when the release runs.", result.Checks);
     }
 
@@ -188,11 +188,11 @@ public sealed class PreflightTests : IDisposable
     [Fact]
     public void ChecksTheDownloadDirectories()
     {
-        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options(new NprConfig { Validation = [], Download = [new ArtifactDownload("binary", "tracked")] })).Preflight());
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options(new Configuration { Validation = [], Download = [new ArtifactDownload("binary", "tracked")] })).Preflight());
         Assert.StartsWith("The preflight found a problem:\nThe download directory tracked must be ignored by Git", error.Message, StringComparison.Ordinal);
 
         fixture.Commit(".gitignore", "bin/\nobj/\nout/\n");
-        var result = new ReleaseEngine(Options(new NprConfig { Validation = [], Download = [new ArtifactDownload("binary", "out/binaries")] })).Preflight();
+        var result = new ReleaseEngine(Options(new Configuration { Validation = [], Download = [new ArtifactDownload("binary", "out/binaries")] })).Preflight();
         Assert.Equal("master is clean and at the tip of origin/master, and v1.2.3 is not taken. The download directories are ignored by Git and empty.", result.Checks[0]);
     }
 
@@ -247,10 +247,10 @@ public sealed class PreflightTests : IDisposable
 
     private PreflightResult Preflight(Func<string>? credentials = null) => new ReleaseEngine(Options() with { CredentialsCheck = credentials }).Preflight();
 
-    private ReleaseOptions Options(NprConfig? config = null)
+    private ReleaseOptions Options(Configuration? config = null)
     {
         var options = fixture.Options(config);
-        return options with { Rulesets = options.GitHub };
+        return options with { Rulesets = options.Host };
     }
 
     private sealed class FixedNotes : IReleaseNotesProvider

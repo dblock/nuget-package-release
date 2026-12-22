@@ -12,7 +12,7 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     [Fact]
     public void ReusesPublishedPackagesWhenARerunFinishesTheRelease()
     {
-        var crash = new ReleaseHooks().After(ReleaseStep.Publish, _ => throw new ReleaseException("The runner stopped."));
+        var crash = new LifecycleHooks().After(ReleaseStep.Publish, _ => throw new ReleaseException("The runner stopped."));
         Assert.Equal("The runner stopped.", fixture.Fails(hooks: crash).Message);
         Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
         var published = fixture.Feed.Packages[("example.widget", "1.2.3")];
@@ -71,7 +71,7 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     {
         var before = fixture.Git.Git.RemoteBranch("origin", "master");
         string? other = null;
-        var hooks = new ReleaseHooks().After(ReleaseStep.Publish, _ => other = fixture.Git.PushElsewhere());
+        var hooks = new LifecycleHooks().After(ReleaseStep.Publish, _ => other = fixture.Git.PushElsewhere());
 
         var error = fixture.Fails(hooks: hooks);
 
@@ -90,7 +90,7 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     [Fact]
     public void PushesOnlyTheBranchWhenTheTagIsAlreadyThere()
     {
-        var hooks = new ReleaseHooks().After(ReleaseStep.Publish, _ => fixture.Git.Run("push", "--quiet", "origin", "refs/tags/v1.2.3"));
+        var hooks = new LifecycleHooks().After(ReleaseStep.Publish, _ => fixture.Git.Run("push", "--quiet", "origin", "refs/tags/v1.2.3"));
 
         var result = fixture.Run(hooks: hooks);
 
@@ -121,7 +121,7 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     [Fact]
     public void ReconcilesAGitHubReleaseWithMissingFiles()
     {
-        fixture.GitHub.Fail = request => request.RequestUri!.Host == SimulatedGitHub.Uploads.Host ? HttpStatusCode.BadGateway : null;
+        fixture.GitHub.Fail = request => request.RequestUri!.Host == SimulatedReleaseHost.Uploads.Host ? HttpStatusCode.BadGateway : null;
         var error = fixture.Fails();
         Assert.StartsWith("POST https://uploads.example.com/repos/example/widget/releases/1/assets?name=Example.Widget.1.2.3.nupkg failed with 502 Bad Gateway.", error.Message, StringComparison.Ordinal);
         Assert.Empty(fixture.GitHub.Releases["v1.2.3"].Assets);
@@ -137,7 +137,7 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     [Fact]
     public void RecreatesARemoteBranchThatDisappeared()
     {
-        var hooks = new ReleaseHooks().After(ReleaseStep.Publish, _ =>
+        var hooks = new LifecycleHooks().After(ReleaseStep.Publish, _ =>
         {
             fixture.Git.Runner.Check(["git", "--git-dir", fixture.Git.Remote, "config", "receive.denyDeleteCurrent", "ignore"], fixture.Git.Temporary);
             fixture.Git.Run("push", "--quiet", "origin", "refs/tags/v1.2.3", ":refs/heads/master");
@@ -152,7 +152,7 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     [Fact]
     public void ReportsAFailedPushOfTheNextVersion()
     {
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Next, _ => fixture.Git.PushElsewhere());
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Next, _ => fixture.Git.PushElsewhere());
 
         var error = fixture.Fails(hooks: hooks);
 

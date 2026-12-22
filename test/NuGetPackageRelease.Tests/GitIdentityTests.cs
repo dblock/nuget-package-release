@@ -47,7 +47,7 @@ public sealed class GitIdentityTests : IDisposable
     [InlineData("\"git-user-email\": \"a@example.com\\nb\"")]
     public void RefusesAnUnusableSetting(string setting)
     {
-        var error = Assert.Throws<ReleaseException>(() => NprConfig.Parse($"{{ {setting} }}"));
+        var error = Assert.Throws<ReleaseException>(() => Configuration.Parse($"{{ {setting} }}"));
 
         Assert.Contains("git-user-", error.Message, StringComparison.Ordinal);
     }

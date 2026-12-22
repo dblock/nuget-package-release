@@ -92,7 +92,7 @@ IEnumerable<string> CheckJson(Block block)
     {
         try
         {
-            NprConfig.Parse(block.Code);
+            Configuration.Parse(block.Code);
         }
         catch (ReleaseException error)
         {

@@ -1,6 +1,6 @@
 # Examples
 
-These examples customize a release with [hooks](hooks.md). Each one is a complete runner program, and the [examples](../examples) directory holds them as a console project with tests that run whole releases against a local Git remote and simulated nuget.org and GitHub services. The same checks run in CI, so the code here works.
+These examples customize a release with [hooks](hooks.md). Each one is a complete runner program, and the [examples](../examples) directory holds them as a console project with tests that run whole releases against a local Git remote and simulated nuget.org and GitHub services. The same checks run in CI, so the code here works. The type and step names need 0.3.0; see [Upgrading](../UPGRADING.md).
 
 ## Update Version Pins After Prepare
 
@@ -10,7 +10,7 @@ Files that hold a version, such as the install command in the README, go stale u
 using System.Text.RegularExpressions;
 using NuGetPackageRelease;
 
-var hooks = new ReleaseHooks().After(ReleaseStep.Prepare, context =>
+var hooks = new LifecycleHooks().After(ReleaseStep.Prepare, context =>
 {
     var path = Path.Combine(context.Root, "README.md");
     var text = File.ReadAllText(path);
@@ -20,14 +20,14 @@ var hooks = new ReleaseHooks().After(ReleaseStep.Prepare, context =>
 return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks });
 ```
 
-## Audit the Packages After Pack
+## Audit the Packages After Build
 
-A hook after `Pack` sees every package file, before anything is published. Throwing a `ReleaseException` stops the release there, and nothing reaches nuget.org. This one requires a symbols package for each library.
+A hook after `Build` sees every package file, before anything is published. Throwing a `ReleaseException` stops the release there, and nothing reaches nuget.org. This one requires a symbols package for each library.
 
 ```csharp
 using NuGetPackageRelease;
 
-var hooks = new ReleaseHooks().After(ReleaseStep.Pack, context =>
+var hooks = new LifecycleHooks().After(ReleaseStep.Build, context =>
 {
     var packed = context.Packages!;
     var missing = packed.Packages.Where(package => package.IsLibrary && !packed.Symbols.Any(symbols => symbols.Id == package.Id)).Select(package => package.Id).ToList();
@@ -51,7 +51,7 @@ using NuGetPackageRelease;
 using var http = new HttpClient();
 var webhook = Environment.GetEnvironmentVariable("RELEASE_WEBHOOK");
 
-var hooks = new ReleaseHooks().OnSuccess(result =>
+var hooks = new LifecycleHooks().OnSuccess(result =>
 {
     if (webhook is null)
     {
@@ -73,7 +73,7 @@ An `OnFailure` hook runs once when a release fails, with the error. An exception
 ```csharp
 using NuGetPackageRelease;
 
-var hooks = new ReleaseHooks().OnFailure(error => Console.WriteLine($"The release failed: {error.Message}"));
+var hooks = new LifecycleHooks().OnFailure(error => Console.WriteLine($"The release failed: {error.Message}"));
 
 return NprCli.Run(args, Console.Out, Console.Error, new NprHost { Hooks = hooks });
 ```
@@ -96,7 +96,7 @@ project.Write("README.md", "dotnet add package Example.Widget --version 1.0.0\n"
 project.Write("npr.json", "{ \"validation\": [] }\n");
 project.Commit();
 
-var hooks = new ReleaseHooks().After(ReleaseStep.Prepare, context => File.WriteAllText(Path.Combine(context.Root, "README.md"), $"dotnet add package Example.Widget --version {context.Version}\n"));
+var hooks = new LifecycleHooks().After(ReleaseStep.Prepare, context => File.WriteAllText(Path.Combine(context.Root, "README.md"), $"dotnet add package Example.Widget --version {context.Version}\n"));
 var run = project.Run(hooks, "release");
 
 Console.WriteLine(run.ExitCode);

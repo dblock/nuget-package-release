@@ -26,7 +26,7 @@ public sealed class ReleaseTestProjectTests : IDisposable
         project.CopyFiles(source.Path);
         project.Commit();
         var seen = new List<string>();
-        var hooks = new ReleaseHooks()
+        var hooks = new LifecycleHooks()
             .Before(ReleaseStep.Prepare, context => seen.Add($"before {context.Step} {context.Version}"))
             .After(ReleaseStep.Next, context => seen.Add($"after {context.Step} {context.NextVersion}"));
 
@@ -93,8 +93,8 @@ public sealed class ReleaseTestProjectTests : IDisposable
         Assert.Throws<ArgumentException>(() => project.Read(string.Empty));
         Assert.Throws<ArgumentException>(() => project.CopyFiles(string.Empty));
         Assert.Throws<ArgumentNullException>(() => project.CopyFiles(source.Path, null!));
-        Assert.Throws<ArgumentNullException>(() => project.Run((ReleaseHooks)null!, "release"));
-        Assert.Throws<ArgumentNullException>(() => project.Run(new ReleaseHooks(), (string[])null!));
+        Assert.Throws<ArgumentNullException>(() => project.Run((LifecycleHooks)null!, "release"));
+        Assert.Throws<ArgumentNullException>(() => project.Run(new LifecycleHooks(), (string[])null!));
     }
 
     [Fact]
@@ -153,10 +153,10 @@ public sealed class ReleaseTestProjectTests : IDisposable
     [Fact]
     public void AnswersOnlyItsRepository()
     {
-        using var gitHub = new SimulatedGitHub("example/other");
+        using var gitHub = new SimulatedReleaseHost("example/other");
         using var http = new HttpClient(gitHub);
 
-        using var response = http.Send(new HttpRequestMessage(HttpMethod.Get, new Uri(SimulatedGitHub.Api, "repos/example/widget/releases/tags/v1.0.0")), TestContext.Current.CancellationToken);
+        using var response = http.Send(new HttpRequestMessage(HttpMethod.Get, new Uri(SimulatedReleaseHost.Api, "repos/example/widget/releases/tags/v1.0.0")), TestContext.Current.CancellationToken);
 
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(["GET /repos/example/widget/releases/tags/v1.0.0"], gitHub.Requests);

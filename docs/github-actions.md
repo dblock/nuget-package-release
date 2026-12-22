@@ -2,7 +2,7 @@
 
 Release with the reusable `release.yml` workflow, from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup. Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
-The examples use v0.2.0. These need 0.3.0, which is not released yet: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), and dry runs that build packages.
+The examples use v0.2.0. These need 0.3.0, which is not released yet: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), and dry runs that build packages. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names.
 
 The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. Releases of one branch queue, and each channel queues apart from releases.
 
@@ -22,7 +22,7 @@ The workflow releases the branch it was started on: the default branch, or a lis
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](configuration.md#git-identity) of release commits and tags, instead of the one in `npr.json`. |
 | `attestations` | none | `build-provenance` attests every published file. See [Attest Build Provenance](#attest-build-provenance). |
 
-The optional `NUGET_API_KEY` secret publishes with an API key instead of trusted publishing.
+The optional `nuget-api-key` secret publishes with an API key instead of trusted publishing.
 
 ## Permissions
 
@@ -218,7 +218,7 @@ With this `npr.json`, the release job downloads both artifacts into `artifacts/n
 
 - Give the files of different artifacts different paths, or the release fails.
 - Upload with `overwrite: true`, because two artifacts with one name fail the release.
-- Artifacts drop executable permissions, so set them again in `assets-command` if needed.
+- Artifacts drop executable permissions, so set them again in `package-command` if needed.
 - The earlier jobs build the dispatched commit, not the release commit, so their files must not depend on the version or the changelog. npr cannot prove which source they came from.
 
 ## Action

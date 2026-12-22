@@ -284,6 +284,7 @@ public static class NprCli
             Identity = Identity(config, root, actions, host),
             Version = version,
             PrereleaseChannel = channel,
+            SourceBranch = channel is null ? null : SourceBranch(actions, host),
             Publisher = nuget,
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget, Mask(actions, error)),
             Host = publishes ? github : null,
@@ -304,6 +305,40 @@ public static class NprCli
         var result = new ReleaseEngine(options).Run(mode);
         output.WriteLine(Json(mode == ReleaseMode.Prepare ? "prepare" : "release", result, artifacts, mode switch { ReleaseMode.PreparePhase => "prepare", ReleaseMode.PublishPhase => "publish", _ => null }).ToJsonString());
         return 0;
+    }
+
+    // A workflow_run names the branch that it tested only in its event payload, because its ref is the default branch.
+    private static string? SourceBranch(bool actions, NprHost host)
+    {
+        if (!actions)
+        {
+            return null;
+        }
+
+        if (host.Environment("GITHUB_EVENT_NAME") != "workflow_run")
+        {
+            const string Heads = "refs/heads/";
+            return host.Environment("GITHUB_REF") is { } reference && reference.StartsWith(Heads, StringComparison.Ordinal) ? reference[Heads.Length..] : null;
+        }
+
+        if (Present(host.Environment("GITHUB_EVENT_PATH")) is not { } path)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var payload = JsonDocument.Parse(File.ReadAllText(path));
+            return payload.RootElement.ValueKind == JsonValueKind.Object
+                && payload.RootElement.TryGetProperty("workflow_run", out var run) && run.ValueKind == JsonValueKind.Object
+                && run.TryGetProperty("head_branch", out var branch) && branch.ValueKind == JsonValueKind.String
+                    ? branch.GetString()
+                    : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            throw new ReleaseException($"Could not read the workflow_run event in {path}: {exception.Message}");
+        }
     }
 
     // A workflow input wins over npr.json, which wins over the GitHub Actions bot. Outside Actions, Git's configuration fills in.
@@ -348,6 +383,7 @@ public static class NprCli
             Identity = Identity(config, root, actions, host),
             Version = version,
             PrereleaseChannel = channel,
+            SourceBranch = channel is null ? null : SourceBranch(actions, host),
             Publisher = nuget,
             ApiKey = () => throw new ReleaseException("A preflight never publishes."),
             CredentialsCheck = () => NuGetCredentials.Check(host.Environment, host.Http, nuget, Mask(actions, error)),

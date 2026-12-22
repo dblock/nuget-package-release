@@ -136,7 +136,7 @@ Then release with the channel name as the version: `--release-version next`, or 
 { "channels": { "next": { "destinations": ["github", "nuget"], "keep": 10 } } }
 ```
 
-A build must be higher than every stable release tagged in the history of the branch, so after `1.2.0` is released there, a numeric workflow needs a higher version in the version file. A build of an older commit is compared with the releases up to the tip of the branch. Stable tags of other branches do not count. A detached commit that several listed branches have is compared with the first of them, the default branch first, so give a maintenance branch a commit of its own.
+A build must be higher than every stable release tagged in the history of the branch, so after `1.2.0` is released there, a numeric workflow needs a higher version in the version file. A build of an older commit is compared with the releases up to the tip of the branch. Stable tags of other branches do not count. A detached commit builds the branch that started the run, such as the branch that CI tested before a `workflow_run`, when it is a release branch, and the default branch otherwise. When `branches` leaves out the default branch, the first listed branch takes its place.
 
 A channel with `github` needs `github` in the top-level `destinations`. Without `github`, release assets are built and checked but attached nowhere.
 
@@ -177,7 +177,7 @@ jobs:
 - The base is the version in the version file, which must be stable and not released yet. In a [semantic workflow](#semantic-releases), it is `1.0.0` before the first release, then the version chosen from commits, or the next patch.
 - The number is one more than the highest tag of this channel and base on the remote. When another run pushes the same tag first, the release fails, and you run it again.
 - The commit must be on the default branch, or on a listed [maintenance branch](#maintenance-branches). A commit older than the newest build of its branch is refused. A build of another release branch does not count.
-- To build maintenance branches after CI, add them to `branches` of `workflow_run` and run CI on their pushes. Keep the `if`, which skips failed runs, pull requests, and forks.
+- To build maintenance branches after CI, add them to `branches` of `workflow_run` and run CI on their pushes. Keep the `if`, which skips failed runs, pull requests, and forks. Outside GitHub Actions, check out a maintenance branch by name, because a detached commit builds the default branch.
 - Only the tag is pushed. No branch, changelog, or release reference changes.
 - GitHub generates the notes, also without merged pull requests. Without GitHub, the notes list the commits since the last stable tag.
 

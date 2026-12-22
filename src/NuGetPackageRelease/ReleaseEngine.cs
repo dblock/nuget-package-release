@@ -1070,8 +1070,34 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw new ReleaseException($"{branch} is at {head}, not at the tip of {remote}/{branch}, {remoteTip}. Pull or reset to {remote}/{branch} first.");
         }
 
+        // A tag at HEAD makes this a rerun of that release. Any other version is new.
+        if (localTag is null)
+        {
+            RequireNewer(remote, branch, released, head);
+        }
+
         // A release from another branch patches an older line, so it must not replace the latest GitHub Release.
         return new(branch, branch == defaultBranch, released, head, localTag, null);
+    }
+
+    // A new version is higher than every release tagged in the history of the branch, so an older line still releases from its own branch.
+    private void RequireNewer(string remote, string branch, ReleaseVersion released, string head)
+    {
+        // A shallow clone hides releases.
+        git.RequireFullHistory();
+
+        var tagged = git.RemoteTags(remote, "v*")
+            .Where(tag => ReleaseVersion.TryParse(tag.Key[1..]) is { } found && found > released && git.IsAncestor(tag.Value, head))
+            .Select(tag => tag.Key)
+            .Concat(git.MergedTags(head))
+            .Select(tag => (Tag: tag, Version: ReleaseVersion.TryParse(tag[1..])))
+            .Where(tag => tag.Version is not null && tag.Version > released)
+            .OrderByDescending(tag => tag.Version)
+            .FirstOrDefault();
+        if (tagged.Version is not null)
+        {
+            throw new ReleaseException($"The version {released} must be higher than {tagged.Version}, which {tagged.Tag} released in the history of {branch}. Release a higher version, or release an older line from a maintenance branch.");
+        }
     }
 
     // A channel release needs the configured channel, and its version comes from the channel, never from an option.
@@ -1266,7 +1292,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         git.RequireFullHistory();
         if (git.LatestReleaseTag(source) is not { } previous)
         {
-            return current;
+            return FirstSemanticVersion;
         }
 
         // Commits without a feature or a fix still build, as prereleases of the next patch version.
@@ -1447,6 +1473,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     }
 
     // A rerun on a release commit keeps its version. Otherwise the commits since the last release tag choose it, unless a version is given.
+    private static readonly ReleaseVersion FirstSemanticVersion = new(1, 0, 0);
+
     private ReleaseVersion Semantic(VersionFile versionFile, string head)
     {
         var rerun = options.Version ?? versionFile.Version;
@@ -1463,11 +1491,16 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         // A shallow clone has no tags, which would look like a first release.
         git.RequireFullHistory();
 
-        // The first release has no tag to compare with, so it releases the version file, as a numeric release does.
+        // The first release has no tag to compare with.
         if (git.LatestReleaseTag(head) is not { } previous)
         {
-            options.Progress($"Found no release tag, so the first release is the version in {versionFile.RelativePath}.");
-            return rerun;
+            if (options.Version is { } first)
+            {
+                return first;
+            }
+
+            options.Progress($"Found no release tag, so the first release is {FirstSemanticVersion}.");
+            return FirstSemanticVersion;
         }
 
         var previousVersion = ReleaseVersion.Parse(previous[1..]);

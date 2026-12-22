@@ -327,6 +327,66 @@ public sealed class ReleaseEngineTests : IDisposable
 
     public void Dispose() => fixture.Dispose();
 
+    [Theory]
+    [InlineData("v1.3.0")]
+    [InlineData("v2.0.0-rc.1")]
+    public void RefusesAVersionBelowAReleaseInItsHistory(string tag)
+    {
+        fixture.Git.Run("tag", tag, "HEAD~1");
+
+        var error = fixture.Fails(ReleaseMode.Prepare);
+
+        Assert.Equal($"The version 1.2.3 must be higher than {tag[1..]}, which {tag} released in the history of master. Release a higher version, or release an older line from a maintenance branch.", error.Message);
+        Assert.Empty(fixture.Git.Git.Status());
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
+    }
+
+    [Fact]
+    public void RefusesAVersionBelowAReleaseThatOnlyTheRemoteHasTagged()
+    {
+        fixture.Git.Run("tag", "v1.3.0", "HEAD~1");
+        fixture.Git.Run("push", "--quiet", "origin", "v1.3.0");
+        fixture.Git.Run("tag", "--delete", "v1.3.0");
+
+        Assert.StartsWith("The version 1.2.3 must be higher than 1.3.0, which v1.3.0 released", fixture.Fails(ReleaseMode.Prepare).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RerunsAReleaseBelowAReleaseInItsHistory()
+    {
+        var prepared = fixture.Run(ReleaseMode.Prepare);
+        fixture.Git.Run("tag", "v2.0.0", "v1.2.3~1");
+
+        Assert.Equal(prepared.Commit, fixture.Run().Commit);
+    }
+
+    [Fact]
+    public void RefusesANewVersionInAShallowClone()
+    {
+        var shallow = Path.Combine(fixture.Git.Temporary, "shallow");
+        fixture.Git.Runner.Check(["git", "clone", "--quiet", "--depth", "1", $"file://{fixture.Git.Remote.Replace('\\', '/')}", shallow], fixture.Git.Temporary);
+        var options = fixture.Options() with { Root = shallow };
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options).Run(ReleaseMode.Prepare));
+
+        Assert.StartsWith("The clone is shallow", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReleasesAnOlderLineThanAnotherBranch()
+    {
+        fixture.Git.Run("switch", "--quiet", "-c", "next");
+        fixture.Commit("Widget/Next.cs", "// next");
+        fixture.Git.Run("tag", "v2.0.0");
+        fixture.Git.Run("switch", "--quiet", "master");
+
+        // Floating tags and other tags are not releases.
+        fixture.Git.Run("tag", "v9", "HEAD");
+        fixture.Git.Run("tag", "9.9.9", "HEAD");
+
+        Assert.Equal("v1.2.3", fixture.Run(ReleaseMode.Prepare).Tag);
+    }
+
     [Fact]
     public void BuildsWithTheSourceDateOfTheCommitTheReleaseStartedFrom()
     {

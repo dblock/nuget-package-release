@@ -254,14 +254,17 @@ public sealed partial class Git
         return signature.Success ? message[..signature.Index] : message;
     }
 
+    // The local tags that start with "v" and are in the history of a commit.
+    internal IReadOnlyList<string> MergedTags(string commit) =>
+        Run("tag", "--list", "--merged", commit, "--end-of-options", "v*").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     /// <summary>
     /// The highest stable release tag, such as <c>v1.2.3</c>, that is reachable from a commit.
     /// </summary>
     /// <param name="commit">The commit.</param>
     /// <returns>The tag, or null when there is none.</returns>
     public string? LatestReleaseTag(string commit) =>
-        Run("tag", "--list", "--merged", commit, "--end-of-options", "v*")
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        MergedTags(commit)
             .Select(tag => (Tag: tag, Version: ReleaseVersion.TryParse(tag[1..])))
             .Where(tag => tag.Version is { IsPrerelease: false })
             .OrderByDescending(tag => tag.Version)

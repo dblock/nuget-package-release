@@ -825,11 +825,11 @@ public sealed class PrereleaseChannelTests : IDisposable
     public void ChoosesTheBaseFromConventionalCommits()
     {
         var config = Channel with { Workflow = ReleaseWorkflow.Semantic };
-        Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
+        Assert.Equal("v1.0.0-next.1", Run(config: config).Tag);
         fixture.Git.Run("checkout", "--quiet", "master");
         StableTag("v1.2.2");
         fixture.Commit("A.md", "A.\n");
-        Assert.Equal("v1.2.3-next.2", Run(config: config).Tag);
+        Assert.Equal("v1.2.3-next.1", Run(config: config).Tag);
 
         fixture.Git.Run("checkout", "--quiet", "master");
         fixture.Write("B.md", "B.\n");

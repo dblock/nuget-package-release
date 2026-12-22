@@ -9,7 +9,7 @@ namespace NuGetPackageRelease.Tests;
 /// </summary>
 public sealed class ContainerRegistryTests : IDisposable
 {
-    private readonly HttpListener listener = new();
+    private readonly HttpListener listener;
     private readonly HttpClient http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
     private readonly Uri origin;
     private readonly List<string> requests = [];
@@ -20,14 +20,7 @@ public sealed class ContainerRegistryTests : IDisposable
 
     public ContainerRegistryTests()
     {
-        using (var probe = new TcpListener(IPAddress.Loopback, 0))
-        {
-            probe.Start();
-            origin = new Uri($"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}/");
-        }
-
-        listener.Prefixes.Add(origin.AbsoluteUri);
-        listener.Start();
+        (listener, origin) = Listen(FreePort);
         _ = Task.Run(Serve);
     }
 
@@ -35,6 +28,47 @@ public sealed class ContainerRegistryTests : IDisposable
     /// The challenge of a refused request.
     /// </summary>
     private string? Challenge { get; set; }
+
+    private static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
+
+    // HttpListener cannot bind port 0, and another test can take a free port before the listener does.
+    private static (HttpListener Listener, Uri Origin) Listen(Func<int> port)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var origin = new Uri($"http://127.0.0.1:{port()}/");
+            var listener = new HttpListener();
+            listener.Prefixes.Add(origin.AbsoluteUri);
+            try
+            {
+                listener.Start();
+                return (listener, origin);
+            }
+            catch (HttpListenerException) when (attempt < 10)
+            {
+                listener.Close();
+            }
+        }
+    }
+
+    [Fact]
+    public void ListensOnAnotherPortWhenTheFirstIsTaken()
+    {
+        var ports = new Queue<int>([origin.Port, FreePort()]);
+
+        var (second, address) = Listen(ports.Dequeue);
+
+        using (second)
+        {
+            Assert.NotEqual(origin.Port, address.Port);
+            Assert.True(second.IsListening);
+        }
+    }
 
     /// <summary>
     /// Answers a request before the registry does, and returns true when it did.

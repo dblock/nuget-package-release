@@ -33,3 +33,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - Once release setup removes the pull request rule from the ruleset, every writer can push to `master` directly, not only the workflow. Ordinary development still goes through PRs.
 - Preserve unrelated changes, and never discard work to clean up.
 - Keep `assets/logo.svg` as the editable source of the logo, and check changes at the 107-pixel README size.
+
+## Sibling Projects
+
+This is one of several [Releases as Code](https://code.dblock.org/2026/11/12/releases-as-code.html) libraries, whose features we keep uniform. Before you add, change or remove a feature, or fix a bug the others may share, read and follow <https://raw.githubusercontent.com/dblock/releases-as-code/master/CONVENTIONS.md>. If you cannot read it, tell the user.

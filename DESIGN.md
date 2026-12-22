@@ -15,6 +15,8 @@ The `NuGetPackageRelease` library implements the whole release in `ReleaseEngine
 
 Non-goals are author signing, independent versions per package, private or alternative package feeds, building container images, reserving package IDs with placeholder versions, and managing nuget.org trusted publishing policies, which nuget.org only allows on its website.
 
+npm-package-release sets up a new package with `bootstrap`, `reserve`, and `trust` commands. npr has none of them. nuget.org documents [no API or command for trusted publishing policies](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing), and its [API](https://learn.microsoft.com/en-us/nuget/api/overview) has no resource for them or for reserving IDs. A policy whose scope allows pushing new packages, with glob patterns, covers packages that do not exist yet, so a first release needs no placeholder. [ID prefix reservation](https://learn.microsoft.com/en-us/nuget/nuget-org/id-prefix-reservation) is an email to nuget.org, and nuget.org [does not allow squatting an ID](https://learn.microsoft.com/en-us/nuget/nuget-org/policies/deleting-packages) with an empty package.
+
 ## Release Order
 
 1. Guard: a clean working tree on the default branch, or on a branch listed in `branches`, at the remote tip, a version and tag that are not taken, and usable download directories.

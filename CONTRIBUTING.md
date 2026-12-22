@@ -28,9 +28,11 @@ Keep Markdown paragraphs on one source line. Use title case for Markdown heading
 Continuous integration has these conventions:
 
 - The Lint workflow also checks workflows with `actionlint`. Run `actionlint` locally when you change them. The Test workflow checks and prepares a release of a local repository with the composite action on Linux, on Windows, and in the .NET SDK container.
-- Test, Lint, and Package are separate GitHub Actions workflows with least-privilege permissions, NuGet and npm caching, and a concurrency group that cancels superseded pull request runs but never default-branch runs.
+- Test, Lint, and Package are separate GitHub Actions workflows with least-privilege permissions, NuGet and npm caching, and a concurrency group that cancels superseded pull request runs but never default-branch runs. Each push to `master` has its own group, so that runs do not wait for each other.
 - Each matrix uses one `matrix.entry` array of explicit inline combinations, without `include` or `exclude`.
 - Test runs on .NET 10 and 11, and on Linux, macOS, and Windows, and reports coverage to Coveralls.
+- The macOS tests run in two shards and the Windows tests in three, split by test class with `scripts/test-shards.cs`. The first shard also runs the examples. The `Check the Test Shards` job fails unless the shards of each operating system together ran every class exactly once and the examples ran. It also fails when the solution has another test project, so add a new one to the shards. The weights in the script only balance the shards, so update them when one shard gets much slower than the others.
+- On Windows, the Test workflow puts temporary files on `D:` and excludes them and the checkout from Microsoft Defender.
 - Package packs once and validates that exact package by installing it as a local tool in a temporary consumer.
 - Test also runs the quick benchmark profile once and writes its tables to the job summary, without thresholds, because runner speed varies.
 - No Danger checks are configured.

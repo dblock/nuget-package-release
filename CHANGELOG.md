@@ -18,6 +18,7 @@
 - [#61](https://github.com/dblock/nuget-package-release/pull/61): Refuse a channel prerelease that is not higher than every stable release tagged in the history of the branch, as `npm-package-release` does. A stable tag of another branch no longer blocks one - [@dblock](https://github.com/dblock).
 - [#62](https://github.com/dblock/nuget-package-release/pull/62): A channel build of a detached commit builds the branch that CI ran on, not the first release branch that has the commit, so it is compared with the releases of that branch, as in `npm-package-release` - [@dblock](https://github.com/dblock).
 - [#63](https://github.com/dblock/nuget-package-release/pull/63): Turn off Git's automatic maintenance in the repositories of `ReleaseTestProject`, which could make `Dispose` fail with `FileNotFoundException` - [@dblock](https://github.com/dblock).
+- [#64](https://github.com/dblock/nuget-package-release/pull/64): Run the macOS and Windows tests in shards, and check that they run every test class once. Windows tests keep temporary files on `D:`. Runs of pushes to `master` no longer wait for each other - [@dblock](https://github.com/dblock).
 
 ## 0.2.0 (2026/12/19)
 

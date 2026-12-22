@@ -98,7 +98,7 @@ public sealed class NprCliDownloadTests : IDisposable
     [Fact]
     public void NeedsADownloaderInTheEngine()
     {
-        var error = fixture.Fails(ReleaseMode.Prepare, new NprConfig { Validation = [], Download = [new ArtifactDownload("binary", "out")] });
+        var error = fixture.Fails(ReleaseMode.Prepare, new Configuration { Validation = [], Download = [new ArtifactDownload("binary", "out")] });
         Assert.Equal("download needs a downloader in the release options.", error.Message);
     }
 
@@ -106,7 +106,7 @@ public sealed class NprCliDownloadTests : IDisposable
     public void ChecksTheDownloadDirectoriesBeforeValidation()
     {
         // The validation command would fail, so the error shows that the directory was checked first.
-        var config = new NprConfig { Validation = [["git", "no-such-command"]], Download = [new ArtifactDownload("binary", "tracked")] };
+        var config = new Configuration { Validation = [["git", "no-such-command"]], Download = [new ArtifactDownload("binary", "tracked")] };
         var error = fixture.Fails(ReleaseMode.Prepare, config);
         Assert.Equal("The download directory tracked must be ignored by Git, for example with artifacts/ in .gitignore.", error.Message);
         Assert.Empty(fixture.GitHub.Requests);

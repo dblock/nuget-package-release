@@ -5,7 +5,7 @@ namespace NuGetPackageRelease;
 /// </summary>
 public sealed class ContainerPublisher
 {
-    private readonly Func<ContainerSettings, IContainerRegistry> open;
+    private readonly Func<ContainerTarget, IContainerRegistry> open;
 
     /// <summary>
     /// Creates a publisher.
@@ -19,12 +19,12 @@ public sealed class ContainerPublisher
         ArgumentNullException.ThrowIfNull(http);
     }
 
-    internal ContainerPublisher(Func<ContainerSettings, IContainerRegistry> open) => this.open = open;
+    internal ContainerPublisher(Func<ContainerTarget, IContainerRegistry> open) => this.open = open;
 
     /// <summary>
     /// The login of an entry, or null to ask anonymously when a variable is not set.
     /// </summary>
-    internal static RegistryCredentials? Credentials(ContainerSettings settings, Func<string, string?> environment)
+    internal static RegistryCredentials? Credentials(ContainerTarget settings, Func<string, string?> environment)
     {
         // Settings that code builds don't go through the npr.json checks.
         settings.CheckLogin($"The container entry {settings.Name}");
@@ -63,7 +63,7 @@ public sealed class ContainerPublisher
     /// <summary>
     /// Builds the index of every entry, and with <paramref name="publishes"/> fails when a registry holds another image under the version. It writes nothing.
     /// </summary>
-    internal void Check(IReadOnlyList<ContainerSettings> containers, ReleaseAssets assets, ReleaseVersion version, bool publishes, Action<string> progress)
+    internal void Check(IReadOnlyList<ContainerTarget> containers, ReleaseAssets assets, ReleaseVersion version, bool publishes, Action<string> progress)
     {
         var read = new Dictionary<string, ContainerImage>(StringComparer.Ordinal);
         Each(containers, "The container check", settings =>
@@ -81,7 +81,7 @@ public sealed class ContainerPublisher
     /// <summary>
     /// Reads the tags of each registry, to find login and access problems before anything is built.
     /// </summary>
-    internal string Preflight(IReadOnlyList<ContainerSettings> containers, ReleaseVersion version)
+    internal string Preflight(IReadOnlyList<ContainerTarget> containers, ReleaseVersion version)
     {
         var found = new List<string>();
         Each(containers, "The container check", settings =>
@@ -98,7 +98,7 @@ public sealed class ContainerPublisher
     /// <summary>
     /// Pushes to each registry what it lacks, then reads every tag back. A failed registry does not stop the others.
     /// </summary>
-    internal void Publish(IReadOnlyList<ContainerSettings> containers, ReleaseAssets assets, ReleaseVersion version, Action<string> progress)
+    internal void Publish(IReadOnlyList<ContainerTarget> containers, ReleaseAssets assets, ReleaseVersion version, Action<string> progress)
     {
         var read = new Dictionary<string, ContainerImage>(StringComparer.Ordinal);
         Each(containers, "Container publication", settings =>
@@ -174,7 +174,7 @@ public sealed class ContainerPublisher
         return tags;
     }
 
-    private static List<ContainerImage> Images(ContainerSettings settings, ReleaseAssets assets, Dictionary<string, ContainerImage> read)
+    private static List<ContainerImage> Images(ContainerTarget settings, ReleaseAssets assets, Dictionary<string, ContainerImage> read)
     {
         var globs = settings.Images.Select(pattern => Glob.Parse(pattern, "containers images")).ToList();
         var files = assets.Files.Select(file => file.Name).Where(file => globs.Any(glob => glob.IsMatch(file))).ToList();
@@ -202,7 +202,7 @@ public sealed class ContainerPublisher
     }
 
     // Registries are independent, so try each one and report every failure together.
-    private static void Each(IReadOnlyList<ContainerSettings> containers, string operation, Action<ContainerSettings> run)
+    private static void Each(IReadOnlyList<ContainerTarget> containers, string operation, Action<ContainerTarget> run)
     {
         var failures = new List<string>();
         foreach (var settings in containers)

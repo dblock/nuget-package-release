@@ -91,5 +91,5 @@ public sealed record NprHost
     /// <summary>
     /// The hooks, for a project runner with its own release code.
     /// </summary>
-    public ReleaseHooks Hooks { get; init; } = new();
+    public LifecycleHooks Hooks { get; init; } = new();
 }

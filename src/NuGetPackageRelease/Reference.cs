@@ -8,7 +8,7 @@ namespace NuGetPackageRelease;
 /// </summary>
 /// <param name="File">The file, relative to the repository root, with forward slashes.</param>
 /// <param name="Pattern">The regular expression.</param>
-public sealed record VersionReference(string File, string Pattern)
+public sealed record Reference(string File, string Pattern)
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
@@ -72,7 +72,7 @@ public sealed record VersionReference(string File, string Pattern)
     /// <param name="setting">The setting and item, for errors.</param>
     /// <returns>The reference.</returns>
     /// <exception cref="ReleaseException">The object is not a valid reference.</exception>
-    internal static VersionReference Parse(JsonElement value, string setting)
+    internal static Reference Parse(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
@@ -103,7 +103,7 @@ public sealed record VersionReference(string File, string Pattern)
             throw new ReleaseException($"{setting} must have \"file\" and \"pattern\".");
         }
 
-        var reference = new VersionReference(file, pattern);
+        var reference = new Reference(file, pattern);
         _ = reference.Expression(setting);
         return reference;
     }

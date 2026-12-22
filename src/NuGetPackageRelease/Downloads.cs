@@ -9,9 +9,9 @@ namespace NuGetPackageRelease;
 /// One entry of the <c>download</c> setting: a source, and the directory that receives its files.
 /// </summary>
 /// <param name="Into">The repository-relative directory, ignored by Git and empty or absent, that receives the files.</param>
-public abstract record DownloadEntry(string Into)
+public abstract record Download(string Into)
 {
-    internal static DownloadEntry Parse(JsonElement value, string setting)
+    internal static Download Parse(JsonElement value, string setting)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
@@ -65,7 +65,7 @@ public abstract record DownloadEntry(string Into)
     /// </summary>
     /// <param name="downloader">Gives the HTTP and GitHub clients.</param>
     /// <param name="writer">Writes the files.</param>
-    internal abstract void Download(FileDownloader downloader, DownloadWriter writer);
+    internal abstract void Fetch(FileDownloader downloader, DownloadWriter writer);
 }
 
 /// <summary>
@@ -73,7 +73,7 @@ public abstract record DownloadEntry(string Into)
 /// </summary>
 /// <param name="Name">The name or glob of the artifacts.</param>
 /// <param name="Into">The repository-relative directory, ignored by Git and empty or absent, that receives the files.</param>
-public sealed record ArtifactDownload(string Name, string Into) : DownloadEntry(Into)
+public sealed record ArtifactDownload(string Name, string Into) : Download(Into)
 {
     internal static ArtifactDownload Parse(Dictionary<string, string> values, string into, string setting)
     {
@@ -83,7 +83,7 @@ public sealed record ArtifactDownload(string Name, string Into) : DownloadEntry(
         return new ArtifactDownload(name, into);
     }
 
-    internal override void Download(FileDownloader downloader, DownloadWriter writer)
+    internal override void Fetch(FileDownloader downloader, DownloadWriter writer)
     {
         var (github, id) = downloader.Run();
         var selected = new List<GitHubArtifact>();
@@ -143,7 +143,7 @@ public sealed record ArtifactDownload(string Name, string Into) : DownloadEntry(
 /// <param name="Tag">The tag of the release.</param>
 /// <param name="Name">The name or glob of the assets.</param>
 /// <param name="Into">The repository-relative directory, ignored by Git and empty or absent, that receives the files.</param>
-public sealed record ReleaseAssetDownload(string Tag, string Name, string Into) : DownloadEntry(Into)
+public sealed record ReleaseAssetDownload(string Tag, string Name, string Into) : Download(Into)
 {
     internal static ReleaseAssetDownload Parse(Dictionary<string, string> values, string into, string setting)
     {
@@ -159,7 +159,7 @@ public sealed record ReleaseAssetDownload(string Tag, string Name, string Into) 
         return new ReleaseAssetDownload(tag, name, into);
     }
 
-    internal override void Download(FileDownloader downloader, DownloadWriter writer)
+    internal override void Fetch(FileDownloader downloader, DownloadWriter writer)
     {
         var github = downloader.Repository();
         var release = github.FindRelease(Tag);
@@ -206,7 +206,7 @@ public sealed record ReleaseAssetDownload(string Tag, string Name, string Into) 
 /// <param name="Sha256">The SHA-256 that the file must have, as hexadecimal digits.</param>
 /// <param name="Name">The file name of the file in <paramref name="Into"/>.</param>
 /// <param name="Into">The repository-relative directory, ignored by Git and empty or absent, that receives the file.</param>
-public sealed record UrlDownload(Uri Url, string Sha256, string Name, string Into) : DownloadEntry(Into)
+public sealed record UrlDownload(Uri Url, string Sha256, string Name, string Into) : Download(Into)
 {
     internal static UrlDownload Parse(Dictionary<string, string> values, string into, string setting)
     {
@@ -237,7 +237,7 @@ public sealed record UrlDownload(Uri Url, string Sha256, string Name, string Int
         return new UrlDownload(url, sha256.ToLowerInvariant(), name, into);
     }
 
-    internal override void Download(FileDownloader downloader, DownloadWriter writer)
+    internal override void Fetch(FileDownloader downloader, DownloadWriter writer)
     {
         var path = writer.Temporary();
         var (_, digest) = FileDownloader.Save(downloader.Http, new HttpRequestMessage(HttpMethod.Get, Url), path, FileDownloader.Limit);
@@ -289,7 +289,7 @@ public sealed class FileDownloader(HttpClient http, Func<GitHubClient> repositor
     /// <param name="runner">Runs <c>git check-ignore</c>.</param>
     /// <param name="progress">Receives progress messages.</param>
     /// <exception cref="ReleaseException">A directory is not usable, a download failed or differs from its digest, or two downloads write the same file.</exception>
-    public void Download(string root, IReadOnlyList<DownloadEntry> entries, string temporary, ProcessRunner runner, Action<string> progress)
+    public void Download(string root, IReadOnlyList<Download> entries, string temporary, ProcessRunner runner, Action<string> progress)
     {
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentNullException.ThrowIfNull(runner);
@@ -311,7 +311,7 @@ public sealed class FileDownloader(HttpClient http, Func<GitHubClient> repositor
             foreach (var entry in entries)
             {
                 Directory.CreateDirectory(Path.Combine(root, entry.Into));
-                entry.Download(this, writer);
+                entry.Fetch(this, writer);
             }
         }
         finally
@@ -429,7 +429,7 @@ public sealed class FileDownloader(HttpClient http, Func<GitHubClient> repositor
     /// <param name="entries">The entries.</param>
     /// <param name="runner">Runs <c>git check-ignore</c>.</param>
     /// <exception cref="ReleaseException">A directory is not usable.</exception>
-    internal static void CheckDirectories(string root, IReadOnlyList<DownloadEntry> entries, ProcessRunner runner)
+    internal static void CheckDirectories(string root, IReadOnlyList<Download> entries, ProcessRunner runner)
     {
         foreach (var into in entries.Select(entry => entry.Into).Distinct(StringComparer.Ordinal))
         {

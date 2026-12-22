@@ -24,7 +24,7 @@ public sealed class ContainerPublisherTests : IDisposable
 
     private static ReleaseVersion Version => ReleaseFixture.Version;
 
-    private static ContainerSettings Settings(string registry = "registry.example.com", string images = "widget-*.tar") => new() { Registry = registry, Repository = "widget", Images = [images] };
+    private static ContainerTarget Settings(string registry = "registry.example.com", string images = "widget-*.tar") => new() { Registry = registry, Repository = "widget", Images = [images] };
 
     private ContainerPublisher Publisher => new(_ => registry);
 

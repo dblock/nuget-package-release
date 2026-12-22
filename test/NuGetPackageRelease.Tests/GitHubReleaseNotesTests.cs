@@ -15,14 +15,14 @@ public sealed class GitHubReleaseNotesTests : IDisposable
     public GitHubReleaseNotesTests()
     {
         fixture.Environment["GITHUB_ACTIONS"] = "true";
-        fixture.Environment["GITHUB_REPOSITORY"] = SimulatedGitHub.DefaultRepository;
+        fixture.Environment["GITHUB_REPOSITORY"] = SimulatedReleaseHost.DefaultRepository;
         fixture.Environment["RUNNER_TEMP"] = fixture.Git.Temporary;
     }
 
     [Fact]
     public void ReadsTheSetting()
     {
-        var config = NprConfig.Parse("""{ "changelog-format": "github-release-notes" }""");
+        var config = Configuration.Parse("""{ "changelog-format": "github-release-notes" }""");
         Assert.Equal(ChangelogFormat.GitHubReleaseNotes, config.ChangelogFormat);
 
         // The changelog is never read, even when the file exists.
@@ -33,7 +33,7 @@ public sealed class GitHubReleaseNotesTests : IDisposable
     [InlineData("""{ "changelog-format": "github-release-notes", "placeholder": "- Your change." }""", "npr.json sets \"placeholder\", which only applies to Intridea changelogs.")]
     [InlineData("""{ "changelog-format": "github-release-notes", "destinations": ["nuget"] }""", "npr.json sets \"changelog-format\" to \"github-release-notes\", which needs \"github\" in \"destinations\".")]
     public void RejectsSettingsThatDoNotApply(string json, string message) =>
-        Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
+        Assert.Equal(message, Assert.Throws<ReleaseException>(() => Configuration.Parse(json)).Message);
 
     [Fact]
     public void AsksGitHubForNotesBoundedByTheSourceAndThePreviousTag()
@@ -183,7 +183,7 @@ public sealed class GitHubReleaseNotesTests : IDisposable
         fixture.Run(ReleaseMode.Prepare);
         fixture.Git.Run("tag", "--force", "v1.2.3", "v1.2.3^{}");
         using var http = new HttpClient(fixture.GitHub);
-        var options = fixture.Options(new NprConfig { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes }) with { ReleaseNotes = new GitHubReleaseNotes(fixture.GitHub.Client(http)) };
+        var options = fixture.Options(new Configuration { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes }) with { ReleaseNotes = new GitHubReleaseNotes(fixture.GitHub.Client(http)) };
 
         var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options).Run(ReleaseMode.Release));
 
@@ -210,7 +210,7 @@ public sealed class GitHubReleaseNotesTests : IDisposable
     public void NeedsAProviderAndAGitHubReleaseInTheEngine()
     {
         using var http = new HttpClient(fixture.GitHub);
-        var config = new NprConfig { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes };
+        var config = new Configuration { Validation = [], ChangelogFormat = ChangelogFormat.GitHubReleaseNotes };
         var withoutRelease = fixture.Options(config with { Destinations = [Destination.NuGet] }) with { ReleaseNotes = new GitHubReleaseNotes(fixture.GitHub.Client(http)) };
 
         Assert.Equal("changelog-format \"github-release-notes\" needs a release notes provider and a GitHub Release.", fixture.Fails(ReleaseMode.Prepare, config).Message);

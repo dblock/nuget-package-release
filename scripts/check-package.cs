@@ -59,7 +59,7 @@ try
     var runner = Path.Combine(consumer.FullName, "Runner");
     Run(consumer.FullName, "dotnet", "new", "console", "--output", runner);
     Run(runner, "dotnet", "add", "package", library, "--version", version);
-    File.WriteAllText(Path.Combine(runner, "Program.cs"), "return NuGetPackageRelease.NprCli.Run(args, Console.Out, Console.Error, new NuGetPackageRelease.NprHost { Hooks = new NuGetPackageRelease.ReleaseHooks() });\n");
+    File.WriteAllText(Path.Combine(runner, "Program.cs"), "return NuGetPackageRelease.NprCli.Run(args, Console.Out, Console.Error, new NuGetPackageRelease.NprHost { Hooks = new NuGetPackageRelease.LifecycleHooks() });\n");
     var referenced = Run(runner, "dotnet", "run", "--", "--version").Trim();
     if (referenced != version)
     {

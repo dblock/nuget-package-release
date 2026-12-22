@@ -26,7 +26,7 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     [Fact]
     public void UsesTheConfiguredDefaultBranch()
     {
-        var error = fixture.Fails(config: new NprConfig { Validation = [], DefaultBranch = "main" });
+        var error = fixture.Fails(config: new Configuration { Validation = [], DefaultBranch = "main" });
 
         Assert.Equal("Releases run on the default branch main, not on master.", error.Message);
     }
@@ -34,7 +34,7 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     [Fact]
     public void PrefersTheDefaultBranchOption()
     {
-        var options = fixture.Options(new NprConfig { Validation = [], DefaultBranch = "master" }) with { DefaultBranch = "trunk" };
+        var options = fixture.Options(new Configuration { Validation = [], DefaultBranch = "master" }) with { DefaultBranch = "trunk" };
 
         var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options).Run(ReleaseMode.Prepare));
 
@@ -124,7 +124,7 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     public void RunsHooksAroundEachStepInOrder()
     {
         var calls = new List<string>();
-        var hooks = new ReleaseHooks();
+        var hooks = new LifecycleHooks();
         foreach (var step in Enum.GetValues<ReleaseStep>())
         {
             hooks.Before(step, context => calls.Add($"before {context.Step} after [{string.Join(",", context.Completed)}]"));
@@ -136,25 +136,25 @@ public sealed class ReleaseEngineGuardTests : IDisposable
 
         Assert.Equal(
         [
-            "before Guard after []", "second before Guard", "after Guard packed False",
-            "before Validate after [Guard]", "second before Validate", "after Validate packed False",
-            "before Prepare after [Guard,Validate]", "second before Prepare", "after Prepare packed False",
-            "before Commit after [Guard,Validate,Prepare]", "second before Commit", "after Commit packed False",
-            "before Pack after [Guard,Validate,Prepare,Commit]", "second before Pack", "after Pack packed True",
-            "before Tag after [Guard,Validate,Prepare,Commit,Pack]", "second before Tag", "after Tag packed True",
-            "before Publish after [Guard,Validate,Prepare,Commit,Pack,Tag]", "second before Publish", "after Publish packed True",
-            "before Push after [Guard,Validate,Prepare,Commit,Pack,Tag,Publish]", "second before Push", "after Push packed True",
-            "before Host after [Guard,Validate,Prepare,Commit,Pack,Tag,Publish,Push]", "second before Host", "after Host packed True",
-            "before Next after [Guard,Validate,Prepare,Commit,Pack,Tag,Publish,Push,Host]", "second before Next", "after Next packed True",
-            "before Verify after [Guard,Validate,Prepare,Commit,Pack,Tag,Publish,Push,Host,Next]", "second before Verify", "after Verify packed True",
+            "before Capture after []", "second before Capture", "after Capture packed False",
+            "before Validate after [Capture]", "second before Validate", "after Validate packed False",
+            "before Prepare after [Capture,Validate]", "second before Prepare", "after Prepare packed False",
+            "before Commit after [Capture,Validate,Prepare]", "second before Commit", "after Commit packed False",
+            "before Build after [Capture,Validate,Prepare,Commit]", "second before Build", "after Build packed True",
+            "before Tag after [Capture,Validate,Prepare,Commit,Build]", "second before Tag", "after Tag packed True",
+            "before Publish after [Capture,Validate,Prepare,Commit,Build,Tag]", "second before Publish", "after Publish packed True",
+            "before Push after [Capture,Validate,Prepare,Commit,Build,Tag,Publish]", "second before Push", "after Push packed True",
+            "before Host after [Capture,Validate,Prepare,Commit,Build,Tag,Publish,Push]", "second before Host", "after Host packed True",
+            "before Next after [Capture,Validate,Prepare,Commit,Build,Tag,Publish,Push,Host]", "second before Next", "after Next packed True",
+            "before Verify after [Capture,Validate,Prepare,Commit,Build,Tag,Publish,Push,Host,Next]", "second before Verify", "after Verify packed True",
         ], calls);
     }
 
     [Fact]
     public void GivesHooksTheVersions()
     {
-        ReleaseStepContext? seen = null;
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Tag, context => seen = context);
+        ReleaseHookContext? seen = null;
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Tag, context => seen = context);
 
         fixture.Run(ReleaseMode.Prepare, hooks: hooks);
 
@@ -169,7 +169,7 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     {
         fixture.Run(ReleaseMode.Prepare);
         var calls = new List<ReleaseStep>();
-        var hooks = new ReleaseHooks();
+        var hooks = new LifecycleHooks();
         foreach (var step in Enum.GetValues<ReleaseStep>())
         {
             hooks.Before(step, context => calls.Add(context.Step));
@@ -177,13 +177,13 @@ public sealed class ReleaseEngineGuardTests : IDisposable
 
         fixture.Run(ReleaseMode.Prepare, hooks: hooks);
 
-        Assert.Equal([ReleaseStep.Guard, ReleaseStep.Validate, ReleaseStep.Pack, ReleaseStep.Tag], calls);
+        Assert.Equal([ReleaseStep.Capture, ReleaseStep.Validate, ReleaseStep.Build, ReleaseStep.Tag], calls);
     }
 
     [Fact]
     public void CommitsFilesThatPrepareHooksChange()
     {
-        var hooks = new ReleaseHooks()
+        var hooks = new LifecycleHooks()
             .Before(ReleaseStep.Prepare, _ => fixture.Write("BEFORE.md", "Before.\n"))
             .After(ReleaseStep.Prepare, _ => fixture.Write("AFTER.md", "After.\n"));
 
@@ -196,7 +196,7 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     [Fact]
     public void CommitsFilesThatHooksBeforeTheNextStepChange()
     {
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Next, _ => fixture.Write("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("<Authors>Example</Authors>", "<Authors>Example Team</Authors>", StringComparison.Ordinal)));
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Next, _ => fixture.Write("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("<Authors>Example</Authors>", "<Authors>Example Team</Authors>", StringComparison.Ordinal)));
 
         fixture.Run(hooks: hooks);
 
@@ -206,17 +206,17 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ReleaseStep.Guard, true, "before the guard")]
+    [InlineData(ReleaseStep.Capture, true, "before the capture")]
     [InlineData(ReleaseStep.Validate, false, "after the validate")]
     [InlineData(ReleaseStep.Commit, false, "after the commit")]
-    [InlineData(ReleaseStep.Pack, true, "before the pack")]
+    [InlineData(ReleaseStep.Build, true, "before the build")]
     [InlineData(ReleaseStep.Publish, false, "after the publish")]
     [InlineData(ReleaseStep.Next, false, "after the next")]
     [InlineData(ReleaseStep.Verify, true, "before the verify")]
     public void RefusesHooksThatChangeFilesOutsideThePrepareAndNextSteps(ReleaseStep step, bool before, string where)
     {
-        var hooks = new ReleaseHooks();
-        void Edit(ReleaseStepContext context) => fixture.Write("HOOK.md", "Hook.\n");
+        var hooks = new LifecycleHooks();
+        void Edit(ReleaseHookContext context) => fixture.Write("HOOK.md", "Hook.\n");
         _ = before ? hooks.Before(step, Edit) : hooks.After(step, Edit);
 
         var error = fixture.Fails(hooks: hooks);
@@ -227,8 +227,8 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     [Fact]
     public void RequiresHooks()
     {
-        Assert.Throws<ArgumentNullException>(() => new ReleaseHooks().Before(ReleaseStep.Guard, null!));
-        Assert.Throws<ArgumentNullException>(() => new ReleaseHooks().After(ReleaseStep.Guard, null!));
+        Assert.Throws<ArgumentNullException>(() => new LifecycleHooks().Before(ReleaseStep.Capture, null!));
+        Assert.Throws<ArgumentNullException>(() => new LifecycleHooks().After(ReleaseStep.Capture, null!));
     }
 
     [Fact]

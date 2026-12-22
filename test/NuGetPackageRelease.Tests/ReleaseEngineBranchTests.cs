@@ -9,7 +9,7 @@ public sealed class ReleaseEngineBranchTests : IDisposable
 {
     private const string Stable = "1-2-stable";
 
-    private static readonly NprConfig Listed = new() { Validation = [], Branches = ["master", Stable] };
+    private static readonly Configuration Listed = new() { Validation = [], Branches = ["master", Stable] };
 
     private readonly ReleaseFixture fixture = new();
 
@@ -52,7 +52,7 @@ public sealed class ReleaseEngineBranchTests : IDisposable
     [Fact]
     public void RefusesTheDefaultBranchWhenItIsNotListed()
     {
-        var error = fixture.Fails(config: new NprConfig { Validation = [], Branches = [Stable] });
+        var error = fixture.Fails(config: new Configuration { Validation = [], Branches = [Stable] });
 
         Assert.Equal("Releases run on the branches 1-2-stable, not on master.", error.Message);
     }
@@ -99,7 +99,7 @@ public sealed class ReleaseEngineBranchTests : IDisposable
     {
         SwitchToStable();
         string? other = null;
-        var hooks = new ReleaseHooks().After(ReleaseStep.Publish, _ => other = fixture.Git.PushElsewhere());
+        var hooks = new LifecycleHooks().After(ReleaseStep.Publish, _ => other = fixture.Git.PushElsewhere());
 
         var result = fixture.Run(config: Listed, hooks: hooks);
 
@@ -113,7 +113,7 @@ public sealed class ReleaseEngineBranchTests : IDisposable
         SwitchToStable();
         var master = fixture.Git.Git.RemoteBranch("origin", "master");
         string? other = null;
-        var hooks = new ReleaseHooks().After(ReleaseStep.Publish, _ => other = fixture.Git.PushElsewhere(Stable));
+        var hooks = new LifecycleHooks().After(ReleaseStep.Publish, _ => other = fixture.Git.PushElsewhere(Stable));
 
         var error = fixture.Fails(config: Listed, hooks: hooks);
 

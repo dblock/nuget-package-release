@@ -11,6 +11,7 @@
 - [#50](https://github.com/dblock/nuget-package-release/pull/50): Set the Git identity of release commits and tags with `git-user-name` and `git-user-email`, in `npr.json` or as workflow and action inputs - [@dblock](https://github.com/dblock).
 - [#51](https://github.com/dblock/nuget-package-release/pull/51): Explain why there are no `bootstrap`, `reserve`, and `trust` commands for new packages - [@dblock](https://github.com/dblock).
 - [#53](https://github.com/dblock/nuget-package-release/pull/53): Shorten the documentation, describe only where npr differs from the common Releases as Code design, and pin the examples to v0.2.0 - [@dblock](https://github.com/dblock).
+- [#54](https://github.com/dblock/nuget-package-release/pull/54): Rename public names to the [common names](https://github.com/dblock/releases-as-code/blob/master/design/names.md), such as `package-command`, the `nuget-api-key` secret, and `LifecycleHooks`. This is a breaking change. [Upgrading](UPGRADING.md) lists each old and new name - [@dblock](https://github.com/dblock).
 
 ## 0.2.0 (2026/12/19)
 

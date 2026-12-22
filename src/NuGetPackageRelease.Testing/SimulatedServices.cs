@@ -8,7 +8,7 @@ namespace NuGetPackageRelease.Testing;
 /// </summary>
 /// <param name="feed">The simulated nuget.org.</param>
 /// <param name="gitHub">The simulated GitHub.</param>
-public sealed class SimulatedServices(SimulatedNuGetFeed feed, SimulatedGitHub gitHub) : HttpMessageHandler
+public sealed class SimulatedServices(SimulatedRegistry feed, SimulatedReleaseHost gitHub) : HttpMessageHandler
 {
     /// <summary>
     /// The URL that GitHub Actions gives for OpenID Connect token requests. Set <c>ACTIONS_ID_TOKEN_REQUEST_URL</c> to it to simulate trusted publishing.
@@ -38,12 +38,12 @@ public sealed class SimulatedServices(SimulatedNuGetFeed feed, SimulatedGitHub g
     /// <summary>
     /// The simulated nuget.org.
     /// </summary>
-    public SimulatedNuGetFeed Feed { get; } = feed;
+    public SimulatedRegistry Feed { get; } = feed;
 
     /// <summary>
     /// The simulated GitHub.
     /// </summary>
-    public SimulatedGitHub GitHub { get; } = gitHub;
+    public SimulatedReleaseHost GitHub { get; } = gitHub;
 
     /// <summary>
     /// The path, query, and authorization of each OpenID Connect token request.
@@ -76,8 +76,8 @@ public sealed class SimulatedServices(SimulatedNuGetFeed feed, SimulatedGitHub g
             return WebFiles.TryGetValue(path, out var bytes) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) } : new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        HttpMessageHandler target = host == SimulatedNuGetFeed.Source.Host ? Feed
-            : host == SimulatedGitHub.Api.Host || host == SimulatedGitHub.Uploads.Host || host == SimulatedGitHub.Storage.Host ? GitHub
+        HttpMessageHandler target = host == SimulatedRegistry.Source.Host ? Feed
+            : host == SimulatedReleaseHost.Api.Host || host == SimulatedReleaseHost.Uploads.Host || host == SimulatedReleaseHost.Storage.Host ? GitHub
             : throw new InvalidOperationException($"The simulated services do not answer {request.RequestUri.GetLeftPart(UriPartial.Authority)}.");
         using var invoker = new HttpMessageInvoker(target, disposeHandler: false);
         return invoker.Send(request, cancellationToken);

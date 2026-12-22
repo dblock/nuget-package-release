@@ -117,7 +117,7 @@ public static class NprCli
                 }
                 catch (ReleaseException exception)
                 {
-                    return Fail(error, args[0] == "verify" ? exception.Message : $"{exception.Message} Or name a channel of {NprConfig.FileName}, such as next.");
+                    return Fail(error, args[0] == "verify" ? exception.Message : $"{exception.Message} Or name a channel of {Configuration.FileName}, such as next.");
                 }
             }
         }
@@ -207,7 +207,7 @@ public static class NprCli
         try
         {
             var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
-            var config = NprConfig.Load(root, values.GetValueOrDefault("--config"));
+            var config = Configuration.Load(root, values.GetValueOrDefault("--config"));
             if (args[0] == "preflight")
             {
                 return Preflight(root, config, version, channel, output, error, host);
@@ -243,7 +243,7 @@ public static class NprCli
         return result.ExitCode;
     }
 
-    private static int Release(ReleaseMode mode, string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion? version, string? channel, long? artifactId, (bool Required, ReleaseAttestation? Attestation) attest, TextWriter output, TextWriter error, NprHost host)
+    private static int Release(ReleaseMode mode, string root, Configuration config, Dictionary<string, string> values, ReleaseVersion? version, string? channel, long? artifactId, (bool Required, ReleaseAttestation? Attestation) attest, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var artifacts = values.TryGetValue("--artifact-directory", out var directory)
@@ -263,9 +263,9 @@ public static class NprCli
             Identity = Identity(config, root, actions, host),
             Version = version,
             PrereleaseChannel = channel,
-            NuGet = nuget,
+            Publisher = nuget,
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget),
-            GitHub = publishes ? github : null,
+            Host = publishes ? github : null,
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             PreservedArtifact = artifactId is { } artifact ? Preserved(artifact, root, host) : null,
             RequirePreservedArtifact = actions,
@@ -286,7 +286,7 @@ public static class NprCli
     }
 
     // A workflow input wins over npr.json, which wins over the GitHub Actions bot. Outside Actions, Git's configuration fills in.
-    private static (string Name, string Email)? Identity(NprConfig config, string root, bool actions, NprHost host)
+    private static (string Name, string Email)? Identity(Configuration config, string root, bool actions, NprHost host)
     {
         var name = Input("NPR_GIT_USER_NAME") ?? config.GitUserName;
         var email = Input("NPR_GIT_USER_EMAIL") ?? config.GitUserEmail;
@@ -297,7 +297,7 @@ public static class NprCli
 
         return (name ?? (actions ? Git.ActionsIdentity.Name : Configured("user.name")), email ?? (actions ? Git.ActionsIdentity.Email : Configured("user.email")));
 
-        string? Input(string variable) => Present(host.Environment(variable)) is { } value ? NprConfig.GitIdentity(value, variable) : null;
+        string? Input(string variable) => Present(host.Environment(variable)) is { } value ? Configuration.GitIdentity(value, variable) : null;
 
         string Configured(string key)
         {
@@ -309,7 +309,7 @@ public static class NprCli
     }
 
     // A preflight runs no hooks, and checks only what it can without changing anything.
-    private static int Preflight(string root, NprConfig config, ReleaseVersion? version, string? channel, TextWriter output, TextWriter error, NprHost host)
+    private static int Preflight(string root, Configuration config, ReleaseVersion? version, string? channel, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
@@ -327,10 +327,10 @@ public static class NprCli
             Identity = Identity(config, root, actions, host),
             Version = version,
             PrereleaseChannel = channel,
-            NuGet = nuget,
+            Publisher = nuget,
             ApiKey = () => throw new ReleaseException("A preflight never publishes."),
             CredentialsCheck = () => NuGetCredentials.Check(host.Environment, host.Http, nuget),
-            GitHub = github,
+            Host = github,
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             Rulesets = rulesets,
             ReleaseNotes = Notes(config, channel, github),
@@ -355,7 +355,7 @@ public static class NprCli
         return 0;
     }
 
-    private static int Verify(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, bool attest, TextWriter output, TextWriter error, NprHost host)
+    private static int Verify(string root, Configuration config, Dictionary<string, string> values, ReleaseVersion version, bool attest, TextWriter output, TextWriter error, NprHost host)
     {
         var artifacts = Path.GetFullPath(Path.Combine(root, values["--artifact-directory"]));
         var tag = $"v{version}";
@@ -408,10 +408,10 @@ public static class NprCli
     }
 
     // The packages and the release assets beside them must each have a build provenance attestation of the repository.
-    private static List<string> VerifyAttestations(string root, NprConfig config, string artifacts, PackedPackages packages, TextWriter error, NprHost host)
+    private static List<string> VerifyAttestations(string root, Configuration config, string artifacts, PackedPackages packages, TextWriter error, NprHost host)
     {
         var repository = Repository(config, root, host.Environment("GITHUB_ACTIONS") == "true", host)
-            ?? throw new ReleaseException($"Checking attestations needs a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.");
+            ?? throw new ReleaseException($"Checking attestations needs a GitHub repository. Set \"github-repository\" in {Configuration.FileName}.");
         var assets = Path.Combine(artifacts, PreparedRelease.AssetsDirectory);
         var files = packages.All.Select(package => package.Path)
             .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets).Order(StringComparer.Ordinal) : [])
@@ -432,12 +432,12 @@ public static class NprCli
     }
 
     // A channel prerelease, built from every push, takes GitHub's notes also when they list no pull request.
-    private static GitHubReleaseNotes? Notes(NprConfig config, string? channel, GitHubClient? github) =>
+    private static GitHubReleaseNotes? Notes(Configuration config, string? channel, GitHubClient? github) =>
         channel is not null && github is not null ? new GitHubReleaseNotes(github, requirePullRequests: false)
         : config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes ? new GitHubReleaseNotes(github!)
         : null;
 
-    private static GitHubClient? GitHub(NprConfig config, string root, bool actions, HttpClient http, NprHost host, TextWriter error)
+    private static GitHubClient? GitHub(Configuration config, string root, bool actions, HttpClient http, NprHost host, TextWriter error)
     {
         if (!config.ReleasesOnGitHub)
         {
@@ -447,7 +447,7 @@ public static class NprCli
         var repository = Repository(config, root, actions, host);
         if (repository is null && config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes)
         {
-            throw new ReleaseException($"{config.Remote} is not on GitHub, and changelog-format \"github-release-notes\" needs a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.");
+            throw new ReleaseException($"{config.Remote} is not on GitHub, and changelog-format \"github-release-notes\" needs a GitHub repository. Set \"github-repository\" in {Configuration.FileName}.");
         }
 
         if (repository is null)
@@ -461,14 +461,14 @@ public static class NprCli
     }
 
     // GitHub clients are created only when a download needs them, so a missing token or run is reported only then.
-    private static FileDownloader Downloader(NprConfig config, string root, bool actions, NprHost host)
+    private static FileDownloader Downloader(Configuration config, string root, bool actions, NprHost host)
     {
         var http = host.DownloadHttp;
         GitHubClient Client(string repository) => new(http, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads);
         return new FileDownloader(
             http,
             () => Client(Repository(config, root, actions, host)
-                ?? throw new ReleaseException($"Release downloads need a GitHub repository. Set \"github-repository\" in {NprConfig.FileName}.")),
+                ?? throw new ReleaseException($"Release downloads need a GitHub repository. Set \"github-repository\" in {Configuration.FileName}.")),
             () => actions && Present(host.Environment("GITHUB_REPOSITORY")) is { } repository && long.TryParse(host.Environment("GITHUB_RUN_ID"), System.Globalization.CultureInfo.InvariantCulture, out var run) && run > 0
                 ? (Client(repository), run)
                 : throw new ReleaseException("Artifact downloads need a GitHub Actions run, with GITHUB_RUN_ID and GITHUB_REPOSITORY."));
@@ -489,15 +489,15 @@ public static class NprCli
     }
 
     // Where the release commit says the release went, or else the current configuration, for one that no longer parses.
-    private static IReadOnlyList<Destination> ReleasedDestinations(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, string commit, NprHost host)
+    private static IReadOnlyList<Destination> ReleasedDestinations(string root, Configuration config, Dictionary<string, string> values, ReleaseVersion version, string commit, NprHost host)
     {
         var git = Git.Open(root, host.Runner);
         git.FetchTagCommits(config.Remote, [$"v{version}"]);
-        var path = git.RepositoryPathOf(root, values.GetValueOrDefault("--config") ?? NprConfig.FileName);
+        var path = git.RepositoryPathOf(root, values.GetValueOrDefault("--config") ?? Configuration.FileName);
         var released = config;
         try
         {
-            released = git.FileAt(commit, path) is { } json ? NprConfig.Parse(json, path) : config;
+            released = git.FileAt(commit, path) is { } json ? Configuration.Parse(json, path) : config;
         }
         catch (ReleaseException)
         {
@@ -510,7 +510,7 @@ public static class NprCli
     }
 
     // The release commit records which floating tags the release moves, so a release from before the setting has none to check.
-    private static IReadOnlyList<string> VerifyFloatingTags(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, string commit, NprHost host)
+    private static IReadOnlyList<string> VerifyFloatingTags(string root, Configuration config, Dictionary<string, string> values, ReleaseVersion version, string commit, NprHost host)
     {
         if (version.IsPrerelease)
         {
@@ -519,7 +519,7 @@ public static class NprCli
 
         var git = Git.Open(root, host.Runner);
         git.FetchTagCommits(config.Remote, [$"v{version}"]);
-        var path = git.RepositoryPathOf(root, values.GetValueOrDefault("--config") ?? NprConfig.FileName);
+        var path = git.RepositoryPathOf(root, values.GetValueOrDefault("--config") ?? Configuration.FileName);
         var kinds = git.FileAt(commit, path) is { } json ? FloatingTags.RecordedKinds(json, path) : [];
         if (kinds.Count == 0)
         {
@@ -531,7 +531,7 @@ public static class NprCli
     }
 
     // The configured repository, else the Actions repository, else the remote when it is on GitHub.
-    private static string? Repository(NprConfig config, string root, bool actions, NprHost host) =>
+    private static string? Repository(Configuration config, string root, bool actions, NprHost host) =>
         config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner);
 
     private static string? RemoteRepository(string remote, string root, ProcessRunner runner)

@@ -13,7 +13,7 @@ public sealed class ReleasePhaseTests : IDisposable
 
     public ReleasePhaseTests() => http = new HttpClient(fixture.GitHub);
 
-    private NprConfig Config { get; } = new() { Validation = [], ArtifactCheckCommand = ["git", "--version"], Assets = ["Widget/Widget.cs"] };
+    private Configuration Config { get; } = new() { Validation = [], ArtifactCheckCommand = ["git", "--version"], Assets = ["Widget/Widget.cs"] };
 
     [Fact]
     public void PublishesThePreparedFilesWithoutPackingAgain()
@@ -57,7 +57,7 @@ public sealed class ReleasePhaseTests : IDisposable
     {
         var successes = 0;
         var failures = 0;
-        var hooks = new ReleaseHooks().OnSuccess(_ => successes++).OnFailure(_ => failures++);
+        var hooks = new LifecycleHooks().OnSuccess(_ => successes++).OnFailure(_ => failures++);
 
         fixture.Run(ReleaseMode.PreparePhase, Config, hooks);
         Assert.Equal(0, successes);
@@ -73,7 +73,7 @@ public sealed class ReleasePhaseTests : IDisposable
         Exception? seen = null;
         fixture.Git.Run("switch", "--quiet", "--create", "feature");
 
-        var error = fixture.Fails(ReleaseMode.PreparePhase, Config, new ReleaseHooks().OnFailure(failure => seen = failure));
+        var error = fixture.Fails(ReleaseMode.PreparePhase, Config, new LifecycleHooks().OnFailure(failure => seen = failure));
 
         Assert.Same(error, seen);
     }
@@ -87,7 +87,7 @@ public sealed class ReleasePhaseTests : IDisposable
         Exception? seen = null;
         var successes = 0;
 
-        var error = Assert.Throws<ReleaseException>(() => Publish(artifacts, new PreservedArtifact(fixture.GitHub.Client(http), artifact.Id, 1000, 1), new ReleaseHooks().OnFailure(failure => seen = failure).OnSuccess(_ => successes++)));
+        var error = Assert.Throws<ReleaseException>(() => Publish(artifacts, new PreservedArtifact(fixture.GitHub.Client(http), artifact.Id, 1000, 1), new LifecycleHooks().OnFailure(failure => seen = failure).OnSuccess(_ => successes++)));
 
         Assert.Same(error, seen);
         Assert.Equal(0, successes);
@@ -98,7 +98,7 @@ public sealed class ReleasePhaseTests : IDisposable
     {
         fixture.Run(ReleaseMode.PreparePhase, Config);
         Exception? seen = null;
-        var options = fixture.Options(Config, new ReleaseHooks().OnFailure(failure => seen = failure)) with { ArtifactDirectory = Path.Combine(fixture.Git.Temporary, "artifacts-1"), RequirePreservedArtifact = true };
+        var options = fixture.Options(Config, new LifecycleHooks().OnFailure(failure => seen = failure)) with { ArtifactDirectory = Path.Combine(fixture.Git.Temporary, "artifacts-1"), RequirePreservedArtifact = true };
 
         var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(options).Run(ReleaseMode.PublishPhase));
 
@@ -270,7 +270,7 @@ public sealed class ReleasePhaseTests : IDisposable
         fixture.Dispose();
     }
 
-    private ReleaseResult Publish(string artifacts, PreservedArtifact? preserved = null, ReleaseHooks? hooks = null) =>
+    private ReleaseResult Publish(string artifacts, PreservedArtifact? preserved = null, LifecycleHooks? hooks = null) =>
         new ReleaseEngine(fixture.Options(Config, hooks) with { ArtifactDirectory = artifacts, PreservedArtifact = preserved }).Run(ReleaseMode.PublishPhase);
 
     // Like upload-artifact, the ZIP holds the kept files relative to the artifact directory.

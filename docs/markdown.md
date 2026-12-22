@@ -7,7 +7,7 @@ using NuGetPackageRelease;
 
 return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 {
-    Hooks = new ReleaseHooks().Before(ReleaseStep.Prepare, context =>
+    Hooks = new LifecycleHooks().Before(ReleaseStep.Prepare, context =>
     {
         var section = new MarkdownSection(Path.Combine(context.Root, "README.md"), "## Release Status");
         section.Replace($"Documentation for version {context.Version}.");

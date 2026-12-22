@@ -63,7 +63,7 @@ on:
         default: ''
         type: string
     secrets:
-      NUGET_API_KEY:
+      nuget-api-key:
         description: Optional nuget.org API key, used instead of trusted publishing
         required: false
     outputs:
@@ -151,7 +151,7 @@ jobs:
           version: ${{ inputs.version }}
           dotnet-version: ${{ inputs.dotnet-version }}
           nuget-user: ${{ inputs.nuget-user }}
-          nuget-api-key: ${{ secrets.NUGET_API_KEY }}
+          nuget-api-key: ${{ secrets.nuget-api-key }}
           git-user-name: ${{ inputs.git-user-name }}
           git-user-email: ${{ inputs.git-user-email }}
           attestations: ${{ inputs.attestations }}

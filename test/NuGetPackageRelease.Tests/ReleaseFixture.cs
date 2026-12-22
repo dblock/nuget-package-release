@@ -51,9 +51,9 @@ internal sealed class ReleaseFixture : IDisposable
 
     public ProcessRunner Runner { get; }
 
-    public SimulatedNuGetFeed Feed { get; } = new();
+    public SimulatedRegistry Feed { get; } = new();
 
-    public SimulatedGitHub GitHub { get; } = new();
+    public SimulatedReleaseHost GitHub { get; } = new();
 
     public SimulatedServices Services { get; }
 
@@ -100,28 +100,28 @@ internal sealed class ReleaseFixture : IDisposable
     /// <summary>
     /// Options for a new run, with a new artifact directory.
     /// </summary>
-    public ReleaseOptions Options(NprConfig? config = null, ReleaseHooks? hooks = null)
+    public ReleaseOptions Options(Configuration? config = null, LifecycleHooks? hooks = null)
     {
         runs++;
         return new ReleaseOptions
         {
             Root = Git.Path,
             ArtifactDirectory = Artifacts,
-            Config = config ?? new NprConfig { Validation = [] },
+            Config = config ?? new Configuration { Validation = [] },
             Runner = Runner,
             Identity = GitFixture.Identity,
-            NuGet = SimulatedNuGetFeed.Client(feedClient),
+            Publisher = SimulatedRegistry.Client(feedClient),
             ApiKey = () =>
             {
                 ApiKeyCalls++;
                 return "api-key";
             },
-            GitHub = GitHub.Client(gitHubClient),
+            Host = GitHub.Client(gitHubClient),
             ConsumerSources = [],
             Clock = new FixedClock(Now),
             Sleep = Sleeps.Add,
             Progress = Progress.Add,
-            Hooks = hooks ?? new ReleaseHooks(),
+            Hooks = hooks ?? new LifecycleHooks(),
         };
     }
 
@@ -134,10 +134,10 @@ internal sealed class ReleaseFixture : IDisposable
         WorkingDirectory = workingDirectory ?? Git.Path,
         Runner = Runner,
         Http = servicesClient,
-        NuGetSource = SimulatedNuGetFeed.Source,
-        NuGetFlatContainer = SimulatedNuGetFeed.FlatContainer,
-        GitHubApi = SimulatedGitHub.Api,
-        GitHubUploads = SimulatedGitHub.Uploads,
+        NuGetSource = SimulatedRegistry.Source,
+        NuGetFlatContainer = SimulatedRegistry.FlatContainer,
+        GitHubApi = SimulatedReleaseHost.Api,
+        GitHubUploads = SimulatedReleaseHost.Uploads,
         GhAuthToken = ["git", "no-such-command"],
         GhAttestationVerify = GhAttestationVerify,
         ConsumerSources = [],
@@ -172,9 +172,9 @@ internal sealed class ReleaseFixture : IDisposable
         Git.Git.Push("origin", "master");
     }
 
-    public ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, NprConfig? config = null, ReleaseHooks? hooks = null) => new ReleaseEngine(Options(config, hooks)).Run(mode);
+    public ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, Configuration? config = null, LifecycleHooks? hooks = null) => new ReleaseEngine(Options(config, hooks)).Run(mode);
 
-    public ReleaseException Fails(ReleaseMode mode = ReleaseMode.Release, NprConfig? config = null, ReleaseHooks? hooks = null) =>
+    public ReleaseException Fails(ReleaseMode mode = ReleaseMode.Release, Configuration? config = null, LifecycleHooks? hooks = null) =>
         Assert.Throws<ReleaseException>(() => Run(mode, config, hooks));
 
     public void Dispose()

@@ -5,7 +5,7 @@ namespace NuGetPackageRelease.Tests;
 public sealed class SimulatedServicesTests : IDisposable
 {
     private readonly TemporaryDirectory directory = new();
-    private readonly SimulatedServices services = new(new SimulatedNuGetFeed(), new SimulatedGitHub());
+    private readonly SimulatedServices services = new(new SimulatedRegistry(), new SimulatedReleaseHost());
     private readonly HttpClient http;
 
     public SimulatedServicesTests()
@@ -20,7 +20,7 @@ public sealed class SimulatedServicesTests : IDisposable
     public void RefusesAPushFromAnOldOrUnknownClient(string? clientVersion)
     {
         using var content = new MultipartFormDataContent { { new ByteArrayContent([1]), "package", "Example.1.0.0.nupkg" } };
-        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(SimulatedNuGetFeed.Source, "api/v2/package")) { Content = content };
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(SimulatedRegistry.Source, "api/v2/package")) { Content = content };
         request.Headers.Add("X-NuGet-ApiKey", "key");
         if (clientVersion is not null)
         {
@@ -66,7 +66,7 @@ public sealed class SimulatedServicesTests : IDisposable
     [Fact]
     public void FailsGitHubRequests()
     {
-        using var unknown = http.Send(new HttpRequestMessage(HttpMethod.Get, new Uri(SimulatedGitHub.Api, "repos/example/widget/issues")), TestContext.Current.CancellationToken);
+        using var unknown = http.Send(new HttpRequestMessage(HttpMethod.Get, new Uri(SimulatedReleaseHost.Api, "repos/example/widget/issues")), TestContext.Current.CancellationToken);
         services.GitHub.Fail = request => HttpStatusCode.BadGateway;
 
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
@@ -80,10 +80,10 @@ public sealed class SimulatedServicesTests : IDisposable
         using var feedHttp = new HttpClient(services.Feed, disposeHandler: false);
         using var gitHubHttp = new HttpClient(services.GitHub, disposeHandler: false);
 
-        using var feed = await feedHttp.GetAsync(new Uri(SimulatedNuGetFeed.FlatContainer, "example.widget/index.json"), cancellation);
-        using var gitHub = await gitHubHttp.GetAsync(new Uri(SimulatedGitHub.Api, "repos/example/widget/releases/tags/v1.0.0"), cancellation);
+        using var feed = await feedHttp.GetAsync(new Uri(SimulatedRegistry.FlatContainer, "example.widget/index.json"), cancellation);
+        using var gitHub = await gitHubHttp.GetAsync(new Uri(SimulatedReleaseHost.Api, "repos/example/widget/releases/tags/v1.0.0"), cancellation);
         using var token = await http.GetAsync(SimulatedServices.TokenRequestUrl, cancellation);
-        using var routed = await http.GetAsync(new Uri(SimulatedNuGetFeed.FlatContainer, "example.widget/index.json"), cancellation);
+        using var routed = await http.GetAsync(new Uri(SimulatedRegistry.FlatContainer, "example.widget/index.json"), cancellation);
 
         Assert.Equal([HttpStatusCode.NotFound, HttpStatusCode.NotFound, HttpStatusCode.OK, HttpStatusCode.NotFound], [feed.StatusCode, gitHub.StatusCode, token.StatusCode, routed.StatusCode]);
         Assert.Equal(["GET /flat/example.widget/index.json", "GET /flat/example.widget/index.json"], services.Feed.Requests);

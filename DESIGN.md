@@ -10,7 +10,7 @@ The `NuGetPackageRelease` library implements the release in `ReleaseEngine`. The
 
 - Every packable project shares one version, read from the single `<Version>` in `Directory.Build.props` or in the only project file that has one.
 - One release publishes every `.nupkg`, and its `.snupkg` when there is one, under one tag and one GitHub Release.
-- Publication uses nuget.org [trusted publishing](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#trusted-publishing), with a `NUGET_API_KEY` secret as the fallback.
+- Publication uses nuget.org [trusted publishing](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#trusted-publishing), with a `nuget-api-key` secret as the fallback.
 
 Non-goals are author signing, independent versions per package, private or alternative feeds, building container images, reserving package IDs, and managing nuget.org trusted publishing policies.
 
@@ -18,14 +18,14 @@ There are no [new package](https://github.com/dblock/releases-as-code/blob/maste
 
 ## Release Engine
 
-`ReleaseEngine` runs the steps of the common [release order](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-order) as Guard, Validate, Prepare, Commit, Pack, Tag, Publish, Push, Host, FloatingTags, Next, and Verify. Container registries are checked at the end of Pack, and their images are published in Host after the GitHub Release. The push of the release commit and tag is one atomic push.
+`ReleaseEngine` runs the steps of the common [release order](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-order) as Capture, Validate, Prepare, Commit, Build, Tag, Publish, Push, Host, FloatingTags, Next, and Verify. Container registries are checked at the end of Build, and their images are published in Host after the GitHub Release. The push of the release commit and tag is one atomic push.
 
 | Mode | Behavior |
 | --- | --- |
 | Release | All steps. On a commit that already has its tag, it skips Prepare and Commit and reuses that commit. |
 | Prepare | Stops after Tag and leaves the release commit and tag local. |
 | PreparePhase | Like Prepare, but the first half of a release, so a failure runs the failure callbacks. |
-| PublishPhase | Continues in the same checkout. It requires the tag at HEAD, checks the guard and every file against the manifest, rejects other files in `packages` and `assets`, reads the packages with `Packer.Read`, and runs Publish through Verify without packing again. Hooks of earlier steps do not run again. |
+| PublishPhase | Continues in the same checkout. It requires the tag at HEAD, repeats the capture checks, checks every file against the manifest, rejects other files in `packages` and `assets`, reads the packages with `Packer.Read`, and runs Publish through Verify without packing again. Hooks of earlier steps do not run again. |
 
 The Tag step writes `release.json`, a manifest of the version, release commit, branch, and the SHA-256 of every package, release asset, and the Git bundle.
 
@@ -37,7 +37,7 @@ The artifact directory holds the packages, the consumer project, the release ass
 
 A [version or release reference](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#version-and-release-references) is a file and a regular expression with one capture group, not a template, so a C# constant, a README command, and a YAML snippet are handled alike. Each line is matched on its own, which keeps line endings and makes `^` and `$` mean a line. A file keeps its encoding and byte order mark. Unlike the common design, a release also sets release references for a prerelease.
 
-The [semantic workflow](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#semantic-releases) chooses the version in Guard, so every later step is the same as in a numeric release. `ConventionalCommits` reads the commits with case-sensitive types, revert pairs, and topological order. A rerun on the release commit keeps the version of its tag, so it never chooses again from history that now includes the release.
+The [semantic workflow](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#semantic-releases) chooses the version in Capture, so every later step is the same as in a numeric release. `ConventionalCommits` reads the commits with case-sensitive types, revert pairs, and topological order. A rerun on the release commit keeps the version of its tag, so it never chooses again from history that now includes the release.
 
 With `github-release-notes`, the engine asks an `IReleaseNotesProvider` in `ReleaseOptions` for the [notes](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#github-release-notes), after validation and before it changes a file. Another generator can plug in the same way. The notes follow the `Release X.Y.Z.` subject and an empty line in the annotated tag message, which npr passes to Git in a file so they survive exactly, also on Windows and when long. A tag without notes is refused when a provider is set, and a tag with notes is refused without one, rather than mixing sources.
 
@@ -57,7 +57,7 @@ A successful `npr prepare` or `npr release` writes one JSON object to standard o
 
 In GitHub Actions, npr reads the repository from `GITHUB_REPOSITORY`. Release reads `NUGET_API_KEY` when it is set and not empty, and otherwise exchanges an OpenID Connect token for the `NUGET_USER` account, only when it first publishes. A remote that is not on GitHub releases without a GitHub Release, with a message on standard error.
 
-`npr preflight` runs the Guard step and the [preflight](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#preflight) checks, including the changelog notes. It reports all problems at once. It runs no hooks and never starts the runner, so it checks the download directories outside Guard. An API key cannot be checked, since nuget.org has no endpoint that only checks a key. Branch rules come from `rules/branches/{branch}`, which lists only active rules, and npr matches tag rulesets against `refs/tags/vX`. The rulesets come from `github-repository` or the remote's repository, not from `GITHUB_REPOSITORY`, since they apply to the remote that a release pushes to.
+`npr preflight` runs the Capture step and the [preflight](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#preflight) checks, including the changelog notes. It reports all problems at once. It runs no hooks and never starts the runner, so it checks the download directories outside Capture. An API key cannot be checked, since nuget.org has no endpoint that only checks a key. Branch rules come from `rules/branches/{branch}`, which lists only active rules, and npr matches tag rulesets against `refs/tags/vX`. The rulesets come from `github-repository` or the remote's repository, not from `GITHUB_REPOSITORY`, since they apply to the remote that a release pushes to.
 
 `npr verify` does not read the version file, so it works after the next development version is pushed. It reports symbol packages as `not-checked`, since nuget.org does not serve them. It reads `floating-tags` from the `npr.json` of the release commit, because the artifact directory keeps no record of a finished release.
 
@@ -85,11 +85,11 @@ The workflow has no branch condition, since the engine checks the branch, remote
 
 ## Release Assets and Downloads
 
-[Release assets](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-assets) use `assets`, `assets-command`, and `artifact-check-command`. The build command is `assets-command` because `pack` already builds the packages. It runs in the Pack step, after the consumer check, with `SOURCE_DATE_EPOCH` set to the time of the release commit. The inventory is `<id>-<version>.assets.json`, named after the first package ID, since a release may have many packages. Attached packages are replaced when their bytes differ, because nuget.org decides package identity by contents and every pack differs in bytes. A stable release without `nuget` has no other copy, so it never replaces a package with other contents.
+[Release assets](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-assets) use `assets`, `package-command`, and `artifact-check-command`. The `pack` setting builds the NuGet packages, and `package-command` builds the other files. It runs in the Build step, after the consumer check, with `SOURCE_DATE_EPOCH` set to the time of the release commit. The inventory is `<id>-<version>.assets.json`, named after the first package ID, since a release may have many packages. Attached packages are replaced when their bytes differ, because nuget.org decides package identity by contents and every pack differs in bytes. A stable release without `nuget` has no other copy, so it never replaces a package with other contents.
 
-[Downloads](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#downloads) run at the start of the Pack step, so a project item with `Pack="true"` can package them and `assets` can select them. Unlike the common design, every run downloads again, even in the same attempt, and each `into` must be empty. Guard checks every `into` with `git check-ignore` on a probe file inside it, so directory patterns work before the directory exists. Pack checks again, since a hook may have changed them.
+[Downloads](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#downloads) run at the start of the Build step, so a project item with `Pack="true"` can package them and `assets` can select them. Unlike the common design, every run downloads again, even in the same attempt, and each `into` must be empty. Capture checks every `into` with `git check-ignore` on a probe file inside it, so directory patterns work before the directory exists. Build checks again, since a hook may have changed them.
 
-Each source is a `DownloadEntry` subtype, `ArtifactDownload`, `ReleaseAssetDownload`, or `UrlDownload`, and a shared writer creates files with `CreateNew`. `FileDownloader` follows redirects by hand: GitHub redirects downloads to signed storage, and the next request goes without the token, only to HTTPS, at most five times. The default HTTP client follows redirects itself, so downloads use a second one that does not. Downloads stream into the artifact directory with a size limit, are checked against GitHub's size and digest, then move or extract into place. The artifact listing is paged and must report only the current run.
+Each source is a `Download` subtype, `ArtifactDownload`, `ReleaseAssetDownload`, or `UrlDownload`, and a shared writer creates files with `CreateNew`. `FileDownloader` follows redirects by hand: GitHub redirects downloads to signed storage, and the next request goes without the token, only to HTTPS, at most five times. The default HTTP client follows redirects itself, so downloads use a second one that does not. Downloads stream into the artifact directory with a size limit, are checked against GitHub's size and digest, then move or extract into place. The artifact listing is paged and must report only the current run.
 
 ## Prerelease Channels
 
@@ -100,7 +100,7 @@ npr releases [channels](https://github.com/dblock/releases-as-code/blob/master/D
 - The tag's commit has the built commit as its parent. That is how a rerun finds its tag instead of taking a new number. It is also how npr refuses a commit older than the newest build of the channel, of any base version, which a late CI run would otherwise number after newer code. The parents come from one `git rev-list` call, and tags from `git ls-remote`, since a checkout's tags may be stale.
 - Names exclude `major`, `minor`, and `patch`, which a version may mean.
 - The workflow checks out the `head_sha` of a triggering `workflow_run`, because the event's ref is the newest commit of the branch, which CI may not have tested.
-- The concurrency group is keyed by the version input, so a channel run never cancels a pending release. A version has a dot and a channel name never does. A release and a channel build may overlap, and each guard catches a tag that the other pushed.
+- The concurrency group is keyed by the version input, so a channel run never cancels a pending release. A version has a dot and a channel name never does. A release and a channel build may overlap, and each capture step catches a tag that the other pushed.
 - GitHub generates notes from the previous tag of the channel, or the last stable tag when higher, and accepts notes without merged pull requests, since every push builds.
 - `keep` runs after the release succeeds, so a failed deletion leaves a complete release. It looks up releases by tag, from the highest older build down, at most 20 per run, to stay below GitHub's rate limits.
 - A channel that publishes to nuget.org keeps its tags, because the packages point at the tagged commits, which are on no branch. Its pruning therefore only ever looks at the 20 highest older builds.
@@ -117,7 +117,7 @@ npr adds `--output` to the pack command and packs once into an empty directory. 
 
 `dotnet pack` writes the build time into zip entries, and nuget.org adds a `.signature.p7s` entry to every package. npr therefore compares packages by a content digest: the SHA-256 of every entry name and its contents' SHA-256, sorted by name, without the signature.
 
-The content audit compares each `.nupkg` with Git at the release commit. A NuGet package holds build output, so it skips `lib/`, `ref/`, `runtimes/`, `analyzers/`, `tools/`, and `tasks/`, compiled files anywhere, and NuGet metadata. A package does not record the source of each entry, so npr matches by Git object ID, computed in the repository's object format, also trying the bytes without carriage returns before line feeds. Any blob with the same bytes passes, so the audit proves where the bytes came from but not from which path. It does not require every Git file in the package. `content-audit-allow` of `["**"]` turns it off.
+The content audit compares each `.nupkg` with Git at the release commit. A NuGet package holds build output, so it skips `lib/`, `ref/`, `runtimes/`, `analyzers/`, `tools/`, and `tasks/`, compiled files anywhere, and NuGet metadata. A package does not record the source of each entry, so npr matches by Git object ID, computed in the repository's object format, also trying the bytes without carriage returns before line feeds. Any blob with the same bytes passes, so the audit proves where the bytes came from but not from which path. It does not require every Git file in the package. `generated-files` of `["**"]` turns it off.
 
 The consumer check copies the packages into a local feed outside the repository, with its own NuGet packages folder and empty MSBuild files that stop settings from parent directories. A console project references every library at its exact version and builds, and a tool manifest installs every tool. Other package types are reported as skipped. In a release, nuget.org stays a second source for outside dependencies, and tests use the local feed alone.
 
@@ -147,7 +147,7 @@ The check builds each index at the end of packing, in every mode. In each regist
 
 ## Testing Package
 
-`ReleaseTestProject` creates a checkout with a bare `origin`, its own Git configuration, and a fixed clock, and runs `NprCli.Run` in process with hooks. Its environment simulates GitHub Actions with a workflow token and an API key, with a new artifact directory for each run. `SimulatedServices` routes requests by host to `SimulatedNuGetFeed`, `SimulatedGitHub`, a token endpoint, and `files.example.com`, and throws for any other host. `SimulatedGitHub` redirects downloads to `storage.example.com`, which refuses a token. The `gh` command is replaced with a Git command that fails, so a missing token fails instead of reading the user's credentials. The tests of npr use the same simulators.
+`ReleaseTestProject` creates a checkout with a bare `origin`, its own Git configuration, and a fixed clock, and runs `NprCli.Run` in process with hooks. Its environment simulates GitHub Actions with a workflow token and an API key, with a new artifact directory for each run. `SimulatedServices` routes requests by host to `SimulatedRegistry`, `SimulatedReleaseHost`, a token endpoint, and `files.example.com`, and throws for any other host. `SimulatedReleaseHost` redirects downloads to `storage.example.com`, which refuses a token. The `gh` command is replaced with a Git command that fails, so a missing token fails instead of reading the user's credentials. The tests of npr use the same simulators.
 
 ## Dependencies
 

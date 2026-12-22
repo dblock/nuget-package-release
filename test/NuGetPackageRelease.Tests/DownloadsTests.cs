@@ -7,10 +7,10 @@ namespace NuGetPackageRelease.Tests;
 public sealed class DownloadsTests : IDisposable
 {
     private readonly GitFixture git = new();
-    private readonly SimulatedServices services = new(new SimulatedNuGetFeed(), new SimulatedGitHub());
+    private readonly SimulatedServices services = new(new SimulatedRegistry(), new SimulatedReleaseHost());
     private readonly HttpClient http;
     private readonly List<string> progress = [];
-    private readonly long run = SimulatedGitHub.DefaultRun;
+    private readonly long run = SimulatedReleaseHost.DefaultRun;
     private bool inActions = true;
 
     public DownloadsTests()
@@ -20,14 +20,14 @@ public sealed class DownloadsTests : IDisposable
         git.Git.CommitFiles("Ignore downloads.", [".gitignore"]);
     }
 
-    private SimulatedGitHub GitHub => services.GitHub;
+    private SimulatedReleaseHost GitHub => services.GitHub;
 
     private string Temporary => Path.Combine(git.Temporary, "temporary");
 
     [Fact]
     public void ParsesEachKindOfEntry()
     {
-        var config = NprConfig.Parse($$"""
+        var config = Configuration.Parse($$"""
             {"download": [
               {"artifact": "binary-*", "into": "downloads/a"},
               {"release": "v1.0.0", "asset": "*.zip", "into": "downloads/b"},
@@ -66,7 +66,7 @@ public sealed class DownloadsTests : IDisposable
     [InlineData("""{"download": [{"url": "https://files.example.com/a", "into": "downloads"}]}""", "npr.json setting \"download\" item 1 needs \"sha256\", the SHA-256 of the file as 64 hexadecimal digits.")]
     [InlineData("""{"download": [{"url": "https://files.example.com/a", "sha256": "xyz", "into": "downloads"}]}""", "npr.json setting \"download\" item 1 needs \"sha256\", the SHA-256 of the file as 64 hexadecimal digits.")]
     [InlineData("""{"download": [{"url": "https://files.example.com/a", "asset": "b", "into": "downloads"}]}""", "npr.json setting \"download\" item 1 with \"url\" takes only \"url\", \"sha256\", \"name\", \"into\", not \"asset\".")]
-    public void RejectsInvalidEntries(string json, string message) => Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
+    public void RejectsInvalidEntries(string json, string message) => Assert.Equal(message, Assert.Throws<ReleaseException>(() => Configuration.Parse(json)).Message);
 
     [Theory]
     [InlineData("https://files.example.com/", null, "npr.json setting \"download\" item 1 needs \"name\", because its URL does not end in a file name.")]
@@ -78,14 +78,14 @@ public sealed class DownloadsTests : IDisposable
     {
         var named = name is null ? string.Empty : $", \"name\": \"{name}\"";
         var json = $$"""{"download": [{"url": "{{url}}", "sha256": "{{new string('a', 64)}}"{{named}}, "into": "downloads"}]}""";
-        Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
+        Assert.Equal(message, Assert.Throws<ReleaseException>(() => Configuration.Parse(json)).Message);
     }
 
     [Fact]
-    public void AllowsDownloadsWithoutAssetsOrAnAssetsCommand()
+    public void AllowsDownloadsWithoutAssetsOrAnPackageCommand()
     {
-        Assert.Single(NprConfig.Parse("""{"download": [{"artifact": "a", "into": "downloads"}]}""").Download);
-        Assert.Null(NprConfig.Parse("""{"download": [{"artifact": "a", "into": "downloads"}], "assets": ["downloads/*"], "artifact-check-command": ["make"]}""").AssetsCommand);
+        Assert.Single(Configuration.Parse("""{"download": [{"artifact": "a", "into": "downloads"}]}""").Download);
+        Assert.Null(Configuration.Parse("""{"download": [{"artifact": "a", "into": "downloads"}], "assets": ["downloads/*"], "artifact-check-command": ["make"]}""").PackageCommand);
     }
 
     [Fact]
@@ -537,7 +537,7 @@ public sealed class DownloadsTests : IDisposable
     {
         using var handler = new FakeHandler { Respond = request => FakeHandler.Json("""{"artifacts": "none"}""") };
         using var client = new HttpClient(handler);
-        var github = new GitHubClient(client, "example/widget", "token", SimulatedGitHub.Api);
+        var github = new GitHubClient(client, "example/widget", "token", SimulatedReleaseHost.Api);
         var error = Assert.Throws<ReleaseException>(() => github.RunArtifacts(1));
         Assert.Equal("https://api.example.com/repos/example/widget/actions/runs/1/artifacts?per_page=100&page=1 did not return a list.", error.Message);
     }
@@ -550,7 +550,7 @@ public sealed class DownloadsTests : IDisposable
     {
         using var handler = new FakeHandler { Respond = request => FakeHandler.Json(json) };
         using var client = new HttpClient(handler);
-        var github = new GitHubClient(client, "example/widget", "token", SimulatedGitHub.Api);
+        var github = new GitHubClient(client, "example/widget", "token", SimulatedReleaseHost.Api);
         var error = Assert.Throws<ReleaseException>(() => github.Artifact(1));
         Assert.Equal("GET https://api.example.com/repos/example/widget/actions/artifacts/1 returned an artifact that is not valid JSON.", error.Message);
     }
@@ -591,9 +591,9 @@ public sealed class DownloadsTests : IDisposable
         () => GitHub.Client(http),
         () => inActions ? (GitHub.Client(http), run) : throw new ReleaseException("Artifact downloads need a GitHub Actions run, with GITHUB_RUN_ID and GITHUB_REPOSITORY."));
 
-    private void Download(params DownloadEntry[] entries) => Downloader().Download(git.Path, entries, Temporary, git.Runner, progress.Add);
+    private void Download(params Download[] entries) => Downloader().Download(git.Path, entries, Temporary, git.Runner, progress.Add);
 
-    private string Fails(params DownloadEntry[] entries) => Assert.Throws<ReleaseException>(() => Download(entries)).Message;
+    private string Fails(params Download[] entries) => Assert.Throws<ReleaseException>(() => Download(entries)).Message;
 
     // Answers with a body of unknown length.
     private sealed class StreamingHandler(byte[] bytes) : HttpMessageHandler

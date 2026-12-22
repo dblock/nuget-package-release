@@ -9,7 +9,7 @@ namespace NuGetPackageRelease.Tests;
 public sealed class ContainerReleaseTests : IDisposable
 {
     private const string Json = """
-        {"validation": [], "destinations": ["nuget", "github", "container"], "assets-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["out/*"],
+        {"validation": [], "destinations": ["nuget", "github", "container"], "package-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["out/*"],
          "containers": [{"registry": "registry.example.com", "repository": "example/widget", "images": ["widget-*.tar"],
                          "auth": "variables", "username-variable": "NPR_TEST_USER", "token-variable": "NPR_TEST_TOKEN"}]}
         """;
@@ -26,11 +26,11 @@ public sealed class ContainerReleaseTests : IDisposable
         fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
     }
 
-    private static NprConfig Config => NprConfig.Parse(Json);
+    private static Configuration Config => Configuration.Parse(Json);
 
-    private ReleaseOptions Options(NprConfig? config = null) => fixture.Options(config ?? Config) with { Containers = new ContainerPublisher(_ => registry) };
+    private ReleaseOptions Options(Configuration? config = null) => fixture.Options(config ?? Config) with { Containers = new ContainerPublisher(_ => registry) };
 
-    private ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, NprConfig? config = null) => new ReleaseEngine(Options(config)).Run(mode);
+    private ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, Configuration? config = null) => new ReleaseEngine(Options(config)).Run(mode);
 
     [Fact]
     public void PublishesTheImagesAfterTheGitHubRelease()
@@ -94,7 +94,7 @@ public sealed class ContainerReleaseTests : IDisposable
     public void NeedsAPublisherAndAGitHubRelease()
     {
         Assert.Equal("containers needs a container publisher in the release options.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(fixture.Options(Config)).Run(ReleaseMode.Release)).Message);
-        Assert.Equal("Container publication follows the GitHub Release, and this release has none, because the repository is not on GitHub.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { GitHub = null }).Run(ReleaseMode.Release)).Message);
+        Assert.Equal("Container publication follows the GitHub Release, and this release has none, because the repository is not on GitHub.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Host = null }).Run(ReleaseMode.Release)).Message);
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class ContainerReleaseTests : IDisposable
     [Fact]
     public void FailsAPreflightWithoutAGitHubReleaseOrAccess()
     {
-        var withoutGitHub = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { GitHub = null }).Preflight());
+        var withoutGitHub = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Host = null }).Preflight());
         registry.Unreachable = new ReleaseException("The registry requires credentials.");
         var withoutAccess = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options()).Preflight());
 
@@ -244,7 +244,7 @@ public sealed class ContainerReleaseTests : IDisposable
     [InlineData("""[{"registry": "ghcr.io", "repository": "a", "images": ["*"]}, {"registry": "GHCR.io", "repository": "a", "images": ["*"]}]""", "lists GHCR.io/a more than once.")]
     public void RejectsBadEntries(string containers, string message)
     {
-        var error = Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{"containers": {{containers}}}"""));
+        var error = Assert.Throws<ReleaseException>(() => Configuration.Parse($$"""{"containers": {{containers}}}"""));
 
         Assert.StartsWith("npr.json setting \"containers\"", error.Message, StringComparison.Ordinal);
         Assert.EndsWith(message, error.Message, StringComparison.Ordinal);
@@ -262,7 +262,7 @@ public sealed class ContainerReleaseTests : IDisposable
     {
         var login = auth is null ? string.Empty : $", \"auth\": \"{auth}\"";
 
-        var error = Assert.Throws<ReleaseException>(() => NprConfig.Parse($$"""{"containers": [{"registry": "{{registry}}", "repository": "a", "images": ["*"]{{login}}}]}"""));
+        var error = Assert.Throws<ReleaseException>(() => Configuration.Parse($$"""{"containers": [{"registry": "{{registry}}", "repository": "a", "images": ["*"]{{login}}}]}"""));
 
         Assert.Equal($"npr.json setting \"containers\" entry 1 can't use \"github-token\" with {registry}, because it is only for ghcr.io. Set \"auth\": \"variables\".", error.Message);
     }
@@ -273,7 +273,7 @@ public sealed class ContainerReleaseTests : IDisposable
     [InlineData("registry.example.com:5000", ", \"auth\": \"variables\", \"username-variable\": \"U\", \"token-variable\": \"T\"")]
     public void TakesTheGitHubTokenForGhcrAndVariablesForAnyRegistry(string registry, string login)
     {
-        var config = NprConfig.Parse($$"""{"destinations": ["nuget", "github", "container"], "assets-command": ["a"], "artifact-check-command": ["b"], "assets": ["out/*"], "containers": [{"registry": "{{registry}}", "repository": "a", "images": ["*"]{{login}}}]}""");
+        var config = Configuration.Parse($$"""{"destinations": ["nuget", "github", "container"], "package-command": ["a"], "artifact-check-command": ["b"], "assets": ["out/*"], "containers": [{"registry": "{{registry}}", "repository": "a", "images": ["*"]{{login}}}]}""");
 
         Assert.Equal(registry, config.Containers[0].Registry);
     }
@@ -309,7 +309,7 @@ public sealed class ContainerReleaseTests : IDisposable
     [Fact]
     public void ReadsBothLogins()
     {
-        var github = NprConfig.Parse(Json.Replace("registry.example.com", "ghcr.io", StringComparison.Ordinal)
+        var github = Configuration.Parse(Json.Replace("registry.example.com", "ghcr.io", StringComparison.Ordinal)
             .Replace(", \"username-variable\": \"NPR_TEST_USER\", \"token-variable\": \"NPR_TEST_TOKEN\"", string.Empty, StringComparison.Ordinal)
             .Replace("\"auth\": \"variables\"", "\"auth\": \"github-token\"", StringComparison.Ordinal));
 
@@ -319,7 +319,7 @@ public sealed class ContainerReleaseTests : IDisposable
 
     [Fact]
     public void RejectsContainersInAChannel() =>
-        Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" must list one or more of \"nuget\" and \"github\", such as [\"github\"].", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{"channels": {"next": {"destinations": ["container"]}}}""")).Message);
+        Assert.Equal("npr.json setting \"channels\" channel \"next\" setting \"destinations\" must list one or more of \"nuget\" and \"github\", such as [\"github\"].", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{"channels": {"next": {"destinations": ["container"]}}}""")).Message);
 
     public void Dispose() => fixture.Dispose();
 }

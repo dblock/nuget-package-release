@@ -25,7 +25,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `workflow` | `numeric` | `numeric` releases the version file. [`semantic`](#semantic-releases) chooses the version from commit messages. |
 | `next-version` | `patch` | `patch`, `disabled`, or a version such as `2.0.0`. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
-| `destinations` | `["nuget", "github"]` | Where a release goes: `nuget`, `github`, and `container`. `["nuget"]` creates no GitHub Release, and `["github"]` [does not publish to nuget.org](#releases-without-nuget). It replaces `github-release` of 0.1.0: use `["nuget"]` for `"github-release": false`. |
+| `destinations` | `["nuget", "github"]` | Where a release goes: `nuget`, `github`, and `container`. `["nuget"]` creates no GitHub Release, and `["github"]` [does not publish to nuget.org](#releases-without-nuget). |
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](#git-identity). |
 | `remote` | `origin` | The Git remote. |
 | `default-branch` | discovered | The default branch. |
@@ -36,10 +36,10 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `verification-delay-seconds` | `5` | The seconds between looks, from 0 to 60. |
 | `runner` | none | A command that runs npr with your own [hooks](hooks.md). |
 | `success-command`, `failure-command` | none | [Callbacks](#callbacks). |
-| `assets`, `assets-command`, `artifact-check-command` | none | [Release assets](#release-assets). |
+| `assets`, `package-command`, `artifact-check-command` | none | [Release assets](#release-assets). |
 | `containers` | none | [Container images](#container-images). |
 | `download` | none | [Files to download](#download-files-built-elsewhere) before packing. |
-| `content-audit-allow` | none | Package paths that need not come from Git. See [Content Audit](#content-audit). |
+| `generated-files` | none | Package paths that need not come from Git. See [Content Audit](#content-audit). |
 
 ## Validation
 
@@ -161,7 +161,7 @@ jobs:
       version: next
 ```
 
-- A channel with `nuget` also needs `id-token: write` and `nuget-user`, or the `NUGET_API_KEY` secret.
+- A channel with `nuget` also needs `id-token: write` and `nuget-user`, or the `nuget-api-key` secret.
 - The deployment branches of the `release` environment must include the default branch. Required reviewers would hold every build.
 - GitHub keeps only the newest pending run of a concurrency group, so a burst of pushes may skip builds. The next build includes their commits.
 
@@ -264,17 +264,17 @@ Attach files that your project builds, such as executables, to the GitHub Releas
 
 ```json
 {
-  "assets-command": ["dotnet", "publish", "src/Widget.Cli", "--configuration", "Release", "--runtime", "linux-x64", "--self-contained", "-p:PublishSingleFile=true", "--output", "artifacts/assets"],
+  "package-command": ["dotnet", "publish", "src/Widget.Cli", "--configuration", "Release", "--runtime", "linux-x64", "--self-contained", "-p:PublishSingleFile=true", "--output", "artifacts/assets"],
   "artifact-check-command": ["dotnet", "run", "--project", "build/CheckAssets", "--", "{artifact-directory}", "{release-version}"],
   "assets": ["artifacts/assets/widget"]
 }
 ```
 
-The three settings go together and need `github` in `destinations`. With [`download`](#download-files-built-elsewhere), `assets-command` is optional.
+The three settings go together and need `github` in `destinations`. With [`download`](#download-files-built-elsewhere), `package-command` is optional.
 
 | Command | Runs | Placeholders | Variables |
 | --- | --- | --- | --- |
-| `assets-command` | on the release commit, after packing and before any publication | `{release-version}`, `{release-commit}` | `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT`, `SOURCE_DATE_EPOCH` |
+| `package-command` | on the release commit, after packing and before any publication | `{release-version}`, `{release-commit}` | `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT`, `SOURCE_DATE_EPOCH` |
 | `artifact-check-command` | on the copies of the assets | `{artifact-directory}`, `{release-version}`, `{release-commit}` | `NPR_ASSET_DIRECTORY`, `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT` |
 
 - Neither command may change the repository, so write to an ignored directory such as `artifacts/`.
@@ -292,7 +292,7 @@ Push images that your build saves as files, with `docker save` or as OCI layouts
 ```json
 {
   "destinations": ["nuget", "github", "container"],
-  "assets-command": ["sh", "build/images.sh", "{release-version}"],
+  "package-command": ["sh", "build/images.sh", "{release-version}"],
   "artifact-check-command": ["sh", "build/check-images.sh"],
   "assets": ["artifacts/images/widget-*.tar.gz"],
   "containers": [
@@ -374,7 +374,7 @@ Every file in a `.nupkg` must be build output, NuGet metadata, or have the same 
 List generated and other such files by their path in the package:
 
 ```json
-{ "content-audit-allow": ["build/Example.Widget.props", "contentFiles/any/any/*.g.cs"] }
+{ "generated-files": ["build/Example.Widget.props", "contentFiles/any/any/*.g.cs"] }
 ```
 
 Globs are case-sensitive, use `/`, let `**` span directories, and match decoded names, such as `content/a b.txt`. `["**"]` turns the audit off. A preflight does not pack, so run `npr prepare` to see what the audit finds.

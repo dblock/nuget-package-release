@@ -88,7 +88,7 @@ public sealed class ReleaseEngineTests : IDisposable
             ? ["cmd", "/c", $"echo %NPR_RELEASE_VERSION% %NPR_NEXT_VERSION%> {output}"]
             : ["sh", "-c", "echo \"$NPR_RELEASE_VERSION $NPR_NEXT_VERSION\" > \"$0\"", output];
 
-        fixture.Run(ReleaseMode.Prepare, new NprConfig { Validation = [command] });
+        fixture.Run(ReleaseMode.Prepare, new Configuration { Validation = [command] });
 
         Assert.Equal("1.2.3 1.2.4", File.ReadAllText(output).Trim());
         Assert.Contains($"Running {ProcessRunner.Display(command)}.", fixture.Progress);
@@ -102,7 +102,7 @@ public sealed class ReleaseEngineTests : IDisposable
             ? ["cmd", "/c", $"echo [%NPR_RELEASE_VERSION%]> {output}"]
             : ["sh", "-c", "echo \"[$NPR_RELEASE_VERSION][$NPR_NEXT_VERSION]\" > \"$0\"", output];
 
-        fixture.Run(ReleaseMode.Prepare, new NprConfig { Validation = [command], NextVersion = NextVersion.Disabled });
+        fixture.Run(ReleaseMode.Prepare, new Configuration { Validation = [command], NextVersion = NextVersion.Disabled });
 
         Assert.Equal(OperatingSystem.IsWindows() ? "[1.2.3]" : "[1.2.3][]", File.ReadAllText(output).Trim());
     }
@@ -110,7 +110,7 @@ public sealed class ReleaseEngineTests : IDisposable
     [Fact]
     public void StopsWhenValidationFails()
     {
-        var error = fixture.Fails(config: new NprConfig { Validation = [["git", "no-such-command"]] });
+        var error = fixture.Fails(config: new Configuration { Validation = [["git", "no-such-command"]] });
 
         Assert.Contains("git no-such-command", error.Message, StringComparison.Ordinal);
         Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
@@ -134,7 +134,7 @@ public sealed class ReleaseEngineTests : IDisposable
     [Fact]
     public void SkipsTheNextVersionWhenDisabled()
     {
-        var result = fixture.Run(config: new NprConfig { Validation = [], NextVersion = NextVersion.Disabled });
+        var result = fixture.Run(config: new Configuration { Validation = [], NextVersion = NextVersion.Disabled });
 
         Assert.Null(result.NextVersion);
         Assert.Null(result.DevelopmentCommit);
@@ -145,7 +145,7 @@ public sealed class ReleaseEngineTests : IDisposable
     [Fact]
     public void SkipsTheGitHubReleaseWhenDisabled()
     {
-        fixture.Run(config: new NprConfig { Validation = [], Destinations = [Destination.NuGet] });
+        fixture.Run(config: new Configuration { Validation = [], Destinations = [Destination.NuGet] });
 
         Assert.Empty(fixture.GitHub.Requests);
     }
@@ -153,7 +153,7 @@ public sealed class ReleaseEngineTests : IDisposable
     [Fact]
     public void SkipsTheGitHubReleaseWithoutAClient()
     {
-        var options = fixture.Options() with { GitHub = null };
+        var options = fixture.Options() with { Host = null };
 
         new ReleaseEngine(options).Run(ReleaseMode.Release);
 
@@ -190,7 +190,7 @@ public sealed class ReleaseEngineTests : IDisposable
     {
         fixture.Feed.HiddenLookups = 100;
 
-        var result = fixture.Run(config: new NprConfig { Validation = [], VerificationAttempts = 3, VerificationDelaySeconds = 2 });
+        var result = fixture.Run(config: new Configuration { Validation = [], VerificationAttempts = 3, VerificationDelaySeconds = 2 });
 
         Assert.Equal(VerificationStatus.NotVisible, result.Verification);
         Assert.Equal(3, result.Attempts);
@@ -203,7 +203,7 @@ public sealed class ReleaseEngineTests : IDisposable
     public void VerifiesTheReleasedVersionAfterTheManifestAdvances()
     {
         string? manifest = null;
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Verify, _ => manifest = fixture.Read("Directory.Build.props"));
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Verify, _ => manifest = fixture.Read("Directory.Build.props"));
 
         var result = fixture.Run(hooks: hooks);
 
@@ -240,7 +240,7 @@ public sealed class ReleaseEngineTests : IDisposable
             Config = all.Config,
             Runner = all.Runner,
             Identity = all.Identity,
-            NuGet = all.NuGet,
+            Publisher = all.Publisher,
             ApiKey = all.ApiKey,
             ConsumerSources = [],
         };

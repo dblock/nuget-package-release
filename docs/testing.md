@@ -1,6 +1,6 @@
 # Testing a Release
 
-The `NuGetPackageRelease.Testing` package runs a whole release in a test, with a local Git remote and simulated nuget.org and GitHub. It never contacts a real service. Reference it from a test project and copy the files the release needs into a `ReleaseTestProject`.
+The `NuGetPackageRelease.Testing` package runs a whole release in a test, with a local Git remote and simulated nuget.org and GitHub. It never contacts a real service. Reference it from a test project and copy the files the release needs into a `ReleaseTestProject`. These names need 0.3.0; see [Upgrading](../UPGRADING.md).
 
 ```csharp
 using NuGetPackageRelease;
@@ -10,7 +10,7 @@ using var project = ReleaseTestProject.Create();
 project.CopyFiles("../..", "Directory.Build.props", "CHANGELOG.md", "npr.json", "src");
 project.Commit();
 
-var run = project.Run(new ReleaseHooks().After(ReleaseStep.Next, context => Console.WriteLine(context.NextVersion)), "release");
+var run = project.Run(new LifecycleHooks().After(ReleaseStep.Next, context => Console.WriteLine(context.NextVersion)), "release");
 
 Console.WriteLine(run.Result?["version"]);
 Console.WriteLine(project.GitHub.Releases.Keys.Single());

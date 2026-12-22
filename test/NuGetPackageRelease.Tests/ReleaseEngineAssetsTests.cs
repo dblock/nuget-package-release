@@ -18,10 +18,10 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
 
     private string CheckLog => Path.Combine(fixture.Git.Temporary, "check.txt");
 
-    private NprConfig Config => new()
+    private Configuration Config => new()
     {
         Validation = [],
-        AssetsCommand = Build("widget"),
+        PackageCommand = Build("widget"),
         ArtifactCheckCommand = Check(),
         Assets = ["out/*.zip", "out/sub/SHA256SUMS"],
     };
@@ -45,7 +45,7 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
         Assert.Equal(["SHA256SUMS", "widget.zip", "Example.Widget-1.2.3.assets.json"], result.Assets.Select(asset => asset.Name));
         Assert.All(result.Assets, asset => Assert.Matches("^[0-9a-f]{64}$", asset.Sha256));
 
-        // The assets command runs on the release commit with its identity, and the check sees the retained copies.
+        // The package command runs on the release commit with its identity, and the check sees the retained copies.
         var epoch = fixture.Git.Git.CommitTime(result.Commit);
         Assert.Equal($"1.2.3 {result.Commit} {epoch} 1.2.3", File.ReadAllText(BuildLog).Trim());
         Assert.Equal([File.ReadAllText(Path.Combine(retained, "widget.zip")).Trim(), $"{retained} 1.2.3 {result.Commit}", retained], File.ReadAllLines(CheckLog).Select(line => line.Trim()));
@@ -97,7 +97,7 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
         fixture.GitHub.Fail = request => null;
         var before = fixture.GitHub.Releases["v1.2.3"].Assets["widget.zip"].Bytes;
 
-        var error = fixture.Fails(config: Config with { AssetsCommand = Build("rebuilt") });
+        var error = fixture.Fails(config: Config with { PackageCommand = Build("rebuilt") });
 
         Assert.Equal("The GitHub Release v1.2.3 already has an asset widget.zip with other contents, and npr never replaces a release asset. Build the same file again, or delete the asset on GitHub if it is wrong, and run the release again.", error.Message);
         Assert.Equal(before, fixture.GitHub.Releases["v1.2.3"].Assets["widget.zip"].Bytes);
@@ -105,11 +105,11 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
     }
 
     [Fact]
-    public void StopsWhenTheAssetsCommandChangesTheRepository()
+    public void StopsWhenThePackageCommandChangesTheRepository()
     {
-        var error = fixture.Fails(config: Config with { AssetsCommand = Shell("echo changed > README.md", "echo changed> README.md") });
+        var error = fixture.Fails(config: Config with { PackageCommand = Shell("echo changed > README.md", "echo changed> README.md") });
 
-        Assert.StartsWith("The assets-command changed files in the repository. Write its output to a directory that Git ignores:\n M README.md", error.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The package-command changed files in the repository. Write its output to a directory that Git ignores:\n M README.md", error.Message, StringComparison.Ordinal);
         Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
         Assert.Empty(fixture.Feed.Requests);
     }
@@ -135,7 +135,7 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
     [Fact]
     public void StopsWhenARetainedAssetChangesBeforeHosting()
     {
-        var hooks = new ReleaseHooks().Before(ReleaseStep.Host, _ => File.AppendAllText(Path.Combine(fixture.Artifacts, "assets", "widget.zip"), "changed"));
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Host, _ => File.AppendAllText(Path.Combine(fixture.Artifacts, "assets", "widget.zip"), "changed"));
 
         var error = fixture.Fails(config: Config, hooks: hooks);
 
@@ -155,7 +155,7 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
     [Fact]
     public void RejectsAnAssetNamedLikeAPackage()
     {
-        var error = fixture.Fails(config: Config with { Assets = ["out/*.zip", "out/*.nupkg"], AssetsCommand = Shell("mkdir -p out && echo x > out/a.zip && echo x > out/Example.Widget.1.2.3.nupkg", "mkdir out & echo x> out\\a.zip & echo x> out\\Example.Widget.1.2.3.nupkg") });
+        var error = fixture.Fails(config: Config with { Assets = ["out/*.zip", "out/*.nupkg"], PackageCommand = Shell("mkdir -p out && echo x > out/a.zip && echo x > out/Example.Widget.1.2.3.nupkg", "mkdir out & echo x> out\\a.zip & echo x> out\\Example.Widget.1.2.3.nupkg") });
 
         Assert.Equal("The release asset out/Example.Widget.1.2.3.nupkg has the same name as a package, the inventory, or the recovery bundle of the release.", error.Message);
     }
@@ -163,7 +163,7 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
     [Fact]
     public void ReportsAssetsInTheCommandLineResult()
     {
-        fixture.Commit("npr.json", """{"validation": [], "assets-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["out/*.zip"]}""");
+        fixture.Commit("npr.json", """{"validation": [], "package-command": ["git", "--version"], "artifact-check-command": ["git", "--version"], "assets": ["out/*.zip"]}""");
         fixture.Write("out/widget.zip", "widget");
         fixture.Environment["GITHUB_ACTIONS"] = "true";
         fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";

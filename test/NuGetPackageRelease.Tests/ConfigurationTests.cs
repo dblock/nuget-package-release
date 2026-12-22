@@ -1,12 +1,12 @@
 namespace NuGetPackageRelease.Tests;
 
-public class NprConfigTests
+public class ConfigurationTests
 {
     [Fact]
     public void DefaultsWithoutAFile()
     {
         using var directory = new TemporaryDirectory();
-        var config = NprConfig.Load(directory.Path);
+        var config = Configuration.Load(directory.Path);
         Assert.Null(config.VersionFile);
         Assert.Equal("origin", config.Remote);
         Assert.Equal("UTC", config.Timezone);
@@ -17,7 +17,7 @@ public class NprConfigTests
         Assert.Equal(["dotnet", "test", "--configuration", "Release"], Assert.Single(config.Validation));
         Assert.Equal(["dotnet", "pack", "--configuration", "Release"], config.Pack);
         Assert.Null(config.Runner);
-        Assert.Null(config.AssetsCommand);
+        Assert.Null(config.PackageCommand);
         Assert.Null(config.ArtifactCheckCommand);
         Assert.Empty(config.Assets);
         Assert.Equal([Destination.NuGet, Destination.GitHub], config.Destinations);
@@ -52,7 +52,7 @@ public class NprConfigTests
               "verification-delay-seconds": 0
             }
             """);
-        var config = NprConfig.Load(directory.Path);
+        var config = Configuration.Load(directory.Path);
         Assert.Equal("build/Version.props", config.VersionFile);
         Assert.Equal("upstream", config.Remote);
         Assert.Equal("America/New_York", config.Timezone);
@@ -78,31 +78,31 @@ public class NprConfigTests
     [InlineData("keep-a-changelog", ChangelogFormat.KeepAChangelog)]
     [InlineData("disabled", ChangelogFormat.Disabled)]
     public void ReadsChangelogFormats(string value, ChangelogFormat format) =>
-        Assert.Equal(format, NprConfig.Parse($$"""{"changelog-format": "{{value}}"}""").ChangelogFormat);
+        Assert.Equal(format, Configuration.Parse($$"""{"changelog-format": "{{value}}"}""").ChangelogFormat);
 
     [Fact]
     public void ReadsTheWorkflow()
     {
-        Assert.Equal(ReleaseWorkflow.Numeric, NprConfig.Parse("{}").Workflow);
-        Assert.Equal(ReleaseWorkflow.Numeric, NprConfig.Parse("""{"workflow": "numeric"}""").Workflow);
-        Assert.Equal(ReleaseWorkflow.Semantic, NprConfig.Parse("""{"workflow": "semantic"}""").Workflow);
-        Assert.Equal("npr.json setting \"workflow\" must be \"numeric\" or \"semantic\".", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{"workflow": "calendar"}""")).Message);
-        Assert.Equal("npr.json sets \"branches\", which a semantic workflow does not support.", Assert.Throws<ReleaseException>(() => NprConfig.Parse("""{"workflow": "semantic", "branches": ["master"]}""")).Message);
+        Assert.Equal(ReleaseWorkflow.Numeric, Configuration.Parse("{}").Workflow);
+        Assert.Equal(ReleaseWorkflow.Numeric, Configuration.Parse("""{"workflow": "numeric"}""").Workflow);
+        Assert.Equal(ReleaseWorkflow.Semantic, Configuration.Parse("""{"workflow": "semantic"}""").Workflow);
+        Assert.Equal("npr.json setting \"workflow\" must be \"numeric\" or \"semantic\".", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{"workflow": "calendar"}""")).Message);
+        Assert.Equal("npr.json sets \"branches\", which a semantic workflow does not support.", Assert.Throws<ReleaseException>(() => Configuration.Parse("""{"workflow": "semantic", "branches": ["master"]}""")).Message);
     }
 
     [Fact]
     public void ReadsOtherValues()
     {
-        Assert.Equal(NextVersion.Patch, NprConfig.Parse("""{"next-version": "patch"}""").NextVersion);
-        Assert.Equal(NextVersion.Disabled, NprConfig.Parse("""{"next-version": "disabled"}""").NextVersion);
-        Assert.True(NprConfig.Parse("""{"destinations": ["github", "nuget"]}""").ReleasesOnGitHub);
+        Assert.Equal(NextVersion.Patch, Configuration.Parse("""{"next-version": "patch"}""").NextVersion);
+        Assert.Equal(NextVersion.Disabled, Configuration.Parse("""{"next-version": "disabled"}""").NextVersion);
+        Assert.True(Configuration.Parse("""{"destinations": ["github", "nuget"]}""").ReleasesOnGitHub);
     }
 
     [Fact]
     public void ReadsReleaseAssets()
     {
-        var config = NprConfig.Parse("""{"assets-command": ["dotnet", "publish"], "artifact-check-command": ["dotnet", "run", "--", "{artifact-directory}"], "assets": ["artifacts/assets/*.zip", "artifacts/SHA256SUMS"]}""");
-        Assert.Equal(["dotnet", "publish"], config.AssetsCommand);
+        var config = Configuration.Parse("""{"package-command": ["dotnet", "publish"], "artifact-check-command": ["dotnet", "run", "--", "{artifact-directory}"], "assets": ["artifacts/assets/*.zip", "artifacts/SHA256SUMS"]}""");
+        Assert.Equal(["dotnet", "publish"], config.PackageCommand);
         Assert.Equal(["dotnet", "run", "--", "{artifact-directory}"], config.ArtifactCheckCommand);
         Assert.Equal(["artifacts/assets/*.zip", "artifacts/SHA256SUMS"], config.Assets);
     }
@@ -119,18 +119,18 @@ public class NprConfigTests
     [InlineData("""{"assets": ["out\\a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"out\\a.zip\".")]
     [InlineData("""{"assets": ["C:/a.zip"]}""", "npr.json setting \"assets\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"C:/a.zip\".")]
     [InlineData("""{"assets": ["out/[a.zip"]}""", "npr.json setting \"assets\" \"out/[a.zip\" has a [ without a matching ].")]
-    [InlineData("""{"assets-command": "dotnet"}""", "npr.json setting \"assets-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
+    [InlineData("""{"package-command": "dotnet"}""", "npr.json setting \"package-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"artifact-check-command": []}""", "npr.json setting \"artifact-check-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
-    [InlineData("""{"assets-command": ["make"]}""", "npr.json sets \"assets-command\" without \"assets\".")]
+    [InlineData("""{"package-command": ["make"]}""", "npr.json sets \"package-command\" without \"assets\".")]
     [InlineData("""{"artifact-check-command": ["make"]}""", "npr.json sets \"artifact-check-command\" without \"assets\".")]
-    [InlineData("""{"assets": ["a.zip"], "artifact-check-command": ["make"]}""", "npr.json sets \"assets\" without \"assets-command\" or \"download\", which provide them.")]
-    [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"]}""", "npr.json sets \"assets\" without \"artifact-check-command\", which checks them.")]
-    [InlineData("""{"assets": ["a.zip"], "assets-command": ["make"], "artifact-check-command": ["make"], "destinations": ["nuget"]}""", "npr.json sets \"assets\", which needs \"github\" in \"destinations\".")]
+    [InlineData("""{"assets": ["a.zip"], "artifact-check-command": ["make"]}""", "npr.json sets \"assets\" without \"package-command\" or \"download\", which provide them.")]
+    [InlineData("""{"assets": ["a.zip"], "package-command": ["make"]}""", "npr.json sets \"assets\" without \"artifact-check-command\", which checks them.")]
+    [InlineData("""{"assets": ["a.zip"], "package-command": ["make"], "artifact-check-command": ["make"], "destinations": ["nuget"]}""", "npr.json sets \"assets\", which needs \"github\" in \"destinations\".")]
     public void RejectsInvalidReleaseAssets(string json, string message) =>
-        Assert.Equal(message, Assert.Throws<ReleaseException>(() => NprConfig.Parse(json)).Message);
+        Assert.Equal(message, Assert.Throws<ReleaseException>(() => Configuration.Parse(json)).Message);
 
     [Fact]
-    public void AcceptsEmptyValidation() => Assert.Empty(NprConfig.Parse("""{"validation": []}""").Validation);
+    public void AcceptsEmptyValidation() => Assert.Empty(Configuration.Parse("""{"validation": []}""").Validation);
 
     [Theory]
     [InlineData("[]", "npr.json must contain a JSON object.")]
@@ -146,8 +146,6 @@ public class NprConfigTests
     [InlineData("""{"validation": [["dotnet"], []]}""", "npr.json setting \"validation\" item 2 must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"runner": []}""", "npr.json setting \"runner\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"pack": ["dotnet", ""]}""", "npr.json setting \"pack\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
-    [InlineData("""{"github-release": true}""", "npr.json sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting.")]
-    [InlineData("""{"github-release": false}""", "npr.json sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting.")]
     [InlineData("""{"destinations": []}""", "npr.json setting \"destinations\" must list one or more of \"nuget\", \"github\", and \"container\", such as [\"nuget\", \"github\"].")]
     [InlineData("""{"destinations": ["nuget", "nuget"]}""", "npr.json setting \"destinations\" lists \"nuget\" more than once.")]
     [InlineData("""{"branches": "master"}""", "npr.json setting \"branches\" must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].")]
@@ -162,7 +160,7 @@ public class NprConfigTests
     [InlineData("""{"changelog-format": "disabled", "placeholder": "- Add."}""", "npr.json sets \"placeholder\", which only applies to Intridea changelogs.")]
     public void RejectsInvalidSettings(string json, string message)
     {
-        var exception = Assert.Throws<ReleaseException>(() => NprConfig.Parse(json));
+        var exception = Assert.Throws<ReleaseException>(() => Configuration.Parse(json));
         Assert.Equal(message, exception.Message);
     }
 
@@ -172,7 +170,7 @@ public class NprConfigTests
     [InlineData("{")]
     public void RejectsInvalidJson(string json)
     {
-        var exception = Assert.Throws<ReleaseException>(() => NprConfig.Parse(json, "custom.json"));
+        var exception = Assert.Throws<ReleaseException>(() => Configuration.Parse(json, "custom.json"));
         Assert.StartsWith("custom.json is not valid JSON: ", exception.Message, StringComparison.Ordinal);
     }
 
@@ -181,10 +179,10 @@ public class NprConfigTests
     {
         using var directory = new TemporaryDirectory();
         directory.Write("config/release.json", """{"remote": "upstream"}""");
-        Assert.Equal("upstream", NprConfig.Load(directory.Path, "config/release.json").Remote);
-        var exception = Assert.Throws<ReleaseException>(() => NprConfig.Load(directory.Path, "missing.json"));
+        Assert.Equal("upstream", Configuration.Load(directory.Path, "config/release.json").Remote);
+        var exception = Assert.Throws<ReleaseException>(() => Configuration.Load(directory.Path, "missing.json"));
         Assert.Equal("The configuration file \"missing.json\" does not exist.", exception.Message);
-        exception = Assert.Throws<ReleaseException>(() => NprConfig.Load(directory.Path, "config/../../npr.json"));
+        exception = Assert.Throws<ReleaseException>(() => Configuration.Load(directory.Path, "config/../../npr.json"));
         Assert.Equal("config must stay inside the repository, not \"config/../../npr.json\".", exception.Message);
     }
 
@@ -193,7 +191,7 @@ public class NprConfigTests
     {
         using var directory = new TemporaryDirectory();
         directory.Write("npr.json", """{"unknown": true}""");
-        var exception = Assert.Throws<ReleaseException>(() => NprConfig.Load(directory.Path));
+        var exception = Assert.Throws<ReleaseException>(() => Configuration.Load(directory.Path));
         Assert.Equal("npr.json has an unknown setting \"unknown\".", exception.Message);
     }
 
@@ -201,32 +199,32 @@ public class NprConfigTests
     public void SelectsTheChangelog()
     {
         using var directory = new TemporaryDirectory();
-        Assert.Null(new NprConfig().ChangelogFor(directory.Path));
-        Assert.Null(new NprConfig { ChangelogFormat = ChangelogFormat.Disabled }.ChangelogFor(directory.Path));
-        var exception = Assert.Throws<ReleaseException>(() => new NprConfig { ChangelogFormat = ChangelogFormat.Intridea }.ChangelogFor(directory.Path));
+        Assert.Null(new Configuration().ChangelogFor(directory.Path));
+        Assert.Null(new Configuration { ChangelogFormat = ChangelogFormat.Disabled }.ChangelogFor(directory.Path));
+        var exception = Assert.Throws<ReleaseException>(() => new Configuration { ChangelogFormat = ChangelogFormat.Intridea }.ChangelogFor(directory.Path));
         Assert.Equal("The changelog \"CHANGELOG.md\" does not exist.", exception.Message);
-        exception = Assert.Throws<ReleaseException>(() => new NprConfig { Placeholder = "* Add." }.ChangelogFor(directory.Path));
+        exception = Assert.Throws<ReleaseException>(() => new Configuration { Placeholder = "* Add." }.ChangelogFor(directory.Path));
         Assert.Equal("The changelog \"CHANGELOG.md\" does not exist.", exception.Message);
 
         var path = directory.Write("CHANGELOG.md", "## [Unreleased]\n\n- A.\n");
-        var (editor, found) = new NprConfig().ChangelogFor(directory.Path)!.Value;
+        var (editor, found) = new Configuration().ChangelogFor(directory.Path)!.Value;
         Assert.Equal(ChangelogFormat.KeepAChangelog, editor.Format);
         Assert.Equal(path, found);
-        exception = Assert.Throws<ReleaseException>(() => new NprConfig { Placeholder = "* Add." }.ChangelogFor(directory.Path));
+        exception = Assert.Throws<ReleaseException>(() => new Configuration { Placeholder = "* Add." }.ChangelogFor(directory.Path));
         Assert.Equal("placeholder only applies to Intridea changelogs.", exception.Message);
 
         directory.Write("CHANGELOG.md", "## 1.0.0 (Next)\n\n- A.\n");
-        var intridea = Assert.IsType<IntrideaChangelog>(new NprConfig { Placeholder = "* Add." }.ChangelogFor(directory.Path)!.Value.Editor);
+        var intridea = Assert.IsType<IntrideaChangelog>(new Configuration { Placeholder = "* Add." }.ChangelogFor(directory.Path)!.Value.Editor);
         Assert.Equal("* Add.", intridea.Placeholder);
-        Assert.Equal(ChangelogFormat.KeepAChangelog, new NprConfig { ChangelogFormat = ChangelogFormat.KeepAChangelog }.ChangelogFor(directory.Path)!.Value.Editor.Format);
+        Assert.Equal(ChangelogFormat.KeepAChangelog, new Configuration { ChangelogFormat = ChangelogFormat.KeepAChangelog }.ChangelogFor(directory.Path)!.Value.Editor.Format);
     }
 
     [Fact]
     public void DatesReleasesInTheTimeZone()
     {
         var instant = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.Zero);
-        Assert.Equal(new DateOnly(2026, 12, 8), new NprConfig().ReleaseDate(instant));
-        Assert.Equal(new DateOnly(2026, 12, 7), new NprConfig { Timezone = "America/New_York" }.ReleaseDate(instant));
+        Assert.Equal(new DateOnly(2026, 12, 8), new Configuration().ReleaseDate(instant));
+        Assert.Equal(new DateOnly(2026, 12, 7), new Configuration { Timezone = "America/New_York" }.ReleaseDate(instant));
     }
 
     [Fact]

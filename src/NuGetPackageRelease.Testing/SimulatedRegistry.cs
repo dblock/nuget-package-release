@@ -9,7 +9,7 @@ namespace NuGetPackageRelease.Testing;
 /// Simulates nuget.org in process: pushes, the flat container, and the trusted publishing token exchange.
 /// Served packages carry a signature entry, as nuget.org adds one to every package it accepts.
 /// </summary>
-public sealed class SimulatedNuGetFeed : HttpMessageHandler
+public sealed class SimulatedRegistry : HttpMessageHandler
 {
     private readonly Dictionary<(string Id, string Version), int> hidden = [];
 

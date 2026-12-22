@@ -11,13 +11,15 @@ using NuGetPackageRelease;
 
 return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 {
-    Hooks = new ReleaseHooks().Before(ReleaseStep.Prepare, context => Console.Error.WriteLine($"Preparing {context.Version}.")),
+    Hooks = new LifecycleHooks().Before(ReleaseStep.Prepare, context => Console.Error.WriteLine($"Preparing {context.Version}.")),
 });
 ```
 
+The type and step names here need 0.3.0. With v0.2.0, use the old names in [Upgrading](../UPGRADING.md).
+
 `OnSuccess` adds a hook that runs once after a release succeeds, with the result. `OnFailure` adds one that runs once after a release fails, with the error. They run like the [callbacks](configuration.md#callbacks), before the commands.
 
-The steps are `Guard`, `Validate`, `Prepare`, `Commit`, `Pack`, `Tag`, `Publish`, `Push`, `Host`, `FloatingTags`, `Next`, and `Verify`. `FloatingTags` runs only for a stable release with [`floating-tags`](configuration.md#floating-tags).
+The steps are `Capture`, `Validate`, `Prepare`, `Commit`, `Build`, `Tag`, `Publish`, `Push`, `Host`, `FloatingTags`, `Next`, and `Verify`. `FloatingTags` runs only for a stable release with [`floating-tags`](configuration.md#floating-tags).
 
 A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step, and no `Publish` or `Verify` step unless the channel publishes to nuget.org. Their hooks then do not run, and neither do those of a [release without nuget.org](configuration.md#releases-without-nuget). A channel runs `Push`, which pushes only its tag, before `Publish`. Its hooks run on a detached HEAD.
 

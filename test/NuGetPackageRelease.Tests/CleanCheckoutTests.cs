@@ -13,7 +13,7 @@ public sealed class CleanCheckoutTests : IDisposable
     public void NamesTheIgnoreLinesForValidationOutput()
     {
         // git init writes a directory on every platform, without a shell.
-        var config = new NprConfig { Validation = [["git", "init", "--quiet", "TestResults/run"], ["git", "init", "--quiet", "scratch"], ["git", "init", "--quiet", "my output"]] };
+        var config = new Configuration { Validation = [["git", "init", "--quiet", "TestResults/run"], ["git", "init", "--quiet", "scratch"], ["git", "init", "--quiet", "my output"]] };
 
         var error = fixture.Fails(ReleaseMode.Prepare, config);
 
@@ -25,7 +25,7 @@ public sealed class CleanCheckoutTests : IDisposable
     [Fact]
     public void ReportsChangedTrackedFiles()
     {
-        var config = new NprConfig { Validation = [["git", "mv", "CHANGELOG.md", "CHANGES.md"], ["git", "init", "--quiet", "Widget/obj/x"], ["git", "init", "--quiet", "Widget/TestResults/x"]] };
+        var config = new Configuration { Validation = [["git", "mv", "CHANGELOG.md", "CHANGES.md"], ["git", "init", "--quiet", "Widget/obj/x"], ["git", "init", "--quiet", "Widget/TestResults/x"]] };
 
         var error = fixture.Fails(ReleaseMode.Prepare, config);
 
@@ -35,7 +35,7 @@ public sealed class CleanCheckoutTests : IDisposable
     [Fact]
     public void ReportsOnlyChangedTrackedFiles()
     {
-        var error = fixture.Fails(ReleaseMode.Prepare, new NprConfig { Validation = [["git", "rm", "--quiet", "--cached", "CHANGELOG.md"], ["git", "config", "--file", "README.md", "a.b", "c"]] });
+        var error = fixture.Fails(ReleaseMode.Prepare, new Configuration { Validation = [["git", "rm", "--quiet", "--cached", "CHANGELOG.md"], ["git", "config", "--file", "README.md", "a.b", "c"]] });
 
         Assert.Equal($"{Intro} When validation generates the new files, add these lines to .gitignore:\n  /CHANGELOG.md\nIt also changed tracked files. Make validation leave them unchanged:\n  D  CHANGELOG.md\n   M README.md", error.Message);
     }
@@ -43,7 +43,7 @@ public sealed class CleanCheckoutTests : IDisposable
     [Fact]
     public void ReportsAChangedTrackedFile()
     {
-        var error = fixture.Fails(ReleaseMode.Prepare, new NprConfig { Validation = [["git", "config", "--file", "README.md", "a.b", "c"]] });
+        var error = fixture.Fails(ReleaseMode.Prepare, new Configuration { Validation = [["git", "config", "--file", "README.md", "a.b", "c"]] });
 
         Assert.Equal($"{Intro} It changed tracked files. Make validation leave them unchanged:\n   M README.md", error.Message);
     }
@@ -51,7 +51,7 @@ public sealed class CleanCheckoutTests : IDisposable
     [Fact]
     public void AcceptsIgnoredOutput()
     {
-        var result = fixture.Run(ReleaseMode.Prepare, new NprConfig { Validation = [["git", "init", "--quiet", "Widget/bin/x"]] });
+        var result = fixture.Run(ReleaseMode.Prepare, new Configuration { Validation = [["git", "init", "--quiet", "Widget/bin/x"]] });
 
         Assert.Equal("v1.2.3", result.Tag);
     }
@@ -59,10 +59,10 @@ public sealed class CleanCheckoutTests : IDisposable
     [Fact]
     public void ChecksTheCheckoutOnARerun()
     {
-        fixture.Run(ReleaseMode.Prepare, new NprConfig { Validation = [] });
+        fixture.Run(ReleaseMode.Prepare, new Configuration { Validation = [] });
 
         // The development commit adds every file too, so a rerun on the release commit checks the checkout.
-        var error = fixture.Fails(config: new NprConfig { Validation = [["git", "init", "--quiet", "scratch"]] });
+        var error = fixture.Fails(config: new Configuration { Validation = [["git", "init", "--quiet", "scratch"]] });
 
         Assert.StartsWith(Intro, error.Message, StringComparison.Ordinal);
         Assert.Empty(fixture.Feed.Packages);

@@ -39,13 +39,13 @@ public sealed class ReleaseTestProject : IDisposable
             ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
             ["DOTNET_NOLOGO"] = "1",
         });
-        Services = new SimulatedServices(new SimulatedNuGetFeed(), new SimulatedGitHub());
+        Services = new SimulatedServices(new SimulatedRegistry(), new SimulatedReleaseHost());
         http = new HttpClient(Services);
         Environment = new Dictionary<string, string?>
         {
             ["GITHUB_ACTIONS"] = "true",
             ["GITHUB_REPOSITORY"] = Services.GitHub.Repository,
-            ["GITHUB_RUN_ID"] = SimulatedGitHub.DefaultRun.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["GITHUB_RUN_ID"] = SimulatedReleaseHost.DefaultRun.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["GITHUB_TOKEN"] = "github-token",
             ["NUGET_API_KEY"] = "api-key",
             [NprCli.RunnerVariable] = "1",
@@ -98,15 +98,15 @@ public sealed class ReleaseTestProject : IDisposable
     /// <summary>
     /// The simulated nuget.org.
     /// </summary>
-    public SimulatedNuGetFeed Feed => Services.Feed;
+    public SimulatedRegistry Feed => Services.Feed;
 
     /// <summary>
     /// The simulated GitHub, for the repository <c>example/widget</c>.
     /// </summary>
-    public SimulatedGitHub GitHub => Services.GitHub;
+    public SimulatedReleaseHost GitHub => Services.GitHub;
 
     /// <summary>
-    /// The environment variables that npr sees. They start as in the release workflow, with test credentials and <c>GITHUB_REPOSITORY</c> set to the simulated repository and <c>GITHUB_RUN_ID</c> to <see cref="SimulatedGitHub.DefaultRun"/>, so npr commits as <c>github-actions[bot]</c>. <c>NPR_RUNNER=1</c> makes npr release with the given hooks instead of starting a project runner.
+    /// The environment variables that npr sees. They start as in the release workflow, with test credentials and <c>GITHUB_REPOSITORY</c> set to the simulated repository and <c>GITHUB_RUN_ID</c> to <see cref="SimulatedReleaseHost.DefaultRun"/>, so npr commits as <c>github-actions[bot]</c>. <c>NPR_RUNNER=1</c> makes npr release with the given hooks instead of starting a project runner.
     /// </summary>
     public Dictionary<string, string?> Environment { get; }
 
@@ -230,22 +230,22 @@ public sealed class ReleaseTestProject : IDisposable
     /// </summary>
     /// <param name="hooks">The release hooks.</param>
     /// <returns>The host.</returns>
-    public NprHost Host(ReleaseHooks? hooks = null) => new()
+    public NprHost Host(LifecycleHooks? hooks = null) => new()
     {
         Environment = name => Environment.GetValueOrDefault(name),
         WorkingDirectory = Path,
         Runner = Runner,
         Http = http,
-        NuGetSource = SimulatedNuGetFeed.Source,
-        NuGetFlatContainer = SimulatedNuGetFeed.FlatContainer,
-        GitHubApi = SimulatedGitHub.Api,
-        GitHubUploads = SimulatedGitHub.Uploads,
+        NuGetSource = SimulatedRegistry.Source,
+        NuGetFlatContainer = SimulatedRegistry.FlatContainer,
+        GitHubApi = SimulatedReleaseHost.Api,
+        GitHubUploads = SimulatedReleaseHost.Uploads,
         GhAuthToken = ["git", "npr-no-gh"],
         GhAttestationVerify = ["git", "npr-no-gh"],
         ConsumerSources = [.. ConsumerSources],
         Clock = new FixedClock(Now),
         Sleep = Sleeps.Add,
-        Hooks = hooks ?? new ReleaseHooks(),
+        Hooks = hooks ?? new LifecycleHooks(),
     };
 
     /// <summary>
@@ -253,7 +253,7 @@ public sealed class ReleaseTestProject : IDisposable
     /// </summary>
     /// <param name="arguments">The npr arguments, such as <c>release</c>.</param>
     /// <returns>The outcome.</returns>
-    public ReleaseRun Run(params string[] arguments) => Run(new ReleaseHooks(), arguments);
+    public ReleaseRun Run(params string[] arguments) => Run(new LifecycleHooks(), arguments);
 
     /// <summary>
     /// Runs npr in the checkout with hooks. A command gets a new artifact directory unless the arguments give one or ask for help.
@@ -261,7 +261,7 @@ public sealed class ReleaseTestProject : IDisposable
     /// <param name="hooks">The release hooks, as a project runner would pass them.</param>
     /// <param name="arguments">The npr arguments, such as <c>release</c>.</param>
     /// <returns>The outcome.</returns>
-    public ReleaseRun Run(ReleaseHooks hooks, params string[] arguments)
+    public ReleaseRun Run(LifecycleHooks hooks, params string[] arguments)
     {
         ArgumentNullException.ThrowIfNull(hooks);
         ArgumentNullException.ThrowIfNull(arguments);

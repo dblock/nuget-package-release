@@ -11,7 +11,7 @@ namespace NuGetPackageRelease.Testing;
 /// Simulates the GitHub Releases, workflow artifacts, rulesets, and branch APIs in process for one repository, and the signed storage that downloads redirect to.
 /// </summary>
 /// <param name="repository">The repository, as <c>owner/name</c>.</param>
-public sealed class SimulatedGitHub(string repository = SimulatedGitHub.DefaultRepository) : HttpMessageHandler
+public sealed class SimulatedReleaseHost(string repository = SimulatedReleaseHost.DefaultRepository) : HttpMessageHandler
 {
     /// <summary>
     /// The repository when none is given.

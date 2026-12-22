@@ -84,7 +84,7 @@ on:
 # attestations needs attestations: write. GitHub checks a declared block against every caller.
 concurrency:
   # Each channel queues apart from releases, since GitHub keeps one pending run per group. A version has a dot, and a channel name does not.
-  group: npr-${{ github.repository }}-${{ github.ref }}-${{ (inputs.version == '' || contains(inputs.version, '.')) && 'release' || inputs.version }}
+  group: npr-${{ github.repository }}-${{ (inputs.version == '' || contains(inputs.version, '.')) && 'release' || inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -141,6 +141,21 @@ jobs:
           ref: ${{ inputs.tool-ref }}
           path: tool
           persist-credentials: false
+      # A dry run runs its own preflight.
+      - name: Preflight
+        if: ${{ !inputs.dry-run }}
+        uses: ./tool
+        with:
+          command: release-preflight
+          root: repository
+          config: ${{ inputs.config }}
+          version: ${{ inputs.version }}
+          dotnet-version: ${{ inputs.dotnet-version }}
+          nuget-user: ${{ inputs.nuget-user }}
+          nuget-api-key: ${{ secrets.nuget-api-key }}
+          git-user-name: ${{ inputs.git-user-name }}
+          git-user-email: ${{ inputs.git-user-email }}
+          attestations: ${{ inputs.attestations }}
       - name: Release
         id: release
         uses: ./tool

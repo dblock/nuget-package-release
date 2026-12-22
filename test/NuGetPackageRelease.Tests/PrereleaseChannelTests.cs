@@ -557,6 +557,40 @@ public sealed class PrereleaseChannelTests : IDisposable
     }
 
     [Fact]
+    public void ReleasesADetachedCommitOfAListedMaintenanceBranch()
+    {
+        var config = Channel with { Branches = ["master", "1-2-stable"] };
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Run("commit", "--quiet", "--allow-empty", "-m", "Fix an older line.");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        var maintenance = fixture.Git.Git.Commit("HEAD")!;
+
+        // The default branch has moved to the next major version, and has a build of it.
+        fixture.Git.Run("switch", "--quiet", "master");
+        fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("<Version>1.2.3<", "<Version>2.0.0<", StringComparison.Ordinal));
+        Assert.Equal("v2.0.0-next.1", Run(config: config).Tag);
+        fixture.Git.Run("checkout", "--quiet", "--force", "--detach", maintenance);
+
+        var result = Run(config: config);
+
+        Assert.Equal("v1.2.3-next.1", result.Tag);
+        Assert.Equal(maintenance, fixture.Git.Git.Commit($"{result.Commit}^"));
+    }
+
+    [Fact]
+    public void RefusesADetachedCommitOfNoReleaseBranch()
+    {
+        fixture.Git.Run("switch", "--quiet", "-c", "1-2-stable");
+        fixture.Git.Git.Push("origin", "1-2-stable");
+        fixture.Git.Run("commit", "--quiet", "--allow-empty", "-m", "Not pushed.");
+        fixture.Git.Run("checkout", "--quiet", "--detach");
+
+        var head = fixture.Git.Git.Commit("HEAD");
+
+        Assert.Equal($"{head} is not on any of the branches master, 1-2-stable of origin. A channel prerelease releases only commits that one of them already has.", Fails(Channel with { Branches = ["master", "1-2-stable"] }).Message);
+    }
+
+    [Fact]
     public void RefusesOtherBranches()
     {
         fixture.Git.Run("switch", "--quiet", "-c", "feature");
@@ -922,7 +956,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     {
         fixture.Git.Run("checkout", "--quiet", "--detach");
 
-        Assert.Equal("Channel prereleases run on the branches 1-2-stable, and a detached HEAD builds the default branch master, which is not listed.", Fails(Channel with { Branches = ["1-2-stable"] }).Message);
+        Assert.Equal("origin has no branch 1-2-stable.", Fails(Channel with { Branches = ["1-2-stable"] }).Message);
     }
 
     [Fact]

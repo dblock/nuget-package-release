@@ -43,6 +43,8 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 
 ## Validation
 
+Validation, `pack`, and `package-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the commit that the release started from, also in a rerun.
+
 Validation commands may build, but must leave the checkout clean, because the release commits include every file. If they write files that Git does not ignore, such as `TestResults/`, the release stops and names the lines to add to `.gitignore`. Fix `.gitignore` before the first release, since a rerun checks the checkout too.
 
 ## Changelog
@@ -154,7 +156,7 @@ concurrency:
 
 jobs:
   next:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.2.0
     with:
       tool-ref: v0.2.0
@@ -163,13 +165,14 @@ jobs:
 
 - A channel with `nuget` also needs `id-token: write` and `nuget-user`, or the `nuget-api-key` secret.
 - The deployment branches of the `release` environment must include the default branch. Required reviewers would hold every build.
-- GitHub keeps only the newest pending run of a concurrency group, so a burst of pushes may skip builds. The next build includes their commits.
+- GitHub keeps only the newest pending run of a concurrency group, so a burst of pushes may skip builds. The next build of the same branch includes their commits. With maintenance branches, a push to one branch can cancel the pending build of another.
 
 ### How a Channel Numbers Builds
 
 - The base is the version in the version file, which must be stable and not released yet. In a [semantic workflow](#semantic-releases), it is the version chosen from commits, or the next patch.
 - The number is one more than the highest tag of this channel and base on the remote. When another run pushes the same tag first, the release fails, and you run it again.
-- The commit must be on the default branch, or on a checked-out [maintenance branch](#maintenance-branches). A detached HEAD must be on the default branch. A commit older than the newest build is refused.
+- The commit must be on the default branch, or on a listed [maintenance branch](#maintenance-branches). A commit older than the newest build of its branch is refused. A build of another release branch does not count.
+- To build maintenance branches after CI, add them to `branches` of `workflow_run` and run CI on their pushes. Keep the `if`, which skips failed runs, pull requests, and forks.
 - Only the tag is pushed. No branch, changelog, or release reference changes.
 - GitHub generates the notes, also without merged pull requests. Without GitHub, the notes list the commits since the last stable tag.
 
@@ -181,7 +184,7 @@ nuget.org keeps every version, also with `keep`. You can only hide a version fro
 
 ### Delete Old Builds
 
-With `keep`, each successful build deletes the GitHub prereleases and tags of older builds of the channel. Releases, release candidates, and other channels stay.
+With `keep`, each successful build deletes the GitHub prereleases and tags of older builds of the channel. Releases, release candidates, and other channels stay. Builds of all branches count together, ordered by version.
 
 - A published release that is not a prerelease keeps its tag. A draft stays, but its tag goes.
 - A run looks at 20 older builds at most.

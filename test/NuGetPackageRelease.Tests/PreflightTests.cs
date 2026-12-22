@@ -196,6 +196,43 @@ public sealed class PreflightTests : IDisposable
         Assert.Equal("master is clean and at the tip of origin/master, and v1.2.3 is not taken. The download directories are ignored by Git and empty.", result.Checks[0]);
     }
 
+    [Theory]
+    [InlineData(1, "release", "--phase", "preflight")]
+    [InlineData(0, "preflight")]
+    public void RunsTheFailureCommandOnlyForThePreflightOfARelease(int runs, params string[] arguments)
+    {
+        fixture.Commit("npr.json", """{"failure-command": ["git", "no-such-command"]}""");
+        fixture.Git.Run("tag", "v1.2.3", "HEAD~1");
+
+        var (code, _, error) = fixture.Cli(arguments);
+
+        Assert.Equal(1, code);
+        Assert.Equal(runs, error.Split('\n').Count(line => line.StartsWith("Running git no-such-command", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void RunsNoFailureCommandWhenThePreflightOfAReleasePasses()
+    {
+        fixture.Commit("npr.json", """{"failure-command": ["git", "no-such-command"]}""");
+
+        var (code, _, error) = fixture.Cli("release", "--phase", "preflight");
+
+        Assert.True(code == 0, error);
+        Assert.DoesNotContain("no-such-command", error, StringComparison.Ordinal);
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
+    }
+
+    [Fact]
+    public void StartsTheRunnerForThePreflightOfARelease()
+    {
+        fixture.Commit("npr.json", """{"runner": ["git", "no-such-command"]}""");
+
+        var (code, _, error) = fixture.Cli("release", "--phase", "preflight");
+
+        Assert.NotEqual(0, code);
+        Assert.Contains("Running git no-such-command", error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void RunsInGitHubActionsFromTheCommandLine()
     {
@@ -220,6 +257,10 @@ public sealed class PreflightTests : IDisposable
         Assert.Single(fixture.TokenRequests);
         Assert.Empty(fixture.Feed.Packages);
         Assert.DoesNotContain("Running git no-such-command", error, StringComparison.Ordinal);
+
+        // The log hides the key that nuget.org issued.
+        Assert.Single(error.Split('\n'), line => line.StartsWith("::add-mask::", StringComparison.Ordinal));
+        Assert.DoesNotContain("::add-mask::", output, StringComparison.Ordinal);
     }
 
     [Fact]

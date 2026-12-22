@@ -11,9 +11,10 @@ public static class NuGetCredentials
     /// <param name="environment">Reads an environment variable.</param>
     /// <param name="http">The HTTP client for the GitHub token request.</param>
     /// <param name="nuget">The nuget.org client for the token exchange.</param>
+    /// <param name="mask">Hides a key that nuget.org issued, such as in the GitHub Actions log, when given.</param>
     /// <returns>The API key.</returns>
     /// <exception cref="ReleaseException">Neither variable is set, or the exchange failed.</exception>
-    public static string ApiKey(Func<string, string?> environment, HttpClient http, NuGetClient nuget)
+    public static string ApiKey(Func<string, string?> environment, HttpClient http, NuGetClient nuget, Action<string>? mask = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(nuget);
@@ -28,7 +29,11 @@ public static class NuGetCredentials
         }
 
         var token = NuGetClient.RequestGitHubToken(http, environment("ACTIONS_ID_TOKEN_REQUEST_URL"), environment("ACTIONS_ID_TOKEN_REQUEST_TOKEN"));
-        return nuget.ExchangeToken(user, token);
+        var exchanged = nuget.ExchangeToken(user, token);
+
+        // The caller hides the key from its logs before anything can print it.
+        mask?.Invoke(exchanged);
+        return exchanged;
     }
 
     /// <summary>
@@ -37,9 +42,10 @@ public static class NuGetCredentials
     /// <param name="environment">Reads an environment variable.</param>
     /// <param name="http">The HTTP client for the GitHub token request.</param>
     /// <param name="nuget">The nuget.org client for the token exchange.</param>
+    /// <param name="mask">Hides a key that nuget.org issued, such as in the GitHub Actions log, when given.</param>
     /// <returns>What the check found.</returns>
     /// <exception cref="ReleaseException">Neither variable is set, or the exchange failed.</exception>
-    public static string Check(Func<string, string?> environment, HttpClient http, NuGetClient nuget)
+    public static string Check(Func<string, string?> environment, HttpClient http, NuGetClient nuget, Action<string>? mask = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         if (environment("NUGET_API_KEY") is { Length: > 0 })
@@ -47,7 +53,7 @@ public static class NuGetCredentials
             return "NUGET_API_KEY is set. nuget.org checks an API key only when a release publishes with it.";
         }
 
-        ApiKey(environment, http, nuget);
+        ApiKey(environment, http, nuget, mask);
         return $"nuget.org exchanged the GitHub OpenID Connect token for an API key of {environment("NUGET_USER")}.";
     }
 }

@@ -12,7 +12,7 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase publish --artifact-directory PATH [--release-version CHANNEL] [--artifact-id ID] [--attestations KINDS] [--attestation-id ID] [--attestation-url URL] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL].\n       npr verify --release-version VERSION --artifact-directory PATH [--attestations KINDS] [--root PATH] [--config FILE].\n       npr --help|--version.";
+    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL].\n       npr release --phase publish --artifact-directory PATH [--release-version CHANNEL] [--artifact-id ID] [--attestations KINDS] [--attestation-id ID] [--attestation-url URL] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL].\n       npr verify --release-version VERSION --artifact-directory PATH [--attestations KINDS] [--root PATH] [--config FILE].\n       npr --help|--version.";
 
     /// <summary>
     /// The exit code of a usage error.
@@ -127,6 +127,8 @@ public static class NprCli
             return Fail(error, "preflight writes no files and takes no --artifact-directory.");
         }
 
+        // The preflight of a release is a preflight that runs the failure callbacks.
+        var releasePreflight = false;
         if (values.TryGetValue("--phase", out var phase))
         {
             if (args[0] != "release")
@@ -134,15 +136,21 @@ public static class NprCli
                 return Fail(error, "Only release takes --phase.");
             }
 
+            releasePreflight = phase == "preflight";
             mode = phase switch
             {
                 "prepare" => ReleaseMode.PreparePhase,
                 "publish" => ReleaseMode.PublishPhase,
                 _ => null,
             };
-            if (mode is null)
+            if (mode is null && !releasePreflight)
             {
-                return Fail(error, $"--phase must be prepare or publish, not {phase}.");
+                return Fail(error, $"--phase must be preflight, prepare, or publish, not {phase}.");
+            }
+
+            if (releasePreflight && values.ContainsKey("--artifact-directory"))
+            {
+                return Fail(error, "release --phase preflight writes no files and takes no --artifact-directory.");
             }
         }
 
@@ -210,7 +218,15 @@ public static class NprCli
             var config = Configuration.Load(root, values.GetValueOrDefault("--config"));
             if (args[0] == "preflight")
             {
-                return Preflight(root, config, version, channel, output, error, host);
+                return Preflight(root, config, version, channel, false, output, error, host);
+            }
+
+            if (releasePreflight)
+            {
+                // The runner has the failure hooks.
+                return config.Runner is { } hooked && host.Environment(RunnerVariable) != "1"
+                    ? Dispatch(hooked, args[0], root, values, output, error, host)
+                    : Preflight(root, config, version, channel, true, output, error, host);
             }
 
             if (mode is null)
@@ -243,6 +259,11 @@ public static class NprCli
         return result.ExitCode;
     }
 
+    // GitHub Actions reads the command from standard error too, and standard output holds the result.
+    private static Action<string>? Mask(bool actions, TextWriter error) => actions
+        ? key => error.WriteLine($"::add-mask::{key.Replace("%", "%25", StringComparison.Ordinal)}")
+        : null;
+
     private static int Release(ReleaseMode mode, string root, Configuration config, Dictionary<string, string> values, ReleaseVersion? version, string? channel, long? artifactId, (bool Required, ReleaseAttestation? Attestation) attest, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
@@ -264,7 +285,7 @@ public static class NprCli
             Version = version,
             PrereleaseChannel = channel,
             Publisher = nuget,
-            ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget),
+            ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget, Mask(actions, error)),
             Host = publishes ? github : null,
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             PreservedArtifact = artifactId is { } artifact ? Preserved(artifact, root, host) : null,
@@ -308,8 +329,8 @@ public static class NprCli
         }
     }
 
-    // A preflight runs no hooks, and checks only what it can without changing anything.
-    private static int Preflight(string root, Configuration config, ReleaseVersion? version, string? channel, TextWriter output, TextWriter error, NprHost host)
+    // A preflight checks only what it can without changing anything. It runs no hooks, except the failure callbacks when it is part of a release.
+    private static int Preflight(string root, Configuration config, ReleaseVersion? version, string? channel, bool release, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
@@ -329,15 +350,17 @@ public static class NprCli
             PrereleaseChannel = channel,
             Publisher = nuget,
             ApiKey = () => throw new ReleaseException("A preflight never publishes."),
-            CredentialsCheck = () => NuGetCredentials.Check(host.Environment, host.Http, nuget),
+            CredentialsCheck = () => NuGetCredentials.Check(host.Environment, host.Http, nuget, Mask(actions, error)),
             Host = github,
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             Rulesets = rulesets,
             ReleaseNotes = Notes(config, channel, github),
+            Hooks = host.Hooks,
             Progress = error.WriteLine,
         };
 
-        var result = new ReleaseEngine(options).Preflight();
+        var engine = new ReleaseEngine(options);
+        var result = release ? engine.PreflightRelease() : engine.Preflight();
         var json = new JsonObject
         {
             ["operation"] = "preflight",

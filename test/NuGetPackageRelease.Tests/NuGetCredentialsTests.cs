@@ -35,7 +35,9 @@ public sealed class NuGetCredentialsTests : IDisposable
             ? FakeHandler.Json("""{"value":"oidc-token"}""")
             : FakeHandler.Json("""{"apiKey":"short-lived"}""");
 
-        Assert.Equal("short-lived", NuGetCredentials.ApiKey(name => environment.GetValueOrDefault(name), http, NuGet));
+        var masked = new List<string>();
+        Assert.Equal("short-lived", NuGetCredentials.ApiKey(name => environment.GetValueOrDefault(name), http, NuGet, masked.Add));
+        Assert.Equal(["short-lived"], masked);
         Assert.Equal(["GET https://token.example.com/token?run=1&audience=https%3A%2F%2Fwww.nuget.org", "POST https://feed.example.com/api/v2/token"], handler.Requests.Select(request => request.Line));
     }
 

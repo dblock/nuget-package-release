@@ -260,7 +260,7 @@ public static class NprCli
             ArtifactDirectory = artifacts,
             Config = config,
             Runner = host.Runner,
-            Identity = actions ? Git.ActionsIdentity : null,
+            Identity = Identity(config, root, actions, host),
             Version = version,
             PrereleaseChannel = channel,
             NuGet = nuget,
@@ -285,6 +285,29 @@ public static class NprCli
         return 0;
     }
 
+    // A workflow input wins over npr.json, which wins over the GitHub Actions bot. Outside Actions, Git's configuration fills in.
+    private static (string Name, string Email)? Identity(NprConfig config, string root, bool actions, NprHost host)
+    {
+        var name = Input("NPR_GIT_USER_NAME") ?? config.GitUserName;
+        var email = Input("NPR_GIT_USER_EMAIL") ?? config.GitUserEmail;
+        if (name is null && email is null)
+        {
+            return actions ? Git.ActionsIdentity : null;
+        }
+
+        return (name ?? (actions ? Git.ActionsIdentity.Name : Configured("user.name")), email ?? (actions ? Git.ActionsIdentity.Email : Configured("user.email")));
+
+        string? Input(string variable) => Present(host.Environment(variable)) is { } value ? NprConfig.GitIdentity(value, variable) : null;
+
+        string Configured(string key)
+        {
+            var result = host.Runner.Run(["git", "config", "--get", key], root);
+            return result.Succeeded && result.Output.Trim() is { Length: > 0 } value
+                ? value
+                : throw new ReleaseException($"Git has no {key}. Set both \"git-user-name\" and \"git-user-email\", or set {key} in Git.");
+        }
+    }
+
     // A preflight runs no hooks, and checks only what it can without changing anything.
     private static int Preflight(string root, NprConfig config, ReleaseVersion? version, string? channel, TextWriter output, TextWriter error, NprHost host)
     {
@@ -301,7 +324,7 @@ public static class NprCli
             ArtifactDirectory = Path.GetTempPath(),
             Config = config,
             Runner = host.Runner,
-            Identity = actions ? Git.ActionsIdentity : null,
+            Identity = Identity(config, root, actions, host),
             Version = version,
             PrereleaseChannel = channel,
             NuGet = nuget,

@@ -183,6 +183,16 @@ public sealed partial record NprConfig
     public IReadOnlyList<string>? Runner { get; init; }
 
     /// <summary>
+    /// The author name of release commits and tags, or null for the GitHub Actions bot in a workflow and Git's configuration elsewhere. The <c>npr</c> command applies it. A program that runs the engine sets <see cref="ReleaseOptions.Identity"/>.
+    /// </summary>
+    public string? GitUserName { get; init; }
+
+    /// <summary>
+    /// The author email of release commits and tags, or null for the GitHub Actions bot in a workflow and Git's configuration elsewhere. The <c>npr</c> command applies it. A program that runs the engine sets <see cref="ReleaseOptions.Identity"/>.
+    /// </summary>
+    public string? GitUserEmail { get; init; }
+
+    /// <summary>
     /// Where a release goes, written <c>"destinations": ["nuget", "github"]</c>, the default. <c>["nuget"]</c> creates no GitHub Release, and <c>["github"]</c> publishes nothing to nuget.org.
     /// </summary>
     public IReadOnlyList<Destination> Destinations { get; init; } = [Destination.NuGet, Destination.GitHub];
@@ -311,6 +321,8 @@ public sealed partial record NprConfig
                     "github-release" => throw new ReleaseException($"{name} sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting."),
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },
+                    "git-user-name" => config with { GitUserName = GitIdentity(String(value, setting), setting) },
+                    "git-user-email" => config with { GitUserEmail = GitIdentity(String(value, setting), setting) },
                     "github-repository" => config with { GitHubRepository = Repository(String(value, setting), setting) },
                     "verification-attempts" => config with { VerificationAttempts = Integer(value, setting, 1, 60) },
                     "verification-delay-seconds" => config with { VerificationDelaySeconds = Integer(value, setting, 0, 60) },
@@ -321,6 +333,11 @@ public sealed partial record NprConfig
             return config.Validated(name);
         }
     }
+
+    internal static string GitIdentity(string value, string name) =>
+        !string.IsNullOrWhiteSpace(value) && value.IndexOfAny(['\r', '\n']) < 0
+            ? value
+            : throw new ReleaseException($"{name} must be a Git identity that is not empty and has no line breaks.");
 
     /// <summary>
     /// Creates the changelog editor, or returns null when the changelog is disabled or absent, or when GitHub generates the release notes.

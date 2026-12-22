@@ -47,6 +47,16 @@ on:
         required: false
         default: ''
         type: string
+      git-user-name:
+        description: Author name for release and version commits and tags, instead of git-user-name of npr.json and the GitHub Actions bot
+        required: false
+        default: ''
+        type: string
+      git-user-email:
+        description: Author email for release and version commits and tags, instead of git-user-email of npr.json and the GitHub Actions bot
+        required: false
+        default: ''
+        type: string
       attestations:
         description: Attestations to create for every published file before publication, separated by spaces or commas, such as build-provenance; the caller must grant attestations write
         required: false
@@ -142,4 +152,6 @@ jobs:
           dotnet-version: ${{ inputs.dotnet-version }}
           nuget-user: ${{ inputs.nuget-user }}
           nuget-api-key: ${{ secrets.NUGET_API_KEY }}
+          git-user-name: ${{ inputs.git-user-name }}
+          git-user-email: ${{ inputs.git-user-email }}
           attestations: ${{ inputs.attestations }}

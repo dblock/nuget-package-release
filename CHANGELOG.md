@@ -8,6 +8,7 @@
 - [#47](https://github.com/dblock/nuget-package-release/pull/47): A workflow `dry-run` also builds the packages and keeps them, after the preflight, as `rust-crate-release` does. The action takes `command: dry-run` - [@dblock](https://github.com/dblock).
 - [#48](https://github.com/dblock/nuget-package-release/pull/48): Any release can leave `nuget` out of `destinations` for a GitHub-only release, not only a prerelease channel - [@dblock](https://github.com/dblock).
 - [#49](https://github.com/dblock/nuget-package-release/pull/49): Add `MarkdownSection`, which lets a hook replace one section of a Markdown file - [@dblock](https://github.com/dblock).
+- [#50](https://github.com/dblock/nuget-package-release/pull/50): Set the Git identity of release commits and tags with `git-user-name` and `git-user-email`, in `npr.json` or as workflow and action inputs - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

@@ -19,7 +19,7 @@ on:
         default: ''
         type: string
       dry-run:
-        description: Check what a release needs with npr preflight, without changing anything
+        description: Check what a release needs and build its packages, without pushing or publishing
         required: false
         default: false
         type: boolean
@@ -135,7 +135,7 @@ jobs:
         id: release
         uses: ./tool
         with:
-          command: ${{ inputs.dry-run && 'preflight' || 'release' }}
+          command: ${{ inputs.dry-run && 'dry-run' || 'release' }}
           root: repository
           config: ${{ inputs.config }}
           version: ${{ inputs.version }}

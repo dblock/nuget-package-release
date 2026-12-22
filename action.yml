@@ -6,7 +6,7 @@ branding:
   color: blue
 inputs:
   command:
-    description: release, prepare to stop after the local release commit and tag, or preflight to check what a release needs without changing anything
+    description: release, prepare to stop after the local release commit and tag, preflight to check what a release needs without changing anything, or dry-run to preflight and then build the packages without publishing
     default: release
   root:
     description: Repository checkout path
@@ -40,7 +40,7 @@ outputs:
     description: Release tag
     value: ${{ steps.publish.outputs.tag || steps.prepare.outputs.tag }}
   verification:
-    description: verified, not-visible, or pending when the release did not publish, and empty for a preflight
+    description: verified, not-visible, or pending when the release did not publish, and empty for a preflight or a dry run
     value: ${{ steps.publish.outputs.verification || steps.prepare.outputs.verification }}
   result:
     description: The JSON result of npr
@@ -92,13 +92,17 @@ runs:
       # A release prepares first, so the workflow can keep the exact files before anything is published.
       run: |
         case "$NPR_COMMAND" in
-          prepare) arguments=(prepare --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
+          prepare | dry-run) arguments=(prepare --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
           release) arguments=(release --phase prepare --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS") ;;
           preflight) arguments=(preflight --root "$NPR_ROOT") ;;
-          *) echo "The command must be prepare, release, or preflight, not $NPR_COMMAND." >&2; exit 2 ;;
+          *) echo "The command must be prepare, release, preflight, or dry-run, not $NPR_COMMAND." >&2; exit 2 ;;
         esac
-        if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
-        if [[ -n "$NPR_VERSION" ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
+        options=()
+        if [[ -n "$NPR_CONFIG" ]]; then options+=(--config "$NPR_CONFIG"); fi
+        if [[ -n "$NPR_VERSION" ]]; then options+=(--release-version "$NPR_VERSION"); fi
+        # A dry run checks what publication needs, and then builds what a release would publish.
+        if [[ "$NPR_COMMAND" == dry-run ]]; then dotnet "$RUNNER_TEMP/npr-tool/npr.dll" preflight --root "$NPR_ROOT" ${options[@]+"${options[@]}"} >&2; fi
+        arguments+=(${options[@]+"${options[@]}"})
         result="$RUNNER_TEMP/npr-prepare.json"
         dotnet "$RUNNER_TEMP/npr-tool/npr.dll" "${arguments[@]}" > "$result"
         # The outputs of a release come from the publish phase, so a failed release never reports a tag.
@@ -112,7 +116,8 @@ runs:
         {
           echo "version=$(jq -r .version "$result")"
           echo "tag=$(jq -r .tag "$result")"
-          echo "verification=$(jq -r '.verification // empty' "$result")"
+          # A dry run never publishes, so it has nothing to verify.
+          if [[ "$NPR_COMMAND" == dry-run ]]; then echo "verification="; else echo "verification=$(jq -r '.verification // empty' "$result")"; fi
           echo "result=$(jq -c . "$result")"
         } >> "$GITHUB_OUTPUT"
     - name: Keep Release Artifacts

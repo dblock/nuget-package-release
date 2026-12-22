@@ -55,9 +55,9 @@ jobs:
       fail-fast: false
       matrix:
         entry:
-          - { name: ubuntu-latest, os: ubuntu-latest, container: '' }
-          - { name: windows-latest, os: windows-latest, container: '' }
-          - { name: a .NET SDK Container, os: ubuntu-latest, container: 'mcr.microsoft.com/dotnet/sdk:10.0' }
+          - { name: ubuntu-latest, os: ubuntu-latest, container: '', command: dry-run, verification: '' }
+          - { name: windows-latest, os: windows-latest, container: '', command: prepare, verification: pending }
+          - { name: a .NET SDK Container, os: ubuntu-latest, container: 'mcr.microsoft.com/dotnet/sdk:10.0', command: prepare, verification: pending }
     env:
       DOTNET_NOLOGO: true
     defaults:
@@ -111,8 +111,10 @@ jobs:
         id: release
         uses: ./
         with:
-          command: prepare
+          command: ${{ matrix.entry.command }}
           root: ${{ runner.temp }}/example
+          # Only the preflight of a dry run reads it.
+          nuget-api-key: unused
       - name: Check the Release
         working-directory: ${{ runner.temp }}/example
         env:
@@ -120,10 +122,11 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           VERIFICATION: ${{ steps.release.outputs.verification }}
           RESULT: ${{ steps.release.outputs.result }}
+          EXPECTED_VERIFICATION: ${{ matrix.entry.verification }}
         run: |
           test "$VERSION" = 1.0.0
           test "$TAG" = v1.0.0
-          test "$VERIFICATION" = pending
+          test "$VERIFICATION" = "$EXPECTED_VERIFICATION"
           test "$(git tag --list)" = v1.0.0
           test "$(git log -1 --format=%an)" = 'github-actions[bot]'
           test "$(jq -r '.packages[0]["file-name"]' <<< "$RESULT")" = Example.Widget.1.0.0.nupkg

@@ -178,7 +178,7 @@ The globs match paths inside the package, with forward slashes, decoded and case
 
 ## Callbacks
 
-`success-command` and `failure-command` run once, in the repository root, after `npr release` succeeds or fails, for example to notify a team. `npr prepare` and `npr preflight` run neither. A release in [two phases](command-line.md), as the action runs it, runs the failure command when the prepare phase fails, or when the publish phase fails, also because the upload between them failed. It runs the success command once after the publish phase.
+`success-command` and `failure-command` run once, in the repository root, after `npr release` succeeds or fails, for example to notify a team. `npr prepare`, `npr preflight`, and a workflow [dry run](github-actions.md#dry-run) run neither. A release in [two phases](command-line.md), as the action runs it, runs the failure command when the prepare phase fails, or when the publish phase fails, also because the upload between them failed. It runs the success command once after the publish phase.
 
 ```json
 {

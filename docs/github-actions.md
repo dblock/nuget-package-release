@@ -15,7 +15,7 @@ Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 | `config` | `npr.json` | The path of the settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |
-| `dry-run` | `false` | Check what a release needs with [`npr preflight`](command-line.md), instead of releasing. See [Dry Run](#dry-run). |
+| `dry-run` | `false` | Check what a release needs and build its packages, instead of releasing. See [Dry Run](#dry-run). |
 | `runs-on` | `ubuntu-latest` | The runner label of the release job. See [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container). |
 | `container` | none | A container image to run the release job in. |
 | `system-setup-command` | none | A command as JSON argv that runs first in the job, before any checkout. |
@@ -103,7 +103,7 @@ Use a release of the workflow that has these inputs, and replace the digest with
 
 ## Dry Run
 
-Set `dry-run: true` to check what a release needs without releasing. The job runs [`npr preflight`](command-line.md) instead of `npr release`, in the same `release` environment, with the same permissions, so it checks the trusted publishing policy, push access, and the rulesets that a release would meet. It edits, commits, tags, pushes, packs, and publishes nothing, and keeps no release artifact. The environment's protection rules still apply, so its required reviewers approve a dry run too. To dispatch dry runs, add a boolean input:
+Set `dry-run: true` to try a release without releasing. The job runs [`npr preflight`](command-line.md), which checks the trusted publishing policy, push access, and the rulesets that a release would meet, and then `npr prepare`. It runs your validation and hooks, runs no `success-command` or `failure-command`, builds the packages and release assets, and keeps them as the release artifact. The release commit and tag stay in the checkout of the job. Nothing is pushed or published, and nothing is attested. The job uses the same `release` environment and permissions as a release, and the environment's protection rules still apply, so its required reviewers approve a dry run too. To dispatch dry runs, add a boolean input:
 
 ```yaml
 name: Publish
@@ -130,7 +130,7 @@ jobs:
       dry-run: ${{ inputs.dry-run }}
 ```
 
-Then run `gh workflow run publish.yml -f dry-run=true`. Use a release of the workflow that has `dry-run`. The outputs have the version and the tag, and `verification` is empty. The action takes `command: preflight` for the same check in your own job.
+Then run `gh workflow run publish.yml -f dry-run=true`. A dry run builds packages from version 0.3.0 of the workflow. In 0.2.0, it only runs the preflight. The outputs have the version and the tag, and `verification` is empty. The action takes `command: dry-run` for the same in your own job, or `command: preflight` to only check, without building.
 
 ## Outputs
 

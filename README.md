@@ -14,7 +14,7 @@ Implements [Releases as Code](https://code.dblock.org/2026/11/12/releases-as-cod
 - creates a Git tag and a GitHub Release,
 - bumps the version for the next development iteration.
 
-The release is a tested .NET program, not shell steps in YAML. You can customize it with C# hooks that run before or after any step, and test the whole release locally against simulated nuget.org and GitHub. Trusted publishing means you don't store a nuget.org API key. A failed release can be run again, and it picks up where it stopped without publishing twice.
+The release is a tested .NET program, not shell steps in YAML. A failed release can be run again, and it picks up where it stopped without publishing twice.
 
 See also [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), [rust-crate-release](https://github.com/dblock/rust-crate-release), [swift-package-release](https://github.com/dblock/swift-package-release), and the [shared conventions and feature map](https://github.com/dblock/releases-as-code).
 
@@ -63,9 +63,9 @@ permissions:
 
 jobs:
   release:
-    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.1.0
+    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.2.0
     with:
-      tool-ref: v0.1.0
+      tool-ref: v0.2.0
       version: ${{ inputs.version }}
       nuget-user: example
 ```
@@ -74,7 +74,7 @@ jobs:
 
 1. Commit both files and push them to the default branch.
 2. On GitHub, open **Settings**, then **Environments**, and click **New environment**. Name it `release`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the default branch.
-3. If a ruleset or a branch protection rule requires pull requests on the default branch, remove that rule. The workflow pushes the release commit, the tag, and the next version to the default branch.
+3. If a ruleset or a branch protection rule requires pull requests on the default branch, remove that rule. The workflow pushes the release commit, the tag, and the next version to the default branch. Every writer can then push to it directly.
 4. On nuget.org, click your username, choose **Trusted Publishing**, and add a policy. Choose yourself as the package owner and GitHub Actions as the provider, and enter the owner and the name of your GitHub repository, `release.yml` as the workflow file, and `release` as the environment. Select **Push** with **Push new packages and package versions**, and list the IDs of your packages under **Glob Patterns and Packages**, one per line. The policy names `release.yml`, not `publish.yml`, because nuget.org matches the reusable workflow that does the publishing.
 
 ### 4. Make a Release
@@ -92,7 +92,7 @@ Write [hooks](docs/hooks.md) in C# to run your own code before or after a releas
 ## Documentation
 
 - [GitHub Actions](docs/github-actions.md): the workflow inputs and outputs, the release artifact, and the action.
-- [Command Line](docs/command-line.md): the `npr prepare`, `npr release`, and `npr verify` commands.
+- [Command Line](docs/command-line.md): the `npr prepare`, `npr release`, `npr preflight`, and `npr verify` commands.
 - [Configuration](docs/configuration.md): the version file, the changelog, [container images](docs/configuration.md#container-images), and every `npr.json` setting.
 - [Hooks](docs/hooks.md): C# code that runs before or after a release step.
 - [Updating Markdown Sections](docs/markdown.md): replace one section of a Markdown file in a hook.

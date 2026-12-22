@@ -15,13 +15,13 @@ return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 });
 ```
 
-`OnSuccess` adds a hook that runs once after a whole release succeeds, with the result, and `OnFailure` one that runs once after a release fails, with the error. Neither runs for `npr prepare`. When a success hook throws, npr reports that the release succeeded but the hook failed, and exits with 1. An exception in a failure hook is reported, and never replaces the error of the release.
+`OnSuccess` adds a hook that runs once after a release succeeds, with the result. `OnFailure` adds one that runs once after a release fails, with the error. They run like the [callbacks](configuration.md#callbacks), before the commands.
 
-The `FloatingTags` step runs only for a stable release with [`floating-tags`](configuration.md#floating-tags), between `Host` and `Next`.
+The steps are `Guard`, `Validate`, `Prepare`, `Commit`, `Pack`, `Tag`, `Publish`, `Push`, `Host`, `FloatingTags`, `Next`, and `Verify`. `FloatingTags` runs only for a stable release with [`floating-tags`](configuration.md#floating-tags).
 
 A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step, and no `Publish` or `Verify` step unless the channel publishes to nuget.org. Their hooks then do not run, and neither do those of a [release without nuget.org](configuration.md#releases-without-nuget). A channel runs `Push`, which pushes only its tag, before `Publish`. Its hooks run on a detached HEAD.
 
-Hooks before or after `Prepare` may change files, which go into the release commit, and so may hooks before `Next`, whose changes go into the development commit. Other hooks must leave files unchanged.
+Only hooks before or after `Prepare`, and before `Next`, may change files. The changes go into the release commit or the next development commit.
 
 Use [`MarkdownSection`](markdown.md) to replace one section of a Markdown file.
 

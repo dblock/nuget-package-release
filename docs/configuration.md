@@ -35,6 +35,7 @@ An optional `npr.json` in the repository root changes the defaults. For example,
 | `default-branch` | discovered | The default branch, which releases run from unless `branches` is set. |
 | `branches` | the default branch | The exact names of the branches that releases may run from. See [Maintenance Branches](#maintenance-branches). |
 | `github-repository` | discovered | The GitHub repository as `owner/name`. |
+| `floating-tags` | none | `major` and `minor` tags that follow the latest release of their line. See [Floating Tags](#floating-tags). |
 | `verification-attempts` | `6` | How many times to look for the packages on nuget.org, from 1 to 60. |
 | `verification-delay-seconds` | `5` | The seconds between looks, from 0 to 60. |
 | `runner` | none | A command that runs npr with your own hooks. |
@@ -354,6 +355,26 @@ gh release download "$tag" --repo example/widget --pattern '*.nupkg' --dir packa
 dotnet nuget add source "$PWD/packages" --name widget-next
 dotnet add package Example.Widget --version "${tag#v}"
 ```
+
+## Floating Tags
+
+Set `floating-tags` to move `vX` and `vX.Y` tags to each release, so users can reference, for example, `owner/widget@v1`. It is off by default.
+
+```json
+{ "floating-tags": ["major", "minor"] }
+```
+
+`major` moves `vX`, and `minor` moves `vX.Y`. A release of 1.2.3 moves `v1` and `v1.2` to its release commit. They are lightweight tags.
+
+- They move after nuget.org and the GitHub Release, and before the next development version.
+- A tag never moves back. A patch of an older line, such as 1.1.5 after 1.2.0, moves `v1.1` and leaves `v1` at 1.2.0.
+- That holds for a tag that exists. A missing tag is created at the release, even when a later release of its line exists, so after you enable the setting or delete a tag, release the latest version of the line.
+- Prereleases and [prerelease channels](#prerelease-channels) move no tag.
+- npr moves a tag only from a commit that has a release tag of the same line, such as `v1.0.0` for `v1`. Otherwise the release fails, so check the tag, then delete or move it, and run the release again.
+- The push is atomic, and fails when a tag changed after npr read it.
+- `npr verify` checks each tag that the `npr.json` of the release commit names. The tag must point at that release or a later one of its line.
+
+A tag ruleset that restricts creating or updating tags also blocks these. Let the workflow create and move `vX` and `vX.Y`. [`npr preflight`](command-line.md) checks this.
 
 ## Maintenance Branches
 

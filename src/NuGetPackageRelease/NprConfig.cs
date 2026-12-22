@@ -193,6 +193,11 @@ public sealed partial record NprConfig
     public IReadOnlyList<ContainerSettings> Containers { get; init; } = [];
 
     /// <summary>
+    /// The floating tags that each stable release moves to its commit, written <c>"floating-tags": ["major", "minor"]</c>. It is empty by default, which moves no tag.
+    /// </summary>
+    public IReadOnlyList<FloatingTag> FloatingTags { get; init; } = [];
+
+    /// <summary>
     /// Whether a release creates a GitHub Release, because <see cref="Destinations"/> includes GitHub.
     /// </summary>
     public bool ReleasesOnGitHub => Destinations.Contains(Destination.GitHub);
@@ -302,6 +307,7 @@ public sealed partial record NprConfig
                     "content-audit-allow" => config with { ContentAuditAllow = PackagePatterns(value, setting) },
                     "destinations" => config with { Destinations = ChannelSettings.DestinationList(value, setting, "[\"nuget\", \"github\"]", containers: true) },
                     "containers" => config with { Containers = ContainerEntries(value, setting) },
+                    "floating-tags" => config with { FloatingTags = NuGetPackageRelease.FloatingTags.Kinds(value, setting) },
                     "github-release" => throw new ReleaseException($"{name} sets \"github-release\", which \"destinations\" replaced. Set \"destinations\": [\"nuget\"] for a release without a GitHub Release, or remove the setting."),
                     "default-branch" => config with { DefaultBranch = String(value, setting) },
                     "branches" => config with { Branches = BranchNames(value, setting) },

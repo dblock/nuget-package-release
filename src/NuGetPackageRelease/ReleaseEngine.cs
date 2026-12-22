@@ -51,6 +51,11 @@ public enum ReleaseStep
     Host,
 
     /// <summary>
+    /// Moves the floating tags, such as <c>v1</c> and <c>v1.2</c>, to the release commit. It runs only for a stable release with <see cref="NprConfig.FloatingTags"/>.
+    /// </summary>
+    FloatingTags,
+
+    /// <summary>
     /// Advances to the next development version, commits, and pushes.
     /// </summary>
     Next,
@@ -149,6 +154,11 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
     /// The prerelease channel of a channel prerelease, or null for a release of the version file.
     /// </summary>
     public string? PrereleaseChannel { get; init; }
+
+    /// <summary>
+    /// The floating tags that point at the release commit, such as <c>v1</c> and <c>v1.2</c>. It is empty without <see cref="NprConfig.FloatingTags"/>.
+    /// </summary>
+    public IReadOnlyList<string> FloatingTags { get; init; } = [];
 }
 
 /// <summary>
@@ -750,6 +760,20 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             });
         }
 
+        IReadOnlyList<string> floating = [];
+        if (channel is null && Config.FloatingTags.Count > 0)
+        {
+            // The tags follow the publication and the GitHub Release, so users of vX never get an unfinished release.
+            if (version.IsPrerelease)
+            {
+                options.Progress($"{version} is a prerelease, so no floating tag moves.");
+            }
+            else
+            {
+                Step(ReleaseStep.FloatingTags, () => floating = FloatingTags.Move(git, remote, version, commit, Config.FloatingTags, options.Progress));
+            }
+        }
+
         string? developmentCommit = null;
         if (next is not null)
         {
@@ -762,7 +786,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
         }
 
-        return Result(tag, commit, outcomes, developmentCommit, status, attempts);
+        return Result(tag, commit, outcomes, developmentCommit, status, attempts) with { FloatingTags = floating };
     }
 
     /// <summary>
@@ -854,7 +878,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 return $"Skipped the GitHub rulesets, because {tag} already exists.";
             }
 
-            var (blockers, warnings) = GitHubRules.Check(github, channel is null ? guard.Branch : null, tag, deletesTags: channel is not null && Config.Channels[channel] is { Keep: not null } settings && !settings.Destinations.Contains(Destination.NuGet));
+            var (blockers, warnings) = GitHubRules.Check(github, channel is null ? guard.Branch : null, tag, deletesTags: channel is not null && Config.Channels[channel] is { Keep: not null } settings && !settings.Destinations.Contains(Destination.NuGet), floatingTags: channel is null && !version.IsPrerelease ? FloatingTags.Names(version, Config.FloatingTags) : []);
             failures.AddRange(blockers);
             foreach (var problem in blockers)
             {
@@ -867,7 +891,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 options.Progress(warning);
             }
 
-            return blockers.Count == 0 ? $"No ruleset of {github.Repository} blocks {(channel is null ? $"pushing {guard.Branch} or " : string.Empty)}creating {tag}." : null;
+            return blockers.Count == 0 ? $"No ruleset of {github.Repository} blocks {(channel is null ? $"pushing {guard.Branch} or " : string.Empty)}creating {tag}{(channel is null && !version.IsPrerelease && Config.FloatingTags.Count > 0 ? $" or moving {string.Join(" and ", FloatingTags.Names(version, Config.FloatingTags))}" : string.Empty)}." : null;
         });
 
         if (failures.Count > 0)

@@ -346,6 +346,47 @@ public sealed partial class Git
         return tags;
     }
 
+    // The commit and the object of each remote tag. An annotated tag's object is not its commit, and a lease needs the object.
+    internal IReadOnlyDictionary<string, (string Commit, string Object)> RemoteTagObjects(string remote, string pattern)
+    {
+        var tags = new Dictionary<string, (string Commit, string Object)>(StringComparer.Ordinal);
+        foreach (var parts in Run("ls-remote", "--tags", "--end-of-options", remote, $"refs/tags/{pattern}").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r').Split('\t')))
+        {
+            var name = parts[1]["refs/tags/".Length..];
+            var peeled = name.EndsWith("^{}", StringComparison.Ordinal);
+            name = peeled ? name[..^3] : name;
+            var found = tags.TryGetValue(name, out var tag);
+            tags[name] = peeled ? (parts[0], found ? tag.Object : parts[0]) : (found ? tag.Commit : parts[0], parts[0]);
+        }
+
+        return tags;
+    }
+
+    // Points lightweight tags at a commit in one atomic push. Each tag moves only while it is still the given object, or still missing.
+    internal void PushFloatingTags(string remote, string commit, IReadOnlyList<(string Name, string? Object)> tags) =>
+        Push(remote, ["--atomic", .. tags.Select(tag => $"--force-with-lease=refs/tags/{tag.Name}:{tag.Object}"), "--end-of-options", remote, .. tags.Select(tag => $"{commit}:refs/tags/{tag.Name}")]);
+
+    // The path from the repository root of a file that is relative to a directory inside it.
+    internal string RepositoryPathOf(string directory, string relative)
+    {
+        string[] command = ["git", "rev-parse", "--show-prefix"];
+        var result = runner.Run(command, directory);
+        if (!result.Succeeded)
+        {
+            throw ProcessRunner.Failure(command, result);
+        }
+
+        var full = Path.GetFullPath(directory);
+        return result.Output.Trim() + Path.GetRelativePath(full, Path.GetFullPath(Path.Combine(full, relative))).Replace('\\', '/');
+    }
+
+    // The text of a file at a commit, or null when the commit has no such file.
+    internal string? FileAt(string commit, string path)
+    {
+        var result = runner.Run(Command(["cat-file", "blob", $"{commit}:{path}"]), Root, null, null, Utf8);
+        return result.Succeeded ? result.Output : null;
+    }
+
     /// <summary>
     /// Fetches the commits of remote tags without creating or changing local tags.
     /// </summary>

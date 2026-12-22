@@ -100,6 +100,13 @@ public sealed partial class VersionFile
     private static bool IsSkipped(ReadOnlySpan<char> name) =>
         name.StartsWith('.') || name.SequenceEqual("bin") || name.SequenceEqual("obj") || name.SequenceEqual("node_modules");
 
+    // The version that the text of a version file sets, or null when it has none that can be read.
+    internal static ReleaseVersion? VersionIn(string source)
+    {
+        var matches = VersionElement().Matches(XmlComment().Replace(source, comment => new string(' ', comment.Length)));
+        return matches.Count == 1 ? ReleaseVersion.TryParse(matches[0].Groups["version"].Value.Trim()) : null;
+    }
+
     private static VersionFile? Load(string root, string path)
     {
         var relative = System.IO.Path.GetRelativePath(root, path).Replace(System.IO.Path.DirectorySeparatorChar, '/');

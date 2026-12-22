@@ -199,6 +199,9 @@ public sealed class SimulatedReleaseHost(string repository = SimulatedReleaseHos
             case ("GET", ["branches", ..]):
                 var branch = Uri.UnescapeDataString(string.Join('/', segments[1..]));
                 return JsonBody(new Dictionary<string, object> { ["name"] = branch, ["protected"] = ProtectedBranches.Contains(branch) });
+            case ("GET", ["git", "ref", "tags", var pushed]):
+                // It does not see pushes, so every tag is there. Fail makes one missing.
+                return JsonBody(new Dictionary<string, object> { ["ref"] = $"refs/tags/{Uri.UnescapeDataString(pushed)}" });
             case ("GET", ["releases", "tags", var tag]):
                 // Like GitHub, the tag lookup finds only published releases.
                 return Releases.TryGetValue(Uri.UnescapeDataString(tag), out var found) && !found.Draft ? Json(found) : new HttpResponseMessage(HttpStatusCode.NotFound);

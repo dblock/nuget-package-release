@@ -28,11 +28,13 @@ public sealed record PreservedArtifact(GitHubClient GitHub, long Id, long Run, i
     /// <param name="paths">The paths that the artifact must hold, relative to the artifact directory.</param>
     /// <param name="temporary">A path outside the repository for the download, which is deleted afterwards.</param>
     /// <exception cref="ReleaseException">The artifact is not this run's, has expired, or differs from the retained files.</exception>
-    public void Verify(string artifacts, IEnumerable<string> paths, string temporary)
+    public void Verify(string artifacts, IEnumerable<string> paths, string temporary) => Verify(artifacts, paths, temporary, Thread.Sleep);
+
+    internal void Verify(string artifacts, IEnumerable<string> paths, string temporary, Action<TimeSpan> sleep)
     {
         ArgumentNullException.ThrowIfNull(paths);
         var name = Name(Run, Attempt);
-        var stored = GitHub.Artifact(Id);
+        var stored = GitHub.Artifact(Id, sleep);
         if (stored.Id != Id || stored.Name != name || stored.RunId != Run)
         {
             throw new ReleaseException($"The artifact {Id} is {stored.Name} of run {stored.RunId}, not {name} of this run.");
@@ -55,7 +57,7 @@ public sealed record PreservedArtifact(GitHubClient GitHub, long Id, long Run, i
 
         try
         {
-            var (size, digest) = GitHub.DownloadArtifact(Id, temporary, FileDownloader.Limit);
+            var (size, digest) = GitHub.DownloadArtifact(Id, temporary, FileDownloader.Limit, sleep);
             if (size != stored.Size || (stored.Digest is { } expected && !string.Equals(expected, $"sha256:{digest}", StringComparison.OrdinalIgnoreCase)))
             {
                 throw new ReleaseException($"The artifact {name} differs from the size or digest that GitHub lists.");

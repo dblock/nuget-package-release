@@ -530,7 +530,10 @@ public static class NprCli
                 ?? throw new ReleaseException($"Release downloads need a GitHub repository. Set \"github-repository\" in {Configuration.FileName}.")),
             () => actions && Present(host.Environment("GITHUB_REPOSITORY")) is { } repository && long.TryParse(host.Environment("GITHUB_RUN_ID"), System.Globalization.CultureInfo.InvariantCulture, out var run) && run > 0
                 ? (Client(repository), run)
-                : throw new ReleaseException("Artifact downloads need a GitHub Actions run, with GITHUB_RUN_ID and GITHUB_REPOSITORY."));
+                : throw new ReleaseException("Artifact downloads need a GitHub Actions run, with GITHUB_RUN_ID and GITHUB_REPOSITORY."))
+        {
+            Sleep = host.Sleep,
+        };
     }
 
     // The artifact belongs to the workflow run that npr runs in.

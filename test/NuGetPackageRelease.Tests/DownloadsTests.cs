@@ -265,6 +265,41 @@ public sealed class DownloadsTests : IDisposable
     }
 
     [Fact]
+    public void WaitsForGitHubToFindAListedArtifact()
+    {
+        GitHub.AddArtifact("binary", Zip(("a", "a")));
+        var misses = 2;
+        GitHub.Fail = request => request.RequestUri!.AbsolutePath.EndsWith("/zip", StringComparison.Ordinal) && misses-- > 0 ? System.Net.HttpStatusCode.NotFound : null;
+        List<TimeSpan> sleeps = [];
+
+        new FileDownloader(http, () => GitHub.Client(http), () => (GitHub.Client(http), run)) { Sleep = sleeps.Add }
+            .Download(git.Path, [new ArtifactDownload("binary", "downloads")], Temporary, git.Runner, progress.Add);
+
+        Assert.Equal([TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5)], sleeps);
+        Assert.True(File.Exists(Path.Combine(git.Path, "downloads", "a")));
+    }
+
+    [Fact]
+    public void NeverRetriesANotFoundFromTheSignedStorage()
+    {
+        using var handler = new FakeHandler
+        {
+            Respond = request => request.RequestUri!.AbsolutePath.EndsWith("/zip", StringComparison.Ordinal)
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.Found) { Headers = { Location = new Uri("https://storage.example.com/artifacts/1") } }
+                : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound),
+        };
+        using var client = new HttpClient(handler);
+        var github = new GitHubClient(client, "example/widget", "token", SimulatedReleaseHost.Api);
+        List<TimeSpan> sleeps = [];
+
+        var error = Assert.Throws<ReleaseException>(() => github.DownloadArtifact(1, Path.Combine(git.Temporary, "artifact.zip"), FileDownloader.Limit, sleeps.Add));
+
+        Assert.Equal("GET https://storage.example.com/artifacts/1 failed with 404 Not Found.", error.Message);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Empty(sleeps);
+    }
+
+    [Fact]
     public void ExplainsAForbiddenArtifactDownload()
     {
         GitHub.AddArtifact("binary", Zip(("a", "a")));

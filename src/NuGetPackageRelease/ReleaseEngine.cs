@@ -725,7 +725,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         completed.AddRange([ReleaseStep.Capture, ReleaseStep.Prepare, ReleaseStep.Validate, ReleaseStep.Commit, ReleaseStep.Build, ReleaseStep.Tag]);
         if (options.PreservedArtifact is { } preserved)
         {
-            preserved.Verify(artifacts, prepared.Paths, Path.Combine(artifacts, "preserved.zip"));
+            preserved.Verify(artifacts, prepared.Paths, Path.Combine(artifacts, "preserved.zip"), options.Sleep);
             options.Progress($"Verified the artifact {PreservedArtifact.Name(preserved.Run, preserved.Attempt)} against the prepared files.");
         }
 

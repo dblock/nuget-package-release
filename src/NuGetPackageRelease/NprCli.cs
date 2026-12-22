@@ -347,11 +347,21 @@ public static class NprCli
         var packages = Packer.Read(directory, version);
         var attested = attest ? VerifyAttestations(root, config, artifacts, packages, error, host) : null;
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
+        var published = ReleasedDestinations(root, config, values, version, commit, host).Contains(Destination.NuGet);
         var downloads = Path.Combine(Path.GetTempPath(), $"npr-{Guid.NewGuid():N}");
         try
         {
-            var (status, attempts) = new NuGetVerifier(nuget, host.Sleep, error.WriteLine).Verify(packages.Packages, config.VerificationAttempts, TimeSpan.FromSeconds(config.VerificationDelaySeconds), downloads);
-            var result = new ReleaseResult(version, tag, commit, [.. packages.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, package.IsSymbols ? "not-checked" : status == VerificationStatus.Verified ? "verified" : "not-verified"))], null, null, status, attempts) { FloatingTags = floating };
+            var (status, attempts) = (VerificationStatus.Pending, 0);
+            if (published)
+            {
+                (status, attempts) = new NuGetVerifier(nuget, host.Sleep, error.WriteLine).Verify(packages.Packages, config.VerificationAttempts, TimeSpan.FromSeconds(config.VerificationDelaySeconds), downloads);
+            }
+            else
+            {
+                error.WriteLine($"{version} is not published to nuget.org, so there is nothing to look up there.");
+            }
+
+            var result = new ReleaseResult(version, tag, commit, [.. packages.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, package.IsSymbols || !published ? "not-checked" : status == VerificationStatus.Verified ? "verified" : "not-verified"))], null, null, status, attempts) { FloatingTags = floating };
             var json = Json("verify", result, artifacts);
             if (attested is not null)
             {
@@ -363,7 +373,7 @@ public static class NprCli
             }
 
             output.WriteLine(json.ToJsonString());
-            return status == VerificationStatus.Verified ? 0 : 1;
+            return !published || status == VerificationStatus.Verified ? 0 : 1;
         }
         finally
         {
@@ -453,6 +463,27 @@ public static class NprCli
 
         var github = new GitHubClient(host.DownloadHttp, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads);
         return new PreservedArtifact(github, id, run, attempt);
+    }
+
+    // Where the release commit says the release went, or else the current configuration, for one that no longer parses.
+    private static IReadOnlyList<Destination> ReleasedDestinations(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, string commit, NprHost host)
+    {
+        var git = Git.Open(root, host.Runner);
+        git.FetchTagCommits(config.Remote, [$"v{version}"]);
+        var path = git.RepositoryPathOf(root, values.GetValueOrDefault("--config") ?? NprConfig.FileName);
+        var released = config;
+        try
+        {
+            released = git.FileAt(commit, path) is { } json ? NprConfig.Parse(json, path) : config;
+        }
+        catch (ReleaseException)
+        {
+        }
+
+        // A channel names the prerelease it releases, such as 1.2.0-next.14. Its commit is on no branch,
+        // unlike the commit of a release whose version only looks like one.
+        var channel = released.Channels.FirstOrDefault(channel => version.Prerelease?.StartsWith($"{channel.Key}.", StringComparison.Ordinal) == true).Value;
+        return channel is not null && !git.IsOnBranch(commit) ? channel.Destinations : released.Destinations;
     }
 
     // The release commit records which floating tags the release moves, so a release from before the setting has none to check.

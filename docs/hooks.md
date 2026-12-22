@@ -19,7 +19,7 @@ return NprCli.Run(args, Console.Out, Console.Error, new NprHost
 
 The `FloatingTags` step runs only for a stable release with [`floating-tags`](configuration.md#floating-tags), between `Host` and `Next`.
 
-A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step, and no `Publish` or `Verify` step unless the channel publishes to nuget.org. Their hooks then do not run. A channel runs `Push`, which pushes only its tag, before `Publish`. Its hooks run on a detached HEAD.
+A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step, and no `Publish` or `Verify` step unless the channel publishes to nuget.org. Their hooks then do not run, and neither do those of a [release without nuget.org](configuration.md#releases-without-nuget). A channel runs `Push`, which pushes only its tag, before `Publish`. Its hooks run on a detached HEAD.
 
 Hooks before or after `Prepare` may change files, which go into the release commit, and so may hooks before `Next`, whose changes go into the development commit. Other hooks must leave files unchanged.
 

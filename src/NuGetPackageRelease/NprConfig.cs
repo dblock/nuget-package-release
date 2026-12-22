@@ -183,7 +183,7 @@ public sealed partial record NprConfig
     public IReadOnlyList<string>? Runner { get; init; }
 
     /// <summary>
-    /// Where a release goes, written <c>"destinations": ["nuget", "github"]</c>, the default. It must include nuget.org, and <c>["nuget"]</c> creates no GitHub Release.
+    /// Where a release goes, written <c>"destinations": ["nuget", "github"]</c>, the default. <c>["nuget"]</c> creates no GitHub Release, and <c>["github"]</c> publishes nothing to nuget.org.
     /// </summary>
     public IReadOnlyList<Destination> Destinations { get; init; } = [Destination.NuGet, Destination.GitHub];
 
@@ -364,11 +364,6 @@ public sealed partial record NprConfig
         if (ChangelogFormat is ChangelogFormat.Disabled or ChangelogFormat.KeepAChangelog or ChangelogFormat.GitHubReleaseNotes && Placeholder is not null)
         {
             throw new ReleaseException($"{name} sets \"placeholder\", which only applies to Intridea changelogs.");
-        }
-
-        if (!Destinations.Contains(Destination.NuGet))
-        {
-            throw new ReleaseException($"{name} sets \"destinations\" without \"nuget\", which every release publishes to.");
         }
 
         if (Destinations.Contains(Destination.Container) != (Containers.Count > 0))

@@ -141,6 +141,9 @@ public sealed partial class Git
     /// <returns>True when <paramref name="ancestor"/> is reachable from <paramref name="descendant"/>.</returns>
     public bool IsAncestor(string ancestor, string descendant) => Raw("merge-base", "--is-ancestor", ancestor, descendant).Succeeded;
 
+    // A release pushes its commit to a branch, unlike a channel build, which pushes only its tag.
+    internal bool IsOnBranch(string commit) => Run("for-each-ref", "--contains", commit, "--format=%(refname)", "refs/heads", "refs/remotes").Length > 0;
+
     /// <summary>
     /// The commit a remote branch points to, or null when it does not exist.
     /// </summary>

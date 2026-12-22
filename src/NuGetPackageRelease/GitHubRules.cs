@@ -32,18 +32,22 @@ internal static class GitHubRules
     // The tag rules that stop creating the release tag.
     private static readonly string[] TagBlockers = ["creation", "required_signatures"];
 
+    // The tag rules that stop creating or moving a floating tag.
+    private static readonly string[] FloatingTagBlockers = ["creation", "update", "non_fast_forward", "required_signatures"];
+
     private static readonly string[] Bypass = ["always", "exempt"];
 
     /// <summary>
-    /// Finds the rules that would reject pushing the branch and creating the tag, and warns about branch protection that the token cannot read.
+    /// Finds the rules that would reject pushing the branch, creating the tag, or moving the floating tags, and warns about branch protection that the token cannot read.
     /// </summary>
     /// <param name="github">The GitHub client.</param>
     /// <param name="branch">The release branch, or null when the release pushes only its tag.</param>
     /// <param name="tag">The release tag.</param>
     /// <param name="deletesTags">Whether the release also deletes older tags, like the tag, which the retention of a channel does.</param>
+    /// <param name="floatingTags">The floating tags that the release creates or moves.</param>
     /// <returns>The blocking rules, and warnings.</returns>
     /// <exception cref="ReleaseException">GitHub failed.</exception>
-    public static (IReadOnlyList<string> Blockers, IReadOnlyList<string> Warnings) Check(GitHubClient github, string? branch, string tag, bool deletesTags = false)
+    public static (IReadOnlyList<string> Blockers, IReadOnlyList<string> Warnings) Check(GitHubClient github, string? branch, string tag, bool deletesTags = false, IReadOnlyList<string>? floatingTags = null)
     {
         var rulesets = new Dictionary<long, GitHubRuleset>();
         GitHubRuleset Ruleset(long id) => rulesets.TryGetValue(id, out var found) ? found : rulesets[id] = github.Ruleset(id);
@@ -65,6 +69,15 @@ internal static class GitHubRules
             if (ruleset.Enforcement == "active" && types.Count > 0 && Matches(ruleset, $"refs/tags/{tag}") && !Bypass.Contains(ruleset.CurrentUserCanBypass))
             {
                 blockers.Add($"The ruleset \"{ruleset.Name}\" of the tag {tag} restricts {string.Join(", ", types)}.");
+            }
+
+            foreach (var name in floatingTags ?? [])
+            {
+                var restricted = ruleset.RuleTypes.Intersect(FloatingTagBlockers).ToList();
+                if (ruleset.Enforcement == "active" && restricted.Count > 0 && Matches(ruleset, $"refs/tags/{name}") && !Bypass.Contains(ruleset.CurrentUserCanBypass))
+                {
+                    blockers.Add($"The ruleset \"{ruleset.Name}\" of the floating tag {name} restricts {string.Join(", ", restricted)}.");
+                }
             }
         }
 

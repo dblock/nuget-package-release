@@ -343,6 +343,7 @@ public static class NprCli
             throw new ReleaseException($"The artifact directory {artifacts} has no packages directory. Pass the artifact directory of the release.");
         }
 
+        var floating = VerifyFloatingTags(root, config, values, version, commit, host);
         var packages = Packer.Read(directory, version);
         var attested = attest ? VerifyAttestations(root, config, artifacts, packages, error, host) : null;
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
@@ -350,7 +351,7 @@ public static class NprCli
         try
         {
             var (status, attempts) = new NuGetVerifier(nuget, host.Sleep, error.WriteLine).Verify(packages.Packages, config.VerificationAttempts, TimeSpan.FromSeconds(config.VerificationDelaySeconds), downloads);
-            var result = new ReleaseResult(version, tag, commit, [.. packages.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, package.IsSymbols ? "not-checked" : status == VerificationStatus.Verified ? "verified" : "not-verified"))], null, null, status, attempts);
+            var result = new ReleaseResult(version, tag, commit, [.. packages.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, package.IsSymbols ? "not-checked" : status == VerificationStatus.Verified ? "verified" : "not-verified"))], null, null, status, attempts) { FloatingTags = floating };
             var json = Json("verify", result, artifacts);
             if (attested is not null)
             {
@@ -454,6 +455,27 @@ public static class NprCli
         return new PreservedArtifact(github, id, run, attempt);
     }
 
+    // The release commit records which floating tags the release moves, so a release from before the setting has none to check.
+    private static IReadOnlyList<string> VerifyFloatingTags(string root, NprConfig config, Dictionary<string, string> values, ReleaseVersion version, string commit, NprHost host)
+    {
+        if (version.IsPrerelease)
+        {
+            return [];
+        }
+
+        var git = Git.Open(root, host.Runner);
+        git.FetchTagCommits(config.Remote, [$"v{version}"]);
+        var path = git.RepositoryPathOf(root, values.GetValueOrDefault("--config") ?? NprConfig.FileName);
+        var kinds = git.FileAt(commit, path) is { } json ? FloatingTags.RecordedKinds(json, path) : [];
+        if (kinds.Count == 0)
+        {
+            return [];
+        }
+
+        FloatingTags.Verify(git, config.Remote, version, kinds);
+        return FloatingTags.Names(version, kinds);
+    }
+
     // The configured repository, else the Actions repository, else the remote when it is on GitHub.
     private static string? Repository(NprConfig config, string root, bool actions, NprHost host) =>
         config.GitHubRepository ?? (actions ? Present(host.Environment("GITHUB_REPOSITORY")) : null) ?? RemoteRepository(config.Remote, root, host.Runner);
@@ -493,6 +515,11 @@ public static class NprCli
         if (result.PrereleaseChannel is { } channel)
         {
             json["channel"] = channel;
+        }
+
+        if (result.FloatingTags.Count > 0)
+        {
+            json["floating-tags"] = new JsonArray([.. result.FloatingTags.Select(name => JsonValue.Create(name))]);
         }
 
         if (result.Attestation is { } attestation)

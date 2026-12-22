@@ -125,7 +125,7 @@ public sealed record ArtifactDownload(string Name, string Into) : Download(Into)
         foreach (var artifact in selected)
         {
             var path = writer.Temporary(".zip");
-            var (size, digest) = github.DownloadArtifact(artifact.Id, path, FileDownloader.Limit);
+            var (size, digest) = github.DownloadArtifact(artifact.Id, path, FileDownloader.Limit, downloader.Sleep);
             if (size != artifact.Size || (artifact.Digest is { } expected && !string.Equals(expected, $"sha256:{digest}", StringComparison.OrdinalIgnoreCase)))
             {
                 throw new ReleaseException($"The artifact {artifact.Name} differs from the size or digest that GitHub lists.");
@@ -281,6 +281,11 @@ public sealed class FileDownloader(HttpClient http, Func<GitHubClient> repositor
     internal long ExtractLimit { get; init; } = Limit;
 
     /// <summary>
+    /// Waits for GitHub to find an artifact, which tests replace.
+    /// </summary>
+    internal Action<TimeSpan> Sleep { get; init; } = Thread.Sleep;
+
+    /// <summary>
     /// Checks every directory, then downloads every entry into its directory. Nothing is overwritten.
     /// </summary>
     /// <param name="root">The repository root.</param>
@@ -383,7 +388,12 @@ public sealed class FileDownloader(HttpClient http, Func<GitHubClient> repositor
                 {
                     // A workflow token without actions: read cannot download artifacts.
                     var hint = response.StatusCode == HttpStatusCode.Forbidden && address.EndsWith("/zip", StringComparison.Ordinal) ? " Artifact downloads need the actions: read permission." : string.Empty;
-                    throw new ReleaseException($"GET {address} failed with {status} {response.ReasonPhrase}".TrimEnd() + "." + hint);
+                    var message = $"GET {address} failed with {status} {response.ReasonPhrase}".TrimEnd() + "." + hint;
+
+                    // A caller may wait for what the first URL does not find yet, but not for where it redirected.
+                    throw redirects == 0 && response.StatusCode == HttpStatusCode.NotFound
+                        ? new ReleaseException(message, new HttpRequestException(message, null, response.StatusCode))
+                        : new ReleaseException(message);
                 }
 
                 if (response.Content.Headers.ContentLength > limit)

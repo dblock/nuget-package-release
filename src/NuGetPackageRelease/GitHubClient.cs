@@ -448,20 +448,35 @@ public sealed partial class GitHubClient
     /// <param name="id">The artifact ID.</param>
     /// <returns>The artifact.</returns>
     /// <exception cref="ReleaseException">GitHub failed, or has no such artifact.</exception>
-    public GitHubArtifact Artifact(long id)
+    public GitHubArtifact Artifact(long id) => Artifact(id, Thread.Sleep);
+
+    // GitHub may not find an artifact right after its upload finished, so only a 404 is tried again.
+    internal GitHubArtifact Artifact(long id, Action<TimeSpan> sleep)
     {
         var url = new Uri(Api, $"repos/{Repository}/actions/artifacts/{id}");
-        using var response = Check(Send(HttpMethod.Get, url), HttpMethod.Get, url);
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            using var document = JsonDocument.Parse(response.Content.ReadAsStream());
-            return ReadArtifact(document.RootElement);
-        }
-        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-        {
-            throw new ReleaseException($"GET {url} returned an artifact that is not valid JSON.", exception);
+            using var response = Send(HttpMethod.Get, url);
+            if (response.StatusCode == HttpStatusCode.NotFound && attempt < ArtifactAttempts)
+            {
+                sleep(TimeSpan.FromSeconds(5));
+                continue;
+            }
+
+            Check(response, HttpMethod.Get, url);
+            try
+            {
+                using var document = JsonDocument.Parse(response.Content.ReadAsStream());
+                return ReadArtifact(document.RootElement);
+            }
+            catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+            {
+                throw new ReleaseException($"GET {url} returned an artifact that is not valid JSON.", exception);
+            }
         }
     }
+
+    private const int ArtifactAttempts = 6;
 
     private static GitHubArtifact ReadArtifact(JsonElement artifact) => new(
         artifact.GetProperty("id").GetInt64(),
@@ -514,8 +529,21 @@ public sealed partial class GitHubClient
         return remaining;
     }
 
-    internal (long Size, string Sha256) DownloadArtifact(long id, string path, long limit) =>
-        FileDownloader.Save(http, Request(HttpMethod.Get, new Uri(Api, $"repos/{Repository}/actions/artifacts/{id}/zip"), "application/vnd.github+json"), path, limit);
+    internal (long Size, string Sha256) DownloadArtifact(long id, string path, long limit, Action<TimeSpan> sleep)
+    {
+        var url = new Uri(Api, $"repos/{Repository}/actions/artifacts/{id}/zip");
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return FileDownloader.Save(http, Request(HttpMethod.Get, url, "application/vnd.github+json"), path, limit);
+            }
+            catch (ReleaseException exception) when (attempt < ArtifactAttempts && exception.InnerException is HttpRequestException { StatusCode: HttpStatusCode.NotFound })
+            {
+                sleep(TimeSpan.FromSeconds(5));
+            }
+        }
+    }
 
     internal (long Size, string Sha256) DownloadAsset(long id, string path, long limit) =>
         FileDownloader.Save(http, Request(HttpMethod.Get, new Uri(Api, $"repos/{Repository}/releases/assets/{id}"), "application/octet-stream"), path, limit);

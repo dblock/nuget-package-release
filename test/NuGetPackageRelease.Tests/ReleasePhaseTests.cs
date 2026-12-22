@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Text;
 
 namespace NuGetPackageRelease.Tests;
@@ -246,12 +247,65 @@ public sealed class ReleasePhaseTests : IDisposable
         artifact.Expired = problem == "expired";
         artifact.Size = problem switch { "empty" => 0, "size" => bytes.Length + 1, _ => bytes.Length };
         artifact.Digest = problem == "digest" ? "sha256:0000" : artifact.Digest;
+        fixture.Sleeps.Clear();
 
         var error = Assert.Throws<ReleaseException>(() => Publish(artifacts, new PreservedArtifact(fixture.GitHub.Client(http), artifact.Id, 1000, 1)));
 
         Assert.Equal(message.Replace("{id}", artifact.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal), error.Message);
+        Assert.Empty(fixture.Sleeps);
         Assert.Empty(fixture.Feed.Packages);
         Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
+    }
+
+    [Theory]
+    [InlineData("/actions/artifacts/{id}")]
+    [InlineData("/actions/artifacts/{id}/zip")]
+    public void WaitsForGitHubToFindThePreservedArtifact(string lookup)
+    {
+        fixture.Run(ReleaseMode.PreparePhase, Config);
+        var artifact = fixture.GitHub.AddArtifact("npr-release-1000-1", Zip(fixture.Artifacts));
+        var path = lookup.Replace("{id}", artifact.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var misses = 5;
+        fixture.GitHub.Fail = request => request.RequestUri!.AbsolutePath.EndsWith(path, StringComparison.Ordinal) && misses-- > 0 ? HttpStatusCode.NotFound : null;
+        fixture.Sleeps.Clear();
+
+        Publish(fixture.Artifacts, new PreservedArtifact(fixture.GitHub.Client(http), artifact.Id, 1000, 1));
+
+        Assert.Equal(Enumerable.Repeat(TimeSpan.FromSeconds(5), 5), fixture.Sleeps.Take(5));
+        Assert.NotEmpty(fixture.Feed.Packages);
+    }
+
+    [Theory]
+    [InlineData("/actions/artifacts/{id}", HttpStatusCode.NotFound, 6)]
+    [InlineData("/actions/artifacts/{id}/zip", HttpStatusCode.NotFound, 6)]
+    [InlineData("/actions/artifacts/{id}", HttpStatusCode.Unauthorized, 1)]
+    [InlineData("/actions/artifacts/{id}", HttpStatusCode.Forbidden, 1)]
+    [InlineData("/actions/artifacts/{id}/zip", HttpStatusCode.Unauthorized, 1)]
+    [InlineData("/actions/artifacts/{id}/zip", HttpStatusCode.Forbidden, 1)]
+    public void GivesUpOnThePreservedArtifact(string lookup, HttpStatusCode status, int tries)
+    {
+        fixture.Run(ReleaseMode.PreparePhase, Config);
+        var artifact = fixture.GitHub.AddArtifact("npr-release-1000-1", Zip(fixture.Artifacts));
+        var path = lookup.Replace("{id}", artifact.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var requests = 0;
+        fixture.GitHub.Fail = request =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith(path, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            requests++;
+            return status;
+        };
+        fixture.Sleeps.Clear();
+
+        var error = Assert.Throws<ReleaseException>(() => Publish(fixture.Artifacts, new PreservedArtifact(fixture.GitHub.Client(http), artifact.Id, 1000, 1)));
+
+        Assert.Contains($"{path} failed with {(int)status}", error.Message, StringComparison.Ordinal);
+        Assert.Equal(tries, requests);
+        Assert.Equal(Enumerable.Repeat(TimeSpan.FromSeconds(5), tries - 1), fixture.Sleeps);
+        Assert.Empty(fixture.Feed.Packages);
     }
 
     [Fact]

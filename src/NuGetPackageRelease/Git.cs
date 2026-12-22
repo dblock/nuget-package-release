@@ -70,10 +70,11 @@ public sealed partial class Git
     /// Returns the status codes and unquoted paths, empty when the work tree is clean. A rename or copy gives its new path.
     /// </summary>
     /// <returns>The two-letter status code and the path of each change.</returns>
-    internal IReadOnlyList<(string Code, string Path)> StatusEntries()
+    /// <param name="untracked">How to list untracked files: <c>normal</c> gives a new directory as one entry, <c>all</c> gives each file.</param>
+    internal IReadOnlyList<(string Code, string Path)> StatusEntries(string untracked = "normal")
     {
         // The output is not trimmed, since a status code may start with a space.
-        var command = Command(["status", "--porcelain", "-z", "--untracked-files=normal"]);
+        var command = Command(["status", "--porcelain", "-z", $"--untracked-files={untracked}"]);
         var result = runner.Run(command, Root);
         var fields = result.Succeeded ? result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : throw ProcessRunner.Failure(command, result);
         var entries = new List<(string Code, string Path)>();
@@ -90,6 +91,54 @@ public sealed partial class Git
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// The state and contents of every changed or untracked file, to tell whether something changed a file that was already changed.
+    /// </summary>
+    internal Dictionary<string, string> Snapshot() =>
+        // A file removed from the index and still in the work tree has two entries.
+        StatusEntries("all").GroupBy(entry => entry.Path, StringComparer.Ordinal)
+            .ToDictionary(path => path.Key, path => $"{string.Join(',', path.Select(entry => entry.Code))} {Contents(Path.Combine(Root, path.Key))}", StringComparer.Ordinal);
+
+    /// <summary>
+    /// The paths that differ from HEAD, with both paths of a rename, and the untracked paths.
+    /// </summary>
+    internal IReadOnlyList<string> ChangedPaths() =>
+        [.. Run("diff", "--name-only", "-z", "--no-renames", "HEAD", "--").Split('\0', StringSplitOptions.RemoveEmptyEntries),
+            .. StatusEntries().Where(entry => entry.Code == "??").Select(entry => entry.Path)];
+
+    /// <summary>
+    /// Puts the files that HEAD has back as HEAD has them, staged or not, and unstages the others, which stay in the work tree.
+    /// </summary>
+    internal void Restore(IReadOnlyList<string> paths)
+    {
+        // In batches, since a command line has a length limit on Windows.
+        foreach (var batch in paths.Chunk(50))
+        {
+            Run(["--literal-pathspecs", "reset", "--quiet", "HEAD", "--", .. batch]);
+            var tracked = Run(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", .. batch]).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            if (tracked.Length > 0)
+            {
+                Run(["--literal-pathspecs", "checkout", "--quiet", "HEAD", "--", .. tracked]);
+            }
+        }
+    }
+
+    private static string Contents(string path)
+    {
+        if (new FileInfo(path).LinkTarget is { } target)
+        {
+            return target;
+        }
+
+        if (!File.Exists(path))
+        {
+            return string.Empty;
+        }
+
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
     }
 
     /// <summary>

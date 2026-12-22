@@ -137,16 +137,16 @@ public sealed class ReleaseEngineGuardTests : IDisposable
         Assert.Equal(
         [
             "before Capture after []", "second before Capture", "after Capture packed False",
-            "before Validate after [Capture]", "second before Validate", "after Validate packed False",
-            "before Prepare after [Capture,Validate]", "second before Prepare", "after Prepare packed False",
-            "before Commit after [Capture,Validate,Prepare]", "second before Commit", "after Commit packed False",
-            "before Build after [Capture,Validate,Prepare,Commit]", "second before Build", "after Build packed True",
-            "before Tag after [Capture,Validate,Prepare,Commit,Build]", "second before Tag", "after Tag packed True",
-            "before Publish after [Capture,Validate,Prepare,Commit,Build,Tag]", "second before Publish", "after Publish packed True",
-            "before Push after [Capture,Validate,Prepare,Commit,Build,Tag,Publish]", "second before Push", "after Push packed True",
-            "before Host after [Capture,Validate,Prepare,Commit,Build,Tag,Publish,Push]", "second before Host", "after Host packed True",
-            "before Next after [Capture,Validate,Prepare,Commit,Build,Tag,Publish,Push,Host]", "second before Next", "after Next packed True",
-            "before Verify after [Capture,Validate,Prepare,Commit,Build,Tag,Publish,Push,Host,Next]", "second before Verify", "after Verify packed True",
+            "before Prepare after [Capture]", "second before Prepare", "after Prepare packed False",
+            "before Validate after [Capture,Prepare]", "second before Validate", "after Validate packed False",
+            "before Commit after [Capture,Prepare,Validate]", "second before Commit", "after Commit packed False",
+            "before Build after [Capture,Prepare,Validate,Commit]", "second before Build", "after Build packed True",
+            "before Tag after [Capture,Prepare,Validate,Commit,Build]", "second before Tag", "after Tag packed True",
+            "before Publish after [Capture,Prepare,Validate,Commit,Build,Tag]", "second before Publish", "after Publish packed True",
+            "before Push after [Capture,Prepare,Validate,Commit,Build,Tag,Publish]", "second before Push", "after Push packed True",
+            "before Host after [Capture,Prepare,Validate,Commit,Build,Tag,Publish,Push]", "second before Host", "after Host packed True",
+            "before Next after [Capture,Prepare,Validate,Commit,Build,Tag,Publish,Push,Host]", "second before Next", "after Next packed True",
+            "before Verify after [Capture,Prepare,Validate,Commit,Build,Tag,Publish,Push,Host,Next]", "second before Verify", "after Verify packed True",
         ], calls);
     }
 

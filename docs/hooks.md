@@ -19,7 +19,7 @@ The type and step names here need 0.3.0. With v0.2.0, use the old names in [Upgr
 
 `OnSuccess` adds a hook that runs once after a release succeeds, with the result. `OnFailure` adds one that runs once after a release fails, with the error. They run like the [callbacks](configuration.md#callbacks), before the commands. The preflight step of the reusable workflow is part of the release, so a problem that it finds runs `OnFailure` too, and the release step is skipped.
 
-The steps are `Capture`, `Validate`, `Prepare`, `Commit`, `Build`, `Tag`, `Publish`, `Push`, `Host`, `FloatingTags`, `Next`, and `Verify`. `FloatingTags` runs only for a stable release with [`floating-tags`](configuration.md#floating-tags).
+The steps are `Capture`, `Prepare`, `Validate`, `Commit`, `Build`, `Tag`, `Publish`, `Push`, `Host`, `FloatingTags`, `Next`, and `Verify`. `FloatingTags` runs only for a stable release with [`floating-tags`](configuration.md#floating-tags).
 
 A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step, and no `Publish` or `Verify` step unless the channel publishes to nuget.org. Their hooks then do not run, and neither do those of a [release without nuget.org](configuration.md#releases-without-nuget). A channel runs `Push`, which pushes only its tag, before `Publish`. Its hooks run on a detached HEAD.
 

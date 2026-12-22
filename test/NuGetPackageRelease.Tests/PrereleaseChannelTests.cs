@@ -1049,6 +1049,19 @@ public sealed class PrereleaseChannelTests : IDisposable
 
     public void Dispose() => fixture.Dispose();
 
+    [Fact]
+    public void RestoresTheFilesWhenValidationOfAChannelFails()
+    {
+        var manifest = fixture.Read("Directory.Build.props");
+
+        Fails(Channel with { Validation = [["git", "no-such-command"]] });
+
+        Assert.Equal(manifest, fixture.Read("Directory.Build.props"));
+        Assert.Empty(fixture.Git.Git.Status());
+        Assert.Empty(fixture.Git.Git.RemoteTags("origin", "v*"));
+        Assert.EndsWith("-next.1", Run().Tag, StringComparison.Ordinal);
+    }
+
     private ReleaseOptions Options(Configuration? config = null) => fixture.Options(config ?? Channel) with { PrereleaseChannel = "next" };
 
     private ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, Configuration? config = null) => new ReleaseEngine(Options(config)).Run(mode);

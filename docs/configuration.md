@@ -14,7 +14,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `validation` | `[["dotnet", "test", "--configuration", "Release"]]` | Commands that run before any change. See [Validation](#validation). |
+| `validation` | `[["dotnet", "test", "--configuration", "Release"]]` | Commands that run on the files of the release, before the release commit. See [Validation](#validation). |
 | `pack` | `["dotnet", "pack", "--configuration", "Release"]` | The pack command. npr adds `--output`. |
 | `version-file` | discovered | The MSBuild file that sets `<Version>`. |
 | `changelog` | `CHANGELOG.md` | The [changelog](#changelog). |
@@ -43,9 +43,11 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 
 ## Validation
 
+Validation runs after `npr` sets the version, references, and changelog, and before it commits or publishes anything, so it tests what gets released. When the release fails before its commit, `npr` puts back the files that it and its `Prepare` hooks changed. A new file, or a change that validation made to another file, stays in the checkout and is listed.
+
 Validation, `pack`, and `package-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the commit that the release started from, also in a rerun.
 
-Validation commands may build, but must leave the checkout clean, because the release commits include every file. If they write files that Git does not ignore, such as `TestResults/`, the release stops and names the lines to add to `.gitignore`. Fix `.gitignore` before the first release, since a rerun checks the checkout too.
+Validation commands may build, but must not change the checkout, including the files that `npr` changed, because the release commits include every file. If they write files that Git does not ignore, such as `TestResults/`, the release stops and names the lines to add to `.gitignore`. Fix `.gitignore` before the first release, since a rerun checks the checkout too.
 
 ## Changelog
 

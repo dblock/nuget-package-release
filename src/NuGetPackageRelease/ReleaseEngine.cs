@@ -11,14 +11,14 @@ public enum ReleaseStep
     Capture,
 
     /// <summary>
-    /// Runs the validation commands.
-    /// </summary>
-    Validate,
-
-    /// <summary>
     /// Writes the release version and dates the changelog, or generates the release notes.
     /// </summary>
     Prepare,
+
+    /// <summary>
+    /// Runs the validation commands on the prepared files, before the release commit.
+    /// </summary>
+    Validate,
 
     /// <summary>
     /// Commits the release.
@@ -386,7 +386,7 @@ public sealed record ReleaseOptions
 }
 
 /// <summary>
-/// Runs a release: capture, validate, prepare, commit, build, tag, publish, push, host, next, and verify.
+/// Runs a release: capture, prepare, validate, commit, build, tag, publish, push, host, next, and verify.
 /// </summary>
 /// <param name="options">The services and settings.</param>
 public sealed class ReleaseEngine(ReleaseOptions options)
@@ -571,35 +571,40 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         GuardStep(root);
-        Step(ReleaseStep.Validate, () =>
-        {
-            foreach (var command in Config.Validation)
-            {
-                options.Progress($"Running {ProcessRunner.Display(command)}.");
-                options.Runner.Check(command, root, Variables());
-            }
-
-            // The release and development commits add every file, so validation output must be ignored.
-            CleanCheckout.Require(git.StatusEntries());
-        });
-
         string notes = $"Release {version}.";
         string? generated = null;
         var commit = guard.ReleaseCommit;
-        if (commit is null)
+
+        // The files that Prepare changed, which a failure before the release commit puts back.
+        IReadOnlyList<string>? edits = null;
+        try
         {
-            Step(ReleaseStep.Prepare, () =>
+            if (commit is null)
             {
-                // Notes are generated from the commit the release starts from, before any file changes.
-                generated = channel is null ? Generate(guard.Source, tag) : ChannelNotes(guard.Source, tag, channel, guard.Previous);
-                notes = (channel is null ? Prepare(root, versionFile) : PrepareChannel(root, versionFile)) ?? generated ?? notes;
-            }, editable: true);
-            Step(ReleaseStep.Commit, () => commit = git.CommitAll($"Release {version}."));
+                Step(ReleaseStep.Prepare, () =>
+                {
+                    // Notes are generated from the commit the release starts from, before any file changes.
+                    generated = channel is null ? Generate(guard.Source, tag) : ChannelNotes(guard.Source, tag, channel, guard.Previous);
+                    notes = (channel is null ? Prepare(root, versionFile) : PrepareChannel(root, versionFile)) ?? generated ?? notes;
+                }, editable: true);
+                edits = git.ChangedPaths();
+            }
+            else
+            {
+                notes = (channel is null ? Retained(tag) ?? Notes(root) : ChannelRetained(tag)) ?? notes;
+                options.Progress($"Reusing the release commit {commit} of {tag}.");
+            }
+
+            Step(ReleaseStep.Validate, () => Validate(root));
+            if (commit is null)
+            {
+                Step(ReleaseStep.Commit, () => commit = git.CommitAll($"Release {version}."));
+            }
         }
-        else
+        catch when (commit is null)
         {
-            notes = (channel is null ? Retained(tag) ?? Notes(root) : ChannelRetained(tag)) ?? notes;
-            options.Progress($"Reusing the release commit {commit} of {tag}.");
+            Restore(edits);
+            throw;
         }
 
         Step(ReleaseStep.Build, () =>
@@ -695,7 +700,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         prepared.Verify(artifacts);
         packages = Packer.Read(Path.Combine(artifacts, PreparedRelease.PackagesDirectory), version);
         assets = prepared.Assets(artifacts);
-        completed.AddRange([ReleaseStep.Capture, ReleaseStep.Validate, ReleaseStep.Prepare, ReleaseStep.Commit, ReleaseStep.Build, ReleaseStep.Tag]);
+        completed.AddRange([ReleaseStep.Capture, ReleaseStep.Prepare, ReleaseStep.Validate, ReleaseStep.Commit, ReleaseStep.Build, ReleaseStep.Tag]);
         if (options.PreservedArtifact is { } preserved)
         {
             preserved.Verify(artifacts, prepared.Paths, Path.Combine(artifacts, "preserved.zip"));
@@ -1518,6 +1523,47 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         return version;
     }
 
+    // Validation sees the files as they will be committed, and must leave them and the rest of the checkout as it found them.
+    private void Validate(string root)
+    {
+        var before = git.Snapshot();
+        foreach (var command in Config.Validation)
+        {
+            options.Progress($"Running {ProcessRunner.Display(command)}.");
+            options.Runner.Check(command, root, Variables());
+        }
+
+        // The release and development commits add every file, so validation output must be ignored.
+        var after = git.Snapshot();
+        var changed = before.Keys.Union(after.Keys, StringComparer.Ordinal)
+            .Where(path => before.GetValueOrDefault(path) != after.GetValueOrDefault(path))
+            .ToList();
+        var status = git.StatusEntries();
+        CleanCheckout.Require([
+            .. status.Where(entry => changed.Any(path => path == entry.Path || (entry.Path.EndsWith('/') && path.StartsWith(entry.Path, StringComparison.Ordinal)))),
+            // A reverted edit, or a removed new file of a hook, leaves no status entry.
+            .. changed.Where(path => !after.ContainsKey(path)).Select(path => (File.Exists(Path.Combine(git.Root, path)) ? " M" : " D", path)),
+        ]);
+    }
+
+    // The error that stopped the release is the one to report, so a failure to restore only adds a message.
+    private void Restore(IReadOnlyList<string>? edits)
+    {
+        try
+        {
+            git.Restore(edits ?? git.ChangedPaths());
+            var left = git.Status();
+            if (left.Count > 0)
+            {
+                options.Progress($"Restored the release files. npr left these other changes in the checkout:\n{string.Join("\n", left)}");
+            }
+        }
+        catch (ReleaseException exception)
+        {
+            options.Progress($"Restoring the release files failed. {exception.Message}");
+        }
+    }
+
     private string? Prepare(string root, VersionFile versionFile)
     {
         if (versionFile.Version != version)
@@ -1691,14 +1737,17 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     {
         foreach (var hook in options.Hooks.For(step, before))
         {
-            var status = editable ? null : git.Status();
+            var snapshot = editable ? null : git.Snapshot();
             hook(new ReleaseHookContext(step, git.Root, version, next, packages, [.. completed]));
-            if (status is not null && !status.SequenceEqual(git.Status()))
+            if (snapshot is not null && !Same(snapshot, git.Snapshot()))
             {
                 throw new ReleaseException($"A hook {(before ? "before" : "after")} the {step.ToString().ToLowerInvariant()} step changed files. Only hooks of the prepare step and hooks before the next step may change files.");
             }
         }
     }
+
+    private static bool Same(Dictionary<string, string> first, Dictionary<string, string> second) =>
+        first.Count == second.Count && first.All(entry => second.GetValueOrDefault(entry.Key) == entry.Value);
 
     // Builds take the time of the commit that the release started from, so a rerun gets the same time as the first run.
     private void CaptureTime(GuardResult guard, string? channel)

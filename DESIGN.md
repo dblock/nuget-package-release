@@ -18,7 +18,7 @@ There are no [new package](https://github.com/dblock/releases-as-code/blob/maste
 
 ## Release Engine
 
-`ReleaseEngine` runs the steps of the common [release order](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-order) as Capture, Validate, Prepare, Commit, Build, Tag, Publish, Push, Host, FloatingTags, Next, and Verify. Container registries are checked at the end of Build, and their images are published in Host after the GitHub Release. The push of the release commit and tag is one atomic push.
+`ReleaseEngine` runs the steps of the common [release order](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-order) as Capture, Prepare, Validate, Commit, Build, Tag, Publish, Push, Host, FloatingTags, Next, and Verify. Container registries are checked at the end of Build, and their images are published in Host after the GitHub Release. The push of the release commit and tag is one atomic push.
 
 | Mode | Behavior |
 | --- | --- |
@@ -41,11 +41,13 @@ The [semantic workflow](https://github.com/dblock/releases-as-code/blob/master/D
 
 Capture refuses a new version that is not higher than every release tag in the history of the branch, in every workflow. A tag at HEAD makes the run a rerun, which skips the check. Tags on other branches belong to other lines, and channel tags are on no branch.
 
-With `github-release-notes`, the engine asks an `IReleaseNotesProvider` in `ReleaseOptions` for the [notes](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#github-release-notes), after validation and before it changes a file. Another generator can plug in the same way. The notes follow the `Release X.Y.Z.` subject and an empty line in the annotated tag message, which npr passes to Git in a file so they survive exactly, also on Windows and when long. A tag without notes is refused when a provider is set, and a tag with notes is refused without one, rather than mixing sources.
+With `github-release-notes`, the engine asks an `IReleaseNotesProvider` in `ReleaseOptions` for the [notes](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#github-release-notes), before it changes a file. Another generator can plug in the same way. The notes follow the `Release X.Y.Z.` subject and an empty line in the annotated tag message, which npr passes to Git in a file so they survive exactly, also on Windows and when long. A tag without notes is refused when a provider is set, and a tag with notes is refused without one, rather than mixing sources.
 
 `MarkdownSection` is a public helper for hooks, which the release never calls. It finds headings with its own line scan rather than a CommonMark parser, to avoid a dependency. The scan skips fenced and indented code, block quotes, list items, and HTML blocks, and counts setext headings as section ends.
 
 ## Validation, Hooks, and Callbacks
+
+Prepare leaves its changes uncommitted, and validation runs on them. A failure before the release commit puts back the files that Prepare and its hooks changed, from HEAD. Other changes, such as new files, stay for a person to look at, since npr cannot tell whether they are wanted. The engine compares the contents of changed files around validation, and around hooks that may not change files, since the status of an edited file does not change when it is edited again.
 
 The release and development commits add every file, so Validate fails when its commands left changes. For new files the error names the `.gitignore` lines to add: one unanchored line for a known output directory at any depth, such as `bin/` or `TestResults/`, and an anchored, escaped line for any other path. The check reads `git status -z`, so paths that Git quotes are exact.
 

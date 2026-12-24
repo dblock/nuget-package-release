@@ -13,6 +13,19 @@ namespace NuGetPackageRelease;
 public sealed record PreparedFile(string Path, long Size, string Sha256);
 
 /// <summary>
+/// A container image that a release publishes.
+/// </summary>
+/// <param name="Name">The registry and the repository, such as <c>ghcr.io/example/widget</c>.</param>
+/// <param name="Digest">The digest of the image index that the registry gets, such as <c>sha256:</c> and 64 hexadecimal digits.</param>
+public sealed record ReleaseImage(string Name, string Digest)
+{
+    /// <summary>
+    /// The digest without its algorithm, as attestations name it.
+    /// </summary>
+    public string Sha256 => Digest["sha256:".Length..];
+}
+
+/// <summary>
 /// What a prepared release kept: the manifest <c>release.json</c> in the artifact directory, which lists the version, the release commit, and the SHA-256 of every package, release asset, and the recovery bundle.
 /// The publish phase checks the files against it, so it publishes exactly what the prepare phase built.
 /// </summary>
@@ -45,18 +58,28 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
     public string? Channel { get; init; }
 
     /// <summary>
+    /// The container images that the release publishes, or empty for a release that publishes none, such as a prerelease.
+    /// </summary>
+    public IReadOnlyList<ReleaseImage> Images { get; init; } = [];
+
+    /// <summary>
+    /// Whether the manifest lists the images. Versions of npr before 0.4.0 did not write them, not even an empty list.
+    /// </summary>
+    internal bool RecordsImages { get; private init; } = true;
+
+    /// <summary>
     /// Every file that the release artifact must hold: the listed files and the manifest.
     /// </summary>
     public IEnumerable<string> Paths => Files.Select(file => file.Path).Append(FileName);
 
-    internal static PreparedRelease Write(string artifacts, ReleaseVersion version, string tag, string commit, string branch, string? channel, PackedPackages packages, ReleaseAssets? assets)
+    internal static PreparedRelease Write(string artifacts, ReleaseVersion version, string tag, string commit, string branch, string? channel, PackedPackages packages, ReleaseAssets? assets, IReadOnlyList<ReleaseImage> images)
     {
         var files = packages.All.Select(package => package.Path)
             .Concat(assets?.Paths ?? [])
             .Append(Path.Combine(artifacts, ReleaseAssets.Bundle))
             .Select(path => Describe(artifacts, path))
             .ToList();
-        var prepared = new PreparedRelease(version, tag, commit, branch, assets is null ? null : Relative(artifacts, assets.Inventory), files) { Channel = channel };
+        var prepared = new PreparedRelease(version, tag, commit, branch, assets is null ? null : Relative(artifacts, assets.Inventory), files) { Channel = channel, Images = images };
         File.WriteAllBytes(Path.Combine(artifacts, FileName), prepared.Json());
         return prepared;
     }
@@ -93,6 +116,10 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
                 files)
             {
                 Channel = root.TryGetProperty("channel", out var channel) && channel.ValueKind == JsonValueKind.String ? channel.GetString() : null,
+                Images = root.TryGetProperty("images", out var images)
+                    ? [.. images.EnumerateArray().Select(image => new ReleaseImage(image.GetProperty("name").GetString()!, image.GetProperty("digest").GetString()!))]
+                    : [],
+                RecordsImages = images.ValueKind != JsonValueKind.Undefined,
             };
             prepared.CheckPaths();
             return prepared;
@@ -201,6 +228,16 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
                 writer.WriteString("path", file.Path);
                 writer.WriteNumber("size", file.Size);
                 writer.WriteString("sha256", file.Sha256);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("images");
+            foreach (var image in Images)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("name", image.Name);
+                writer.WriteString("digest", image.Digest);
                 writer.WriteEndObject();
             }
 

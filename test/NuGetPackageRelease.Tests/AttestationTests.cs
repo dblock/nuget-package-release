@@ -107,7 +107,7 @@ public sealed class AttestationTests : IDisposable
         Assert.True(code == 0, error);
         var pattern = File.ReadAllLines(Log)[0].Trim().Split(" --cert-identity-regex ")[1];
         Assert.Matches(pattern, "https://github.com/Example/widget.net/.github/workflows/publish.yml@refs/heads/main");
-        Assert.Matches(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/release.yml@refs/tags/v0.3.1");
+        Assert.Matches(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/release.yml@refs/tags/v0.4.0");
         Assert.Matches(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/release.yml@0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a");
         Assert.DoesNotMatch(pattern, "https://github.com/example/widget-net/.github/workflows/publish.yml@refs/heads/main");
         Assert.DoesNotMatch(pattern, "https://github.com/example/widget.net-fork/.github/workflows/publish.yml@refs/heads/main");

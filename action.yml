@@ -36,7 +36,7 @@ inputs:
     description: Token for the GitHub Release
     default: ${{ github.token }}
   attestations:
-    description: Attestations to create for every published file before publication, separated by spaces or commas; build-provenance needs attestations and id-token write
+    description: Attestations to create for every published file and container image before publication, separated by spaces or commas; build-provenance needs attestations and id-token write
     default: ''
 outputs:
   version:
@@ -116,9 +116,9 @@ runs:
         dotnet "$RUNNER_TEMP/npr-tool/npr.dll" "${arguments[@]}" > "$result"
         # The outputs of a release come from the publish phase, so a failed release never reports a tag.
         if [[ "$NPR_COMMAND" == release ]]; then
-          # The attestation covers the digests of the manifest, every published file but the bundle, without globbing their names.
+          # The attestation covers the digests of the manifest, every published file but the bundle and every container image, without globbing their names.
           subjects="$RUNNER_TEMP/npr-attestation-subjects.txt"
-          jq -r '.files[] | select(.path != "release.bundle") | "\(.sha256)  \(.path | split("/") | last)"' "$NPR_ARTIFACTS/release.json" > "$subjects"
+          jq -r '(.files[] | select(.path != "release.bundle") | "\(.sha256)  \(.path | split("/") | last)"), (.images[]? | "\(.digest | ltrimstr("sha256:"))  \(.name)")' "$NPR_ARTIFACTS/release.json" > "$subjects"
           echo "attestation-subjects=$subjects" >> "$GITHUB_OUTPUT"
           exit 0
         fi

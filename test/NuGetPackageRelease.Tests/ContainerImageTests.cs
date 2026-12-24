@@ -20,6 +20,18 @@ public sealed class ContainerImageTests
         return ImageArchive.Tar(("./manifest.json", manifest), (configName, config), ("blobs/sha256/layer", stored));
     }
 
+    // Running a release again compares the index that it builds with the one under the tag, so these bytes must not change between versions of npr. The layers are given compressed, because a .NET runtime may compress differently than another.
+    [Fact]
+    public void KeepsTheBytesAndTheDigestOfAnIndex()
+    {
+        ContainerImage Image(string architecture, string? variant) => new(new ContainerContent("application/vnd.oci.image.config.v1+json", ContainerContent.DigestOf([1]), [1]), [new ContainerContent("application/vnd.oci.image.layer.v1.tar+gzip", ContainerContent.DigestOf([2, 3]), [2, 3])], "linux", architecture, variant);
+
+        var index = ContainerImage.Index([Image("arm64", "v8"), Image("amd64", null)]);
+
+        Assert.Equal("""{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:84ca0f4b65fa5ccaca1d439e0d69f02b8847614155e156294a1f3124c5a5cbf5","size":397,"platform":{"os":"linux","architecture":"amd64"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:84ca0f4b65fa5ccaca1d439e0d69f02b8847614155e156294a1f3124c5a5cbf5","size":397,"platform":{"os":"linux","architecture":"arm64","variant":"v8"}}]}""", Encoding.UTF8.GetString(index.Bytes));
+        Assert.Equal("sha256:98fe1087dc02160af541212a98aa0522fc49c3868e28cb64e4ca38b4275cf5e4", index.Digest);
+    }
+
     [Fact]
     public void GivesTheSameManifestForAPlainAndACompressedArchive()
     {

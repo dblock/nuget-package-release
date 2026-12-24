@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.3.1 (Next)
+## 0.4.0 (Next)
 
 - [#67](https://github.com/dblock/nuget-package-release/pull/67): `npr verify --attestations build-provenance` accepts attestations signed by the reusable workflow. It accepted only those signed by a workflow in your own repository - [@dblock](https://github.com/dblock).
+- [#68](https://github.com/dblock/nuget-package-release/pull/68): `attestations: build-provenance` also attests every container image, by its digest in the registry, before anything is published or pushed. `npr verify --attestations build-provenance` checks that the registry has the image of the release, and its attestation - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

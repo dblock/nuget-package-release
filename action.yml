@@ -36,7 +36,7 @@ inputs:
     description: Token for the GitHub Release
     default: ${{ github.token }}
   attestations:
-    description: Attestations to create for every published file and container image before publication, separated by spaces or commas; build-provenance needs attestations and id-token write
+    description: Attestations to create for every published file and container image before publication, separated by spaces or commas; build-provenance, and sbom, which needs sbom in npr.json, both need attestations and id-token write
     default: ''
 outputs:
   version:
@@ -64,11 +64,11 @@ runs:
         read -r -a kinds <<< "${NPR_ATTESTATIONS//[,$'\t\r\n']/ }"
         attestations=''
         for kind in "${kinds[@]}"; do
-          if [[ "$kind" != build-provenance ]]; then
-            echo "attestations must list build-provenance, not $kind." >&2
-            exit 2
-          fi
-          attestations=build-provenance
+          case "$kind" in
+            build-provenance | sbom) ;;
+            *) echo "attestations must list build-provenance or sbom, not $kind." >&2; exit 2 ;;
+          esac
+          if [[ " $attestations " != *" $kind "* ]]; then attestations="${attestations:+$attestations }$kind"; fi
         done
         echo "kinds=$attestations" >> "$GITHUB_OUTPUT"
     - name: Set Up .NET
@@ -91,6 +91,7 @@ runs:
         NPR_ROOT: ${{ inputs.root }}
         NPR_CONFIG: ${{ inputs.config }}
         NPR_VERSION: ${{ inputs.version }}
+        NPR_ATTESTATIONS: ${{ steps.attestations.outputs.kinds }}
         NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
         NUGET_USER: ${{ inputs.nuget-user }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
@@ -109,6 +110,9 @@ runs:
         options=()
         if [[ -n "$NPR_CONFIG" ]]; then options+=(--config "$NPR_CONFIG"); fi
         if [[ -n "$NPR_VERSION" ]]; then options+=(--release-version "$NPR_VERSION"); fi
+        # npr checks before anything changes that the release has an SBOM to attest.
+        attests_sbom=false
+        if [[ " $NPR_ATTESTATIONS " == *" sbom "* ]]; then attests_sbom=true; options+=(--attestations "$NPR_ATTESTATIONS"); fi
         # A dry run checks what publication needs, and then builds what a release would publish.
         if [[ "$NPR_COMMAND" == dry-run ]]; then dotnet "$RUNNER_TEMP/npr-tool/npr.dll" preflight --root "$NPR_ROOT" ${options[@]+"${options[@]}"} >&2; fi
         arguments+=(${options[@]+"${options[@]}"})
@@ -120,6 +124,12 @@ runs:
           subjects="$RUNNER_TEMP/npr-attestation-subjects.txt"
           jq -r '(.files[] | select(.path != "release.bundle") | "\(.sha256)  \(.path | split("/") | last)"), (.images[]? | "\(.digest | ltrimstr("sha256:"))  \(.name)")' "$NPR_ARTIFACTS/release.json" > "$subjects"
           echo "attestation-subjects=$subjects" >> "$GITHUB_OUTPUT"
+          if [[ "$attests_sbom" == true ]]; then
+            # With an empty path, the attestation action would sign build provenance instead.
+            sbom="$(jq -r '.sbom // empty' "$NPR_ARTIFACTS/release.json")"
+            if [[ -z "$sbom" ]]; then echo "The prepared release has no SBOM to attest, so nothing is published." >&2; exit 1; fi
+            echo "sbom-path=$NPR_ARTIFACTS/$sbom" >> "$GITHUB_OUTPUT"
+          fi
           exit 0
         fi
         {
@@ -143,13 +153,20 @@ runs:
           ${{ runner.temp }}/npr-release/assets
           ${{ runner.temp }}/npr-release/release.bundle
           ${{ runner.temp }}/npr-release/release.json
-    # The attestation runs before publication, so a failed attestation publishes nothing.
+    # The attestations run before publication, so a failed attestation publishes nothing.
     - name: Attest Build Provenance
       id: attest
-      if: steps.attestations.outputs.kinds == 'build-provenance' && inputs.command == 'release' && steps.prepare.outcome == 'success'
+      if: contains(steps.attestations.outputs.kinds, 'build-provenance') && inputs.command == 'release' && steps.prepare.outcome == 'success'
       uses: actions/attest@v4.2.2
       with:
         subject-checksums: ${{ steps.prepare.outputs.attestation-subjects }}
+    - name: Attest SBOM
+      id: attest-sbom
+      if: contains(steps.attestations.outputs.kinds, 'sbom') && inputs.command == 'release' && steps.prepare.outcome == 'success' && steps.prepare.outputs.sbom-path != ''
+      uses: actions/attest@v4.2.2
+      with:
+        subject-checksums: ${{ steps.prepare.outputs.attestation-subjects }}
+        sbom-path: ${{ steps.prepare.outputs.sbom-path }}
     - name: Verify Release Artifacts and Publish
       id: publish
       # It also runs when the upload failed, so that npr fails inside the release and runs the failure callbacks.
@@ -164,6 +181,8 @@ runs:
         NPR_ATTESTATIONS: ${{ steps.attestations.outputs.kinds }}
         NPR_ATTESTATION_ID: ${{ steps.attest.outputs.attestation-id }}
         NPR_ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
+        NPR_SBOM_ATTESTATION_ID: ${{ steps.attest-sbom.outputs.attestation-id }}
+        NPR_SBOM_ATTESTATION_URL: ${{ steps.attest-sbom.outputs.attestation-url }}
         NPR_VERSION: ${{ inputs.version }}
         NUGET_USER: ${{ inputs.nuget-user }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
@@ -174,10 +193,12 @@ runs:
       run: |
         arguments=(release --phase publish --root "$NPR_ROOT" --artifact-directory "$NPR_ARTIFACTS")
         if [[ -n "$NPR_ARTIFACT_ID" ]]; then arguments+=(--artifact-id "$NPR_ARTIFACT_ID"); fi
-        # npr fails without the attestation, and runs the failure callbacks, when attestations are asked for.
+        # npr fails without an attestation of each kind, and runs the failure callbacks, when attestations are asked for.
         if [[ -n "$NPR_ATTESTATIONS" ]]; then arguments+=(--attestations "$NPR_ATTESTATIONS"); fi
         if [[ -n "$NPR_ATTESTATION_ID" ]]; then arguments+=(--attestation-id "$NPR_ATTESTATION_ID"); fi
         if [[ -n "$NPR_ATTESTATION_URL" ]]; then arguments+=(--attestation-url "$NPR_ATTESTATION_URL"); fi
+        if [[ -n "$NPR_SBOM_ATTESTATION_ID" ]]; then arguments+=(--sbom-attestation-id "$NPR_SBOM_ATTESTATION_ID"); fi
+        if [[ -n "$NPR_SBOM_ATTESTATION_URL" ]]; then arguments+=(--sbom-attestation-url "$NPR_SBOM_ATTESTATION_URL"); fi
         # A channel names the release again, and npr checks it against the prepared release.
         if [[ -n "$NPR_VERSION" && "$NPR_VERSION" != *.* ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
         if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi

@@ -8,6 +8,8 @@ If you use a custom [`runner`](docs/hooks.md), update its `NuGetPackageRelease` 
 
 `npr verify --attestations` now fails when the artifact directory differs from its `release.json`, or when it cannot read the `npr.json` of the release commit. It used the current `npr.json` before. When neither the release commit nor the checkout has an `npr.json`, it fails only if an older version prepared the release, because `release.json` then does not list the images. Pass `--config` if your configuration has another name. A release from before 0.3.0 whose `npr.json` has old names cannot be read, so check its files with `gh attestation verify`.
 
+For hooks and programs that use the library, `ReleaseOptions.Attestations`, a list of `AttestationKind`, replaces `RequireAttestation`. Use `[AttestationKind.BuildProvenance]` for `true`, and leave it out for `false`.
+
 ## Upgrading to 0.3.0
 
 0.3.0 renames public names to the ones shared with the [sibling release libraries](https://github.com/dblock/releases-as-code/blob/master/design/names.md). These are breaking changes. The old names are not accepted. A release does the same work as before.

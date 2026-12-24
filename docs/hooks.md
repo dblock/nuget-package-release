@@ -23,6 +23,8 @@ The steps are `Capture`, `Prepare`, `Validate`, `Commit`, `Build`, `Tag`, `Publi
 
 A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step, and no `Publish` or `Verify` step unless the channel publishes to nuget.org. Their hooks then do not run, and neither do those of a [release without nuget.org](configuration.md#releases-without-nuget). A channel runs `Push`, which pushes only its tag, before `Publish`. Its hooks run on a detached HEAD.
 
+A hook that builds a file, such as an [SBOM](configuration.md#sbom), can pass `context.SourceDateEpoch` to its command as `SOURCE_DATE_EPOCH`. It has the same value in a rerun. This needs 0.4.0, which is not released yet.
+
 Only hooks before or after `Prepare`, and before `Next`, may change files. The changes go into the release commit or the next development commit.
 
 Use [`MarkdownSection`](markdown.md) to replace one section of a Markdown file.

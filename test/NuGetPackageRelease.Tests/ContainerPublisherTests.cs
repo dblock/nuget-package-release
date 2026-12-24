@@ -19,7 +19,7 @@ public sealed class ContainerPublisherTests : IDisposable
         }
 
         directory.Write("out/widget.txt", "not an image");
-        assets = ReleaseAssets.Retain(directory.Path, ["out/*"], Path.Combine(directory.Path, "kept"), "Widget", ReleaseFixture.Version, "commit", []);
+        assets = ReleaseAssets.Retain(directory.Path, ["out/*"], null, Path.Combine(directory.Path, "kept"), "Widget", ReleaseFixture.Version, "commit", []);
     }
 
     private static ReleaseVersion Version => ReleaseFixture.Version;

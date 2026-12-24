@@ -58,7 +58,7 @@ on:
         default: ''
         type: string
       attestations:
-        description: Attestations to create for every published file and container image before publication, separated by spaces or commas, such as build-provenance; the caller must grant attestations write
+        description: Attestations to create for every published file and container image before publication, separated by spaces or commas; build-provenance, and sbom, which needs sbom in npr.json; the caller must grant attestations write
         required: false
         default: ''
         type: string

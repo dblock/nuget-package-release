@@ -32,7 +32,7 @@ export default [
       "markdown-preferences/table-pipe-alignment": "off",
       "markdown-preferences/heading-casing": ["error", {
         style: "Title Case",
-        preserveWords: ["nuget-package-release", "NuGet", "GitHub", "CI", "API", "CLI", ".NET", "npr"],
+        preserveWords: ["nuget-package-release", "NuGet", "GitHub", "CI", "API", "CLI", "SBOM", ".NET", "npr"],
       }],
       "paragraph/wrap": ["error", { width: "nowrap" }],
       "prose-spellcheck/spellcheck": ["error", {

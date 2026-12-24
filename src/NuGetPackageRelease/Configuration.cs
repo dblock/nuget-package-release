@@ -164,6 +164,11 @@ public sealed partial record Configuration
     public IReadOnlyList<string> Assets { get; init; } = [];
 
     /// <summary>
+    /// The repository-relative path of the SBOM that the project builds, in SPDX 2 or CycloneDX JSON, or null. The release attaches it to the GitHub Release.
+    /// </summary>
+    public string? Sbom { get; init; }
+
+    /// <summary>
     /// Globs of package paths, such as <c>build/*.props</c>, that the content audit allows although Git does not have their bytes.
     /// </summary>
     public IReadOnlyList<string> GeneratedFiles { get; init; } = [];
@@ -319,6 +324,7 @@ public sealed partial record Configuration
                     "package-command" => config with { PackageCommand = Command(value, setting) },
                     "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
                     "assets" => config with { Assets = AssetPatterns(value, setting) },
+                    "sbom" => config with { Sbom = SbomPath(String(value, setting), setting) },
                     "download" => config with { Download = Downloads(value, setting) },
                     "generated-files" => config with { GeneratedFiles = PackagePatterns(value, setting) },
                     "destinations" => config with { Destinations = Channel.DestinationList(value, setting, "[\"nuget\", \"github\"]", containers: true) },
@@ -426,9 +432,9 @@ public sealed partial record Configuration
             throw new ReleaseException($"{name} sets the channel \"{github}\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].");
         }
 
-        if (Assets.Count == 0 && (PackageCommand is not null || ArtifactCheckCommand is not null))
+        if (Assets.Count == 0 && Sbom is null && (PackageCommand is not null || ArtifactCheckCommand is not null))
         {
-            throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\".");
+            throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\" or \"sbom\".");
         }
 
         if (Assets.Count > 0 && PackageCommand is null && Download.Count == 0)
@@ -444,6 +450,11 @@ public sealed partial record Configuration
         if (Assets.Count > 0 && !ReleasesOnGitHub)
         {
             throw new ReleaseException($"{name} sets \"assets\", which needs \"github\" in \"destinations\".");
+        }
+
+        if (Sbom is not null && !ReleasesOnGitHub)
+        {
+            throw new ReleaseException($"{name} sets \"sbom\", which needs \"github\" in \"destinations\".");
         }
 
         return this;
@@ -593,7 +604,7 @@ public sealed partial record Configuration
         var patterns = value.EnumerateArray().Select(item => item.GetString()!).ToList();
         foreach (var pattern in patterns)
         {
-            if (pattern.StartsWith('/') || pattern.Contains('\\', StringComparison.Ordinal) || pattern.Contains(':', StringComparison.Ordinal) || pattern.Split('/').Any(segment => segment is "" or "." or ".."))
+            if (!IsInside(pattern))
             {
                 throw new ReleaseException($"{setting} must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"{pattern}\".");
             }
@@ -603,6 +614,13 @@ public sealed partial record Configuration
 
         return patterns;
     }
+
+    private static bool IsInside(string path) =>
+        !path.Contains('\\', StringComparison.Ordinal) && !path.Contains(':', StringComparison.Ordinal) && !path.Split('/').Any(segment => segment is "" or "." or "..");
+
+    private static string SbomPath(string path, string setting) => IsInside(path) && !path.Split('/').Contains(".git")
+        ? path
+        : throw new ReleaseException($"{setting} must be the relative path of a file inside the repository with forward slashes, without . or .. segments or a colon, not \"{path}\".");
 
     private static IReadOnlyList<string> PackagePatterns(JsonElement value, string setting)
     {

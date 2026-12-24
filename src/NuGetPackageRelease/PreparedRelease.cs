@@ -33,7 +33,7 @@ public sealed record ReleaseImage(string Name, string Digest)
 /// <param name="Tag">The release tag.</param>
 /// <param name="Commit">The release commit.</param>
 /// <param name="Branch">The branch that the release pushes.</param>
-/// <param name="Inventory">The path of the release asset inventory, or null without release assets.</param>
+/// <param name="Inventory">The path of the release asset inventory, or null without <c>assets</c>.</param>
 /// <param name="Files">The packages, the release assets with their inventory, and the recovery bundle.</param>
 public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string Commit, string Branch, string? Inventory, IReadOnlyList<PreparedFile> Files)
 {
@@ -58,6 +58,11 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
     public string? Channel { get; init; }
 
     /// <summary>
+    /// The path of the SBOM, which is one of the release assets, or null without one.
+    /// </summary>
+    public string? Sbom { get; init; }
+
+    /// <summary>
     /// The container images that the release publishes, or empty for a release that publishes none, such as a prerelease.
     /// </summary>
     public IReadOnlyList<ReleaseImage> Images { get; init; } = [];
@@ -79,7 +84,12 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
             .Append(Path.Combine(artifacts, ReleaseAssets.Bundle))
             .Select(path => Describe(artifacts, path))
             .ToList();
-        var prepared = new PreparedRelease(version, tag, commit, branch, assets is null ? null : Relative(artifacts, assets.Inventory), files) { Channel = channel, Images = images };
+        var prepared = new PreparedRelease(version, tag, commit, branch, assets?.Inventory is { } inventory ? Relative(artifacts, inventory) : null, files)
+        {
+            Channel = channel,
+            Sbom = assets?.Sbom is { } sbom ? $"{AssetsDirectory}/{sbom}" : null,
+            Images = images,
+        };
         File.WriteAllBytes(Path.Combine(artifacts, FileName), prepared.Json());
         return prepared;
     }
@@ -116,6 +126,7 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
                 files)
             {
                 Channel = root.TryGetProperty("channel", out var channel) && channel.ValueKind == JsonValueKind.String ? channel.GetString() : null,
+                Sbom = root.TryGetProperty("sbom", out var sbom) && sbom.ValueKind == JsonValueKind.String ? sbom.GetString() : null,
                 Images = root.TryGetProperty("images", out var images)
                     ? [.. images.EnumerateArray().Select(image => new ReleaseImage(image.GetProperty("name").GetString()!, image.GetProperty("digest").GetString()!))]
                     : [],
@@ -163,17 +174,17 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
 
     internal ReleaseAssets? Assets(string artifacts)
     {
-        if (Inventory is null)
+        if (Inventory is null && Sbom is null)
         {
             return null;
         }
 
         var prefix = $"{AssetsDirectory}/";
-        var inventory = Files.Single(file => file.Path == Inventory);
+        var inventory = Files.SingleOrDefault(file => file.Path == Inventory);
         var files = Files.Where(file => file.Path.StartsWith(prefix, StringComparison.Ordinal) && file.Path != Inventory)
             .Select(file => new ReleaseAsset(file.Path[prefix.Length..], file.Size, file.Sha256))
             .ToList();
-        return new ReleaseAssets(Path.Combine(artifacts, AssetsDirectory), Path.Combine(artifacts, Inventory), files, inventory.Sha256);
+        return new ReleaseAssets(Path.Combine(artifacts, AssetsDirectory), Inventory is null ? null : Path.Combine(artifacts, Inventory), files, inventory?.Sha256) { Sbom = Sbom?[prefix.Length..] };
     }
 
     // Every path stays inside the artifact directory: a package, an asset, or the bundle, each listed once.
@@ -199,6 +210,11 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
         {
             throw new ReleaseException("The manifest of the prepared release lists no packages, no bundle, or no inventory of its assets.");
         }
+
+        if (Sbom is not null && (Sbom == Inventory || !Sbom.StartsWith($"{AssetsDirectory}/", StringComparison.Ordinal) || !seen.Contains(Sbom)))
+        {
+            throw new ReleaseException($"The manifest of the prepared release names the SBOM {Sbom}, which is not one of its release assets.");
+        }
     }
 
     private byte[] Json()
@@ -219,6 +235,11 @@ public sealed record PreparedRelease(ReleaseVersion Version, string Tag, string 
             if (Inventory is not null)
             {
                 writer.WriteString("inventory", Inventory);
+            }
+
+            if (Sbom is not null)
+            {
+                writer.WriteString("sbom", Sbom);
             }
 
             writer.WriteStartArray("files");

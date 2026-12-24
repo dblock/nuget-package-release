@@ -2,7 +2,7 @@
 
 Release with the reusable `release.yml` workflow, from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup. Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
-The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance) need 0.4.0, which is not released yet.
+The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance) and of an [SBOM](#attest-an-sbom) need 0.4.0, which is not released yet.
 
 The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. Releases of a repository queue, also across branches, and each channel queues apart from releases. GitHub keeps only one pending run of a queue, so a third dispatch cancels the one that waits.
 
@@ -20,7 +20,7 @@ The workflow releases the branch it was started on: the default branch, or a lis
 | `container` | none | A container image for the release job. |
 | `system-setup-command` | none | A command that runs first in the job. See [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container). |
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](configuration.md#git-identity) of release commits and tags, instead of the one in `npr.json`. |
-| `attestations` | none | `build-provenance` attests every published file and container image. See [Attest Build Provenance](#attest-build-provenance). |
+| `attestations` | none | `build-provenance`, `sbom`, or both, separated by a space or a comma. Each attests every published file and container image. See [Attest Build Provenance](#attest-build-provenance) and [Attest an SBOM](#attest-an-sbom). |
 
 The optional `nuget-api-key` secret publishes with an API key instead of trusted publishing.
 
@@ -94,6 +94,8 @@ If a release fails, read its log and run it again. It reuses packages that nuget
 
 Set `attestations: build-provenance` to create a GitHub [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for each `.nupkg`, `.snupkg`, release asset, the asset inventory, and [container image](configuration.md#container-images), before publishing. If attesting fails, nothing is published. Grant `attestations: write` and `id-token: write`.
 
+Provenance says which workflow run signed a file. It does not say how another job built a file that the release only downloaded.
+
 An image is attested by the digest that its tag has in the registry. Prereleases and channels publish no image, so they attest none. Attestations are stored on GitHub, not in the registry. Images need 0.4.0, which is not released yet. With a custom [`runner`](hooks.md), the runner needs 0.4.0 too, or its images are not attested.
 
 Attestations work for public repositories, and for private ones on GitHub Enterprise Cloud. Check them later with [`npr verify --attestations build-provenance`](command-line.md#verify).
@@ -109,6 +111,20 @@ For a container image, use `oci://REGISTRY/REPOSITORY:TAG` in place of the file.
 This does not work for a `.nupkg` downloaded from nuget.org, because nuget.org adds a signature to every package, which changes its SHA-256.
 
 Leave out `--signer-workflow` if your own workflow runs the composite action, because then that workflow signs. If a shared workflow in another repository runs the action, that one signs. Name it with `--signer-workflow` instead, because `npr verify` does not accept it.
+
+## Attest an SBOM
+
+Set `attestations: sbom` to sign the [SBOM](configuration.md#sbom) of the release for the same files and images, so that anyone can check which SBOM belongs to a file. This needs 0.4.0, which is not released yet. Set `sbom` in `npr.json` first. Without it, the release stops before it changes anything. The permissions are the same as for build provenance. `sbom` alone signs no provenance, so name both to get both, as in `attestations: build-provenance sbom`.
+
+If either attestation fails, nothing is published. The action signs the copy of the SBOM that the release attaches, not a later build. GitHub accepts at most 1024 files and images in an attestation.
+
+Check the attestations later with [`npr verify --attestations build-provenance,sbom`](command-line.md#verify), or check one file with `gh`. By default `gh` looks for provenance, so name the type of the SBOM. It is `https://spdx.dev/Document/v2.3` for SPDX 2.3, and `https://cyclonedx.org/bom` for CycloneDX:
+
+```sh
+gh attestation verify Example.Widget.1.0.0.nupkg --repo OWNER/REPO --predicate-type https://spdx.dev/Document/v2.3 --signer-workflow dblock/nuget-package-release/.github/workflows/release.yml
+```
+
+Like provenance, this works for the `.nupkg` of the GitHub Release, not for the one that nuget.org signed. The SBOM attestation is stored on GitHub too, not on nuget.org or in the container registry.
 
 ## Publish Container Images
 

@@ -104,6 +104,34 @@ public sealed class ImageAttestationTests : IDisposable
         Assert.Empty(fixture.Feed.Packages);
     }
 
+    [Fact]
+    public void SignsTheSbomAloneForTheImageAndNeverPushesTheSbom()
+    {
+        // The image glob "*" matches the SBOM too.
+        fixture.Commit("npr.json", Json.Replace("\"validation\": [],", "\"validation\": [], \"sbom\": \"out/widget.spdx.json\",", StringComparison.Ordinal));
+        fixture.Write("out/widget.spdx.json", """{"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT"}""");
+        ReleaseOptions Phase(ReleaseAttestation? attestation) => Options() with { SbomAttestation = attestation, Attestations = [AttestationKind.Sbom] };
+
+        new ReleaseEngine(Phase(null)).Run(ReleaseMode.PreparePhase);
+        var missing = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Phase(null)).Run(ReleaseMode.PublishPhase));
+        Assert.Equal("The release asked for SBOM attestations, but the workflow created none, so nothing is published.", missing.Message);
+        Assert.Empty(registry.Writes);
+
+        var result = new ReleaseEngine(Phase(new ReleaseAttestation("42", null))).Run(ReleaseMode.PublishPhase);
+
+        Assert.Null(result.Attestation);
+        Assert.Equal(registry.Manifests["1.2.3"], Assert.Single(result.AttestedImages).Digest);
+        Assert.Contains("widget.spdx.json", fixture.GitHub.Releases["v1.2.3"].Assets.Keys);
+
+        remote = registry.Contents["1.2.3"];
+        fixture.GhAttestationVerify = Recorder();
+        var (code, _, error) = Cli("verify", "--release-version", "1.2.3", "--artifact-directory", ArtifactDirectory, "--attestations", "sbom");
+        Assert.True(code == 0, error);
+        var last = File.ReadAllLines(Log)[^1];
+        Assert.StartsWith(registry.Manifests["1.2.3"]["sha256:".Length..], last, StringComparison.Ordinal);
+        Assert.Contains("--predicate-type https://spdx.dev/Document/v2.3", last, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("1.3.0-rc.1", null)]
     [InlineData(null, "next")]
@@ -352,7 +380,7 @@ public sealed class ImageAttestationTests : IDisposable
         ArtifactDirectory = ArtifactDirectory,
         Containers = new ContainerPublisher(_ => registry),
         Attestation = attestation,
-        RequireAttestation = attestation is not null,
+        Attestations = attestation is null ? [] : [AttestationKind.BuildProvenance],
     };
 
     private ReleaseResult Run(ReleaseMode mode, ReleaseAttestation? attestation = null) => new ReleaseEngine(Options(attestation)).Run(mode);

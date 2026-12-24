@@ -221,7 +221,8 @@ public sealed class ContainerPublisher
     private static List<ContainerImage> Images(ContainerTarget settings, ReleaseAssets assets, Dictionary<string, ContainerImage> read)
     {
         var globs = settings.Images.Select(pattern => Glob.Parse(pattern, "containers images")).ToList();
-        var files = assets.Files.Select(file => file.Name).Where(file => globs.Any(glob => glob.IsMatch(file))).ToList();
+        // The SBOM is never an image, also when * matches it.
+        var files = assets.Files.Select(file => file.Name).Where(file => file != assets.Sbom && globs.Any(glob => glob.IsMatch(file))).ToList();
         if (files.Count == 0)
         {
             throw new ReleaseException($"No release asset matches the images of {settings.Name}.");

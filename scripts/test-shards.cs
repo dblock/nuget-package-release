@@ -26,6 +26,7 @@ var weights = new Dictionary<string, int>(StringComparer.Ordinal)
     ["ReleaseEngineGuardTests"] = 146,
     ["NprCliVerifyTests"] = 139,
     ["ContainerReleaseTests"] = 136,
+    ["ImageAttestationTests"] = 120,
     ["ReleaseCallbackTests"] = 129,
     ["PrereleaseTests"] = 128,
     ["ReleaseEngineContentAuditTests"] = 64,

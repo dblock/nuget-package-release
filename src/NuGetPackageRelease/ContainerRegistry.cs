@@ -25,6 +25,11 @@ internal interface IContainerRegistry
     /// </summary>
     string? ManifestDigest(string reference);
 
+    /// <summary>
+    /// The bytes of the manifest under a tag or a digest, or null when there is none.
+    /// </summary>
+    byte[]? Manifest(string reference);
+
     void PutManifest(string reference, ContainerContent manifest);
 }
 
@@ -46,7 +51,7 @@ internal sealed partial class ContainerRegistry(HttpClient http, Uri origin, str
 {
     private const int MaximumPages = 100;
 
-    // Tag pages and tokens are small, so a larger body is not read into memory.
+    // Tag pages, tokens, and manifests are small, so a larger body is not read into memory.
     private const int MaximumBody = 4 * 1024 * 1024;
 
     private static readonly string[] Accept =
@@ -139,6 +144,18 @@ internal sealed partial class ContainerRegistry(HttpClient http, Uri origin, str
         return Digest(response) ?? throw new ReleaseException("The registry reports no manifest digest.");
     }
 
+    public byte[]? Manifest(string reference)
+    {
+        using var response = Send(HttpMethod.Get, Url($"manifests/{reference}"), accept: Accept);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        Expect(response, HttpStatusCode.OK, "manifest download");
+        return Bytes(response, "manifest download");
+    }
+
     public void PutManifest(string reference, ContainerContent manifest)
     {
         using var response = Send(HttpMethod.Put, Url($"manifests/{reference}"), () => Content(manifest.Bytes, manifest.MediaType));
@@ -172,16 +189,25 @@ internal sealed partial class ContainerRegistry(HttpClient http, Uri origin, str
 
     private static T Body<T>(HttpResponseMessage response, string operation, Func<JsonElement, T> read)
     {
+        var bytes = Bytes(response, operation);
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-            response.Content.LoadIntoBufferAsync(MaximumBody, timeout.Token).GetAwaiter().GetResult();
-            using var document = JsonDocument.Parse(response.Content.ReadAsStream());
+            using var document = JsonDocument.Parse(bytes);
             return read(document.RootElement);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             throw new ReleaseException($"The registry {operation} did not return JSON.", exception);
+        }
+    }
+
+    private static byte[] Bytes(HttpResponseMessage response, string operation)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            response.Content.LoadIntoBufferAsync(MaximumBody, timeout.Token).GetAwaiter().GetResult();
+            return response.Content.ReadAsByteArrayAsync(timeout.Token).GetAwaiter().GetResult();
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
         {

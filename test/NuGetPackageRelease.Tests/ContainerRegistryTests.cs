@@ -113,6 +113,8 @@ public sealed class ContainerRegistryTests : IDisposable
         Assert.Equal(5, blobs.Count);
         Assert.Equal(ImageArchive.Digest(manifests["1.2.3"]), registry.ManifestDigest("1.2.3"));
         Assert.Null(registry.ManifestDigest("9.9.9"));
+        Assert.Equal(manifests["1.2.3"], registry.Manifest("1.2.3"));
+        Assert.Null(registry.Manifest("9.9.9"));
         Assert.Equal([$"GET /token?service=registry&scope=repository%3Aowner%2Fwidget%3Apull%2Cpush {Basic}"], requests.Where(request => request.Contains("Basic", StringComparison.Ordinal)));
     }
 
@@ -327,6 +329,18 @@ public sealed class ContainerRegistryTests : IDisposable
     }
 
     [Fact]
+    public void RejectsAManifestThatIsTooLarge()
+    {
+        Override = context =>
+        {
+            Reply(context, 200, new string(' ', (4 * 1024 * 1024) + 1));
+            return true;
+        };
+
+        Assert.Equal("The registry manifest download response could not be read, or is over 4194304 bytes.", Assert.Throws<ReleaseException>(() => Client(Credentials).Manifest("1.2.3")).Message);
+    }
+
+    [Fact]
     public void RejectsADigestThatIsNotOne()
     {
         Override = context =>
@@ -435,6 +449,10 @@ public sealed class ContainerRegistryTests : IDisposable
         else if (manifests.TryGetValue(name, out var manifest))
         {
             context.Response.Headers.Add("Docker-Content-Digest", ImageArchive.Digest(manifest));
+            if (request.HttpMethod == "GET")
+            {
+                context.Response.OutputStream.Write(manifest);
+            }
         }
         else
         {

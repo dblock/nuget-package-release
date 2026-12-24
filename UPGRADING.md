@@ -1,5 +1,13 @@
 # Upgrading
 
+## Upgrading to 0.4.0
+
+`npr verify --attestations build-provenance` also checks the [container images](docs/configuration.md#container-images) of a stable release. It now reads the registry, so set the login variables of a private one. It fails for a release that an older version published with images, because those images have no attestation. Check the files of such a release with [`gh attestation verify`](docs/github-actions.md#attest-build-provenance).
+
+If you use a custom [`runner`](docs/hooks.md), update its `NuGetPackageRelease` package to 0.4.0 too. The images are attested only then. With an older package, the release still succeeds and attests its files, but not its images. Update the action together with the runner, because an older action with a newer runner reports an image as attested without signing it.
+
+`npr verify --attestations` now fails when the artifact directory differs from its `release.json`, or when it cannot read the `npr.json` of the release commit. It used the current `npr.json` before. When neither the release commit nor the checkout has an `npr.json`, it fails only if an older version prepared the release, because `release.json` then does not list the images. Pass `--config` if your configuration has another name. A release from before 0.3.0 whose `npr.json` has old names cannot be read, so check its files with `gh attestation verify`.
+
 ## Upgrading to 0.3.0
 
 0.3.0 renames public names to the ones shared with the [sibling release libraries](https://github.com/dblock/releases-as-code/blob/master/design/names.md). These are breaking changes. The old names are not accepted. A release does the same work as before.

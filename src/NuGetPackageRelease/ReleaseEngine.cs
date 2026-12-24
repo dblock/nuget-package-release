@@ -136,7 +136,7 @@ public sealed record ReleasedPackage(string Id, string FileName, string ContentD
 public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Commit, IReadOnlyList<ReleasedPackage> Packages, ReleaseVersion? NextVersion, string? DevelopmentCommit, VerificationStatus Verification, int Attempts)
 {
     /// <summary>
-    /// The build provenance attestation of the published files, or null without one.
+    /// The build provenance attestation of the published files and container images, or null without one.
     /// </summary>
     public ReleaseAttestation? Attestation { get; init; }
 
@@ -144,6 +144,11 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
     /// The files that the attestation covers: the packages, the release assets, and their inventory, or empty without an attestation.
     /// </summary>
     public IReadOnlyList<ReleaseAsset> AttestedFiles { get; init; } = [];
+
+    /// <summary>
+    /// The container images that the attestation covers, or empty without an attestation or without images.
+    /// </summary>
+    public IReadOnlyList<ReleaseImage> AttestedImages { get; init; } = [];
 
     /// <summary>
     /// The release assets and the inventory that lists them, or empty without assets.
@@ -162,7 +167,7 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
 }
 
 /// <summary>
-/// A build provenance attestation that the workflow created for the prepared files before the publish phase.
+/// A build provenance attestation that the workflow created for the prepared files and container images before the publish phase.
 /// </summary>
 /// <param name="Id">The attestation ID.</param>
 /// <param name="Url">The URL of the attestation, when the workflow reported one.</param>
@@ -406,6 +411,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private PackedPackages? packages;
     private ReleaseAssets? assets;
     private List<ReleaseAsset> attested = [];
+    private IReadOnlyList<ReleaseImage> images = [];
 
     // A long history lists only the newest commits in the notes of a channel prerelease.
     private const int MaximumNoteCommits = 50;
@@ -655,7 +661,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             // Before the tag, so that an unreadable image or a taken version stops the release while nothing is published.
             if (ReleasesContainers)
             {
-                options.Containers!.Check(Config.Containers, assets ?? throw new ReleaseException("containers needs assets, which provide the image files."), version, channel is null && !version.IsPrerelease, options.Progress);
+                images = options.Containers!.Check(Config.Containers, assets ?? throw new ReleaseException("containers needs assets, which provide the image files."), version, PublishesImages, options.Progress);
             }
         });
 
@@ -677,7 +683,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             }
 
             // The manifest lets the publish phase check that it publishes exactly these files.
-            PreparedRelease.Write(artifacts, version, tag, commit!, guard.Branch, channel, packages!, assets);
+            PreparedRelease.Write(artifacts, version, tag, commit!, guard.Branch, channel, packages!, assets, images);
         });
 
         if (mode != ReleaseMode.Release)
@@ -737,7 +743,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         if (options.Attestation is { } attestation)
         {
             attested = [.. prepared.Files.Where(file => file.Path != ReleaseAssets.Bundle).Select(file => new ReleaseAsset(Path.GetFileName(file.Path), file.Size, file.Sha256))];
-            options.Progress($"The attestation {attestation.Id} covers {string.Join(", ", attested.Select(file => file.Name))}.");
+            images = PublishesImages ? CheckImages(prepared) : [];
+            options.Progress($"The attestation {attestation.Id} covers {string.Join(", ", attested.Select(file => file.Name).Concat(images.Select(image => image.Name)))}.");
         }
 
         options.Progress($"Publishing the prepared {tag} without packing again.");
@@ -990,6 +997,22 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private const string GitHubOnlyNeedsGitHub = "\"destinations\" has no \"nuget\", so the release needs a GitHub Release, and it has none, because the repository is not on GitHub.";
 
     private bool ReleasesContainers => Config.Destinations.Contains(Destination.Container);
+
+    // Prereleases and channels publish no image.
+    private bool PublishesImages => ReleasesContainers && options.PrereleaseChannel is null && !version.IsPrerelease;
+
+    // The workflow attested the digests in the manifest, so they must be the digests that this phase pushes.
+    private List<ReleaseImage> CheckImages(PreparedRelease prepared)
+    {
+        List<ReleaseImage> built = [.. ContainerPublisher.Indexes(Config.Containers, assets ?? throw new ReleaseException("The prepared release has no release assets, which provide the image files.")).Select(entry => new ReleaseImage(entry.Name, entry.Index.Digest))];
+        if (!built.SequenceEqual(prepared.Images))
+        {
+            string Names(IReadOnlyList<ReleaseImage> list) => list.Count == 0 ? "no images" : string.Join(", ", list.Select(image => $"{image.Name} as {image.Digest}"));
+            throw new ReleaseException($"The attestation covers {Names(prepared.Images)}, but the release would push {Names(built)}, so nothing is published. Prepare and publish with the same version of npr.");
+        }
+
+        return built;
+    }
 
     private void CheckContainers()
     {
@@ -1876,6 +1899,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Assets = assets is null ? [] : [.. assets.Files, new ReleaseAsset(Path.GetFileName(assets.Inventory), new FileInfo(assets.Inventory).Length, assets.InventorySha256)],
             Attestation = attested.Count > 0 ? options.Attestation : null,
             AttestedFiles = attested,
+            AttestedImages = attested.Count > 0 ? images : [],
             PrereleaseChannel = options.PrereleaseChannel,
         };
 

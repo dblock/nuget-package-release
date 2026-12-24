@@ -328,9 +328,10 @@ Push images that your build saves as files, with `docker save` or as OCI layouts
 - Prereleases and channels push no image, but npr still reads their image files, so a bad file stops them.
 - A version tag that holds another image stops the release before anything is published. So `npr prepare` needs registry access too.
 - If a registry fails, run the release again and npr pushes what is missing. It needs byte-identical image files.
+- Run a failed release again with the same .NET runtime. Another one can compress plain layers to other bytes, and npr then stops, because the version tag holds another digest.
 - Plain layers are compressed with gzip, compressed layers are pushed as they are, and zstd is refused. Files and uncompressed layers may be at most 2 GiB.
 - The first push creates the `ghcr.io` package. If listing its tags fails with 401 or 403, push any image once by hand, and run again.
-- `npr verify` does not check registries.
+- `npr verify` checks registries only with [`--attestations`](command-line.md#verify).
 
 See [Publish Container Images](github-actions.md#publish-container-images) for permissions.
 

@@ -63,19 +63,63 @@ public sealed class ContainerPublisher
     /// <summary>
     /// Builds the index of every entry, and with <paramref name="publishes"/> fails when a registry holds another image under the version. It writes nothing.
     /// </summary>
-    internal void Check(IReadOnlyList<ContainerTarget> containers, ReleaseAssets assets, ReleaseVersion version, bool publishes, Action<string> progress)
+    /// <returns>The images that the release publishes, or none without <paramref name="publishes"/>.</returns>
+    internal IReadOnlyList<ReleaseImage> Check(IReadOnlyList<ContainerTarget> containers, ReleaseAssets assets, ReleaseVersion version, bool publishes, Action<string> progress)
     {
         var read = new Dictionary<string, ContainerImage>(StringComparer.Ordinal);
+        var found = new List<ReleaseImage>();
         Each(containers, "The container check", settings =>
         {
             var index = ContainerImage.Index(Images(settings, assets, read));
             if (publishes)
             {
                 Plan(open(settings), settings.Name, index, version);
+                found.Add(new ReleaseImage(settings.Name, index.Digest));
             }
 
             progress(publishes ? $"{settings.Name} can take {version} as {index.Digest}." : $"The images of {settings.Name} are readable. {version} publishes no image.");
         });
+        return found;
+    }
+
+    /// <summary>
+    /// The index that each registry gets, built from the retained images without asking a registry.
+    /// </summary>
+    internal static IReadOnlyList<(string Name, ContainerContent Index)> Indexes(IReadOnlyList<ContainerTarget> containers, ReleaseAssets assets)
+    {
+        var read = new Dictionary<string, ContainerImage>(StringComparer.Ordinal);
+        var indexes = new List<(string, ContainerContent)>();
+        Each(containers, "Reading the images", settings => indexes.Add((settings.Name, ContainerImage.Index(Images(settings, assets, read)))));
+        return indexes;
+    }
+
+    /// <summary>
+    /// Reads the image under the tag of the version from every registry, and fails unless it is the image that the release recorded. It writes nothing.
+    /// </summary>
+    /// <returns>The bytes of the index of each image, as its registry holds them. Building the index again could give other bytes, because another .NET runtime may compress plain layers differently.</returns>
+    internal IReadOnlyList<(string Name, ContainerContent Index)> Verify(IReadOnlyList<ContainerTarget> containers, IReadOnlyList<ReleaseImage> images, ReleaseVersion version)
+    {
+        static string Names(IEnumerable<string> names) => string.Join(", ", names.Order(StringComparer.Ordinal)) is { Length: > 0 } list ? list : "no images";
+        var (recorded, published) = (Names(images.Select(image => image.Name)), Names(containers.Select(settings => settings.Name)));
+        if (recorded != published)
+        {
+            throw new ReleaseException($"{PreparedRelease.FileName} lists {recorded}, but the configuration of {version} publishes {published}.{(images.Count == 0 ? " Versions of npr before 0.4.0, also in a custom runner, attest no images." : string.Empty)}");
+        }
+
+        var digests = images.ToDictionary(image => image.Name, image => image.Digest, StringComparer.Ordinal);
+        var indexes = new List<(string, ContainerContent)>();
+        Each(containers, "The image check", settings =>
+        {
+            // The digest comes from the bytes, not from the header of the registry.
+            var index = ContainerContent.Of(ContainerImage.IndexType, open(settings).Manifest(version.ToString()) ?? throw new ReleaseException($"The registry has no tag {version}."));
+            if (index.Digest != digests[settings.Name])
+            {
+                throw new ReleaseException($"The tag {version} holds {index.Digest}, not the image {digests[settings.Name]} of this release.");
+            }
+
+            indexes.Add((settings.Name, index));
+        });
+        return indexes;
     }
 
     /// <summary>

@@ -56,7 +56,9 @@ dotnet npr verify --release-version 1.2.0 --artifact-directory npr-release
 - It checks that the remote has the tag, and looks for each package on nuget.org. Symbol packages are `not-checked`, since nuget.org does not serve them.
 - Without `nuget` in the `destinations` of the release or channel, each package is `not-checked` and `verification` is `pending`.
 - For a stable release, it checks each [floating tag](configuration.md#floating-tags) in the `npr.json` of the release commit.
-- With `--attestations build-provenance`, it first runs `gh attestation verify` on each package and release asset, and fails on the first without a valid [attestation](github-actions.md#attest-build-provenance). It accepts an attestation of a release that ran in your repository, signed by one of your workflows or by the reusable workflow of `nuget-package-release`. This needs `gh`, signed in. The repository is `github-repository`, the Actions repository, or the GitHub remote.
+- With `--attestations build-provenance`, it first runs `gh attestation verify` on each package, release asset, and [container image](configuration.md#container-images), and fails on the first without a valid [attestation](github-actions.md#attest-build-provenance). It accepts an attestation of a release that ran in your repository, signed by one of your workflows or by the reusable workflow of `nuget-package-release`. This needs `gh`, signed in. The repository is `github-repository`, the Actions repository, or the GitHub remote.
+- `--attestations` needs the whole artifact directory of the release, and fails when a file differs from `release.json`. It also fails when it cannot read the `npr.json` of the release commit. When neither the release commit nor the checkout has an `npr.json`, it fails only if `release.json` has no `images`, as in a release that a version before 0.4.0 prepared. Pass `--config` if your configuration has another name.
+- For the images of a stable release, `--attestations` first checks that the version tag in each registry holds the digest in `release.json`. A private registry needs its login variables. It downloads the index of each image and never builds it again, so any computer can check a release.
 - It exits with 1 when nuget.org does not serve a package in time.
 
 ## Release in Two Phases
@@ -88,6 +90,6 @@ A release writes a result like this.
 | `channel` | A channel prerelease or its preflight. |
 | `assets` | With [release assets](configuration.md#release-assets): the `name`, `size`, and `sha256` of each, ending with the inventory. |
 | `floating-tags` | With [floating tags](configuration.md#floating-tags): the tags that point at the release, or that `verify` checked. |
-| `attestations` | With attestations: the `kind`, and `subjects` with each file's `name`. A publish phase adds the `id`, the `url` when reported, and each `sha256`. |
+| `attestations` | With attestations: the `kind`, and `subjects` with the `name` of each file and container image. A publish phase adds the `id`, the `url` when reported, and each `sha256`. |
 
 A package's `outcome` is `skipped` when nothing is published to nuget.org.

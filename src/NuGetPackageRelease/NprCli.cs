@@ -428,9 +428,10 @@ public static class NprCli
 
         var floating = VerifyFloatingTags(root, config, values, version, commit, host);
         var packages = Packer.Read(directory, version);
-        var attested = attest ? VerifyAttestations(root, config, artifacts, packages, error, host) : null;
+        var released = Released(root, config, values, version, commit, attest ? artifacts : null, host);
+        var attested = attest ? VerifyAttestations(root, config, released, artifacts, packages, version, commit, error, host) : null;
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
-        var published = ReleasedDestinations(root, config, values, version, commit, host).Contains(Destination.NuGet);
+        var published = released.Destinations.Contains(Destination.NuGet);
         var downloads = Path.Combine(Path.GetTempPath(), $"npr-{Guid.NewGuid():N}");
         try
         {
@@ -467,8 +468,8 @@ public static class NprCli
         }
     }
 
-    // The packages and the release assets beside them must each have a build provenance attestation of the repository.
-    private static List<string> VerifyAttestations(string root, Configuration config, string artifacts, PackedPackages packages, TextWriter error, NprHost host)
+    // The packages, the release assets beside them, and the container images must each have a build provenance attestation of the repository.
+    private static List<string> VerifyAttestations(string root, Configuration config, Configuration released, string artifacts, PackedPackages packages, ReleaseVersion version, string commit, TextWriter error, NprHost host)
     {
         var repository = Repository(config, root, host.Environment("GITHUB_ACTIONS") == "true", host)
             ?? throw new ReleaseException($"Checking attestations needs a GitHub repository. Set \"github-repository\" in {Configuration.FileName}.");
@@ -476,23 +477,59 @@ public static class NprCli
         // With --repo alone, gh accepts only the first. --repo still requires that the release ran in the repository.
         // The end is a Git reference or commit, so that no other file whose name starts with release.yml@ matches.
         var signer = $@"(?i)^https://github\.com/({Regex.Escape(repository)}/|dblock/nuget-package-release/\.github/workflows/release\.yml@(refs/.*|[0-9a-f]+)$)";
+        var prepared = PreparedRelease.Read(artifacts);
+        if (prepared.Version != version || prepared.Commit != commit)
+        {
+            throw new ReleaseException($"{PreparedRelease.FileName} is of {prepared.Version} at {prepared.Commit}, not of {version} at {commit}. Pass the artifact directory of the release.");
+        }
+
+        prepared.Verify(artifacts);
         var assets = Path.Combine(artifacts, PreparedRelease.AssetsDirectory);
         var files = packages.All.Select(package => package.Path)
             .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets).Order(StringComparer.Ordinal) : [])
             .ToList();
-        foreach (var file in files)
+        // The registry comes first, because an attestation of an image that it doesn't hold says nothing about the published one.
+        IReadOnlyList<ContainerTarget> containers = released.Destinations.Contains(Destination.Container) && !version.IsPrerelease ? released.Containers : [];
+        var images = new ContainerPublisher(host.Environment, host.RegistryHttp).Verify(containers, prepared.Images, version);
+        if (images.Count > 0)
+        {
+            error.WriteLine($"Verified that {string.Join(", ", images.Select(image => $"{image.Name}:{version} is {image.Index.Digest}"))}.");
+        }
+
+        void Check(string file, string name)
         {
             IReadOnlyList<string> command = [.. host.GhAttestationVerify, file, "--repo", repository, "--cert-identity-regex", signer];
             error.WriteLine($"Running {ProcessRunner.Display(command)}.");
             var result = host.Runner.Run(command, root);
             if (!result.Succeeded)
             {
-                throw new ReleaseException($"{Path.GetFileName(file)} has no valid build provenance attestation of {repository}.\n{(result.Error + result.Output).Trim()}");
+                throw new ReleaseException($"{name} has no valid build provenance attestation of {repository}.\n{(result.Error + result.Output).Trim()}");
             }
         }
 
-        error.WriteLine($"Verified the build provenance attestations of {string.Join(", ", files.Select(file => Path.GetFileName(file)))}.");
-        return [.. files.Select(file => Path.GetFileName(file))];
+        foreach (var file in files)
+        {
+            Check(file, Path.GetFileName(file));
+        }
+
+        foreach (var (name, index) in images)
+        {
+            // gh looks an attestation up by the digest of a file, and the digest of an image is that of its index. With the file, gh needs no registry login.
+            var file = Path.Combine(Path.GetTempPath(), $"npr-{Guid.NewGuid():N}.json");
+            try
+            {
+                File.WriteAllBytes(file, index.Bytes);
+                Check(file, name);
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        }
+
+        List<string> names = [.. files.Select(file => Path.GetFileName(file)), .. images.Select(image => image.Name)];
+        error.WriteLine($"Verified the build provenance attestations of {string.Join(", ", names)}.");
+        return names;
     }
 
     // A channel prerelease, built from every push, takes GitHub's notes also when they list no pull request.
@@ -555,25 +592,49 @@ public static class NprCli
         return new PreservedArtifact(github, id, run, attempt);
     }
 
-    // Where the release commit says the release went, or else the current configuration, for one that no longer parses.
-    private static IReadOnlyList<Destination> ReleasedDestinations(string root, Configuration config, Dictionary<string, string> values, ReleaseVersion version, string commit, NprHost host)
+    // The configuration of the release commit, or else the current one, for a commit whose configuration no longer parses.
+    // Attestations need the configuration of the release commit, because the current one may name other images.
+    // Its destinations are those that the release went to. The artifact directory is null without attestations.
+    private static Configuration Released(string root, Configuration config, Dictionary<string, string> values, ReleaseVersion version, string commit, string? attested, NprHost host)
     {
         var git = Git.Open(root, host.Runner);
         git.FetchTagCommits(config.Remote, [$"v{version}"]);
-        var path = git.RepositoryPathOf(root, values.GetValueOrDefault("--config") ?? Configuration.FileName);
+        var name = values.GetValueOrDefault("--config") ?? Configuration.FileName;
+        var path = git.RepositoryPathOf(root, name);
+        var json = git.FileAt(commit, path);
+        var current = File.Exists(Path.Combine(root, name));
+
+        // Without the file in both places, the release and this command use the defaults, unless the file has another name.
+        // Images in release.json then differ from the defaults, which have none. An older npr did not write them.
+        if (attested is not null && json is null && !current && !PreparedRelease.Read(attested).RecordsImages)
+        {
+            throw new ReleaseException($"npr found no {path}, neither in v{version} nor in the checkout, and {PreparedRelease.FileName} does not say which images the release has. Pass the configuration of the release with --config. If it had none, check each file with gh attestation verify.");
+        }
+
         var released = config;
         try
         {
-            released = git.FileAt(commit, path) is { } json ? Configuration.Parse(json, path) : config;
+            if (json is not null)
+            {
+                released = Configuration.Parse(json, path);
+            }
+            else if (attested is not null && current)
+            {
+                throw new ReleaseException("The file is missing.");
+            }
         }
-        catch (ReleaseException)
+        catch (ReleaseException exception)
         {
+            if (attested is not null)
+            {
+                throw new ReleaseException($"npr can't read {path} of v{version}, so it doesn't know what the release attested. {exception.Message} Check each file with gh attestation verify.", exception);
+            }
         }
 
         // A channel names the prerelease it releases, such as 1.2.0-next.14. Its commit is on no branch,
         // unlike the commit of a release whose version only looks like one.
         var channel = released.Channels.FirstOrDefault(channel => version.Prerelease?.StartsWith($"{channel.Key}.", StringComparison.Ordinal) == true).Value;
-        return channel is not null && !git.IsOnBranch(commit) ? channel.Destinations : released.Destinations;
+        return channel is not null && !git.IsOnBranch(commit) ? released with { Destinations = channel.Destinations } : released;
     }
 
     // The release commit records which floating tags the release moves, so a release from before the setting has none to check.
@@ -653,6 +714,10 @@ public static class NprCli
                 {
                     ["name"] = file.Name,
                     ["sha256"] = file.Sha256,
+                }), .. result.AttestedImages.Select(image => new JsonObject
+                {
+                    ["name"] = image.Name,
+                    ["sha256"] = image.Sha256,
                 })]),
             };
             if (attestation.Url is not null)

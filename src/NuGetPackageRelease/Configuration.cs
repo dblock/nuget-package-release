@@ -164,9 +164,9 @@ public sealed partial record Configuration
     public IReadOnlyList<string> Assets { get; init; } = [];
 
     /// <summary>
-    /// The repository-relative path of the SBOM that the project builds, in SPDX 2 or CycloneDX JSON, or null. The release attaches it to the GitHub Release.
+    /// The SBOM that the project builds or npr generates, or null. The release attaches it to the GitHub Release.
     /// </summary>
-    public string? Sbom { get; init; }
+    public SbomSource? Sbom { get; init; }
 
     /// <summary>
     /// Globs of package paths, such as <c>build/*.props</c>, that the content audit allows although Git does not have their bytes.
@@ -324,7 +324,7 @@ public sealed partial record Configuration
                     "package-command" => config with { PackageCommand = Command(value, setting) },
                     "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
                     "assets" => config with { Assets = AssetPatterns(value, setting) },
-                    "sbom" => config with { Sbom = SbomPath(String(value, setting), setting) },
+                    "sbom" => config with { Sbom = SbomSetting(value, setting) },
                     "download" => config with { Download = Downloads(value, setting) },
                     "generated-files" => config with { GeneratedFiles = PackagePatterns(value, setting) },
                     "destinations" => config with { Destinations = Channel.DestinationList(value, setting, "[\"nuget\", \"github\"]", containers: true) },
@@ -432,9 +432,10 @@ public sealed partial record Configuration
             throw new ReleaseException($"{name} sets the channel \"{github}\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].");
         }
 
-        if (Assets.Count == 0 && Sbom is null && (PackageCommand is not null || ArtifactCheckCommand is not null))
+        CheckGeneratedSbom(name);
+        if (Assets.Count == 0 && Sbom?.Path is null && (PackageCommand is not null || ArtifactCheckCommand is not null))
         {
-            throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\" or \"sbom\".");
+            throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\" or an \"sbom\" path.");
         }
 
         if (Assets.Count > 0 && PackageCommand is null && Download.Count == 0)
@@ -458,6 +459,20 @@ public sealed partial record Configuration
         }
 
         return this;
+    }
+
+    /// <summary>
+    /// Checks that a generated SBOM covers everything that the release publishes. Every release publishes packages, so there is always something to describe.
+    /// </summary>
+    /// <param name="name">The name of the configuration for messages.</param>
+    /// <exception cref="ReleaseException">The release also publishes images or assets, of which npr does not know the contents.</exception>
+    internal void CheckGeneratedSbom(string name)
+    {
+        if (Sbom?.Format is not null && (Containers.Count > 0 || Assets.Count > 0))
+        {
+            var (setting, files) = Containers.Count > 0 ? ("containers", "images") : ("assets", "assets");
+            throw new ReleaseException($"{name} sets \"sbom\" to generate an SBOM, which describes only the packages, and also sets \"{setting}\". Set \"sbom\" to the path of an SBOM that covers the {files} too.");
+        }
     }
 
     private static List<ContainerTarget> ContainerEntries(JsonElement value, string setting)
@@ -617,6 +632,39 @@ public sealed partial record Configuration
 
     private static bool IsInside(string path) =>
         !path.Contains('\\', StringComparison.Ordinal) && !path.Contains(':', StringComparison.Ordinal) && !path.Split('/').Any(segment => segment is "" or "." or "..");
+
+    private static SbomSource SbomSetting(JsonElement value, string setting)
+    {
+        if (value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } path)
+        {
+            return SbomSource.FromPath(SbomPath(path, setting));
+        }
+
+        if (value.ValueKind != JsonValueKind.Object || !value.EnumerateObject().Any())
+        {
+            throw new ReleaseException($"{setting} must be a path, such as \"artifacts/widget.spdx.json\", or {{ \"generate\": \"cyclonedx\" }}.");
+        }
+
+        SbomSource? source = null;
+        foreach (var property in value.EnumerateObject())
+        {
+            if (property.Name != "generate")
+            {
+                throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\".");
+            }
+
+            if (source is not null)
+            {
+                throw new ReleaseException($"{setting} sets \"generate\" more than once.");
+            }
+
+            source = property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "cyclonedx"
+                ? SbomSource.Generate(SbomFormat.CycloneDx)
+                : throw new ReleaseException($"{setting} must set \"generate\" to \"cyclonedx\", the only format that npr generates.");
+        }
+
+        return source!;
+    }
 
     private static string SbomPath(string path, string setting) => IsInside(path) && !path.Split('/').Contains(".git")
         ? path

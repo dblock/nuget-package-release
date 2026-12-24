@@ -114,7 +114,7 @@ Leave out `--signer-workflow` if your own workflow runs the composite action, be
 
 ## Attest an SBOM
 
-Set `attestations: sbom` to sign the [SBOM](configuration.md#sbom) of the release for the same files and images, so that anyone can check which SBOM belongs to a file. This needs 0.4.0, which is not released yet. Set `sbom` in `npr.json` first. Without it, the release stops before it changes anything. The permissions are the same as for build provenance. `sbom` alone signs no provenance, so name both to get both, as in `attestations: build-provenance sbom`.
+Set `attestations: sbom` to sign the [SBOM](configuration.md#sbom) of the release for the same files and images, so that anyone can check which SBOM belongs to a file. This needs 0.4.0, which is not released yet. Set `sbom` in `npr.json` first, for example to `{ "generate": "cyclonedx" }`. Without it, the release stops before it changes anything. The permissions are the same as for build provenance. `sbom` alone signs no provenance, so name both to get both, as in `attestations: build-provenance sbom`.
 
 If either attestation fails, nothing is published. The action signs the copy of the SBOM that the release attaches, not a later build. GitHub accepts at most 1024 files and images in an attestation.
 

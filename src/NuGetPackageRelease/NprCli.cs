@@ -560,7 +560,7 @@ public static class NprCli
             throw new ReleaseException($"{Configuration.FileName} of v{version} has no \"sbom\", so the release has no SBOM attestations to check.");
         }
 
-        var name = Path.GetFileName(released.Sbom);
+        var name = released.Sbom.FileName;
         var path = Path.Combine(assets, name);
         return File.Exists(path)
             ? Sbom.PredicateType(path)

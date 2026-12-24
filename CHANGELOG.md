@@ -5,6 +5,7 @@
 - [#67](https://github.com/dblock/nuget-package-release/pull/67): `npr verify --attestations build-provenance` accepts attestations signed by the reusable workflow. It accepted only those signed by a workflow in your own repository - [@dblock](https://github.com/dblock).
 - [#68](https://github.com/dblock/nuget-package-release/pull/68): `attestations: build-provenance` also attests every container image, by its digest in the registry, before anything is published or pushed. `npr verify --attestations build-provenance` checks that the registry has the image of the release, and its attestation - [@dblock](https://github.com/dblock).
 - [#69](https://github.com/dblock/nuget-package-release/pull/69): Add `sbom`, the path of an SPDX or CycloneDX file that the project builds and the release attaches to the GitHub Release. `attestations: sbom` signs it for every published file and container image, and `npr verify --attestations sbom` checks that. Hooks get `SourceDateEpoch` - [@dblock](https://github.com/dblock).
+- [#71](https://github.com/dblock/nuget-package-release/pull/71): Add `"sbom": { "generate": "cyclonedx" }`, which publishes a CycloneDX SBOM of the released packages and their dependencies. The project installs nothing - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

@@ -571,7 +571,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         next = null;
         CheckReleaseNotes();
         CheckContainers();
-        CheckAttestations();
+        CheckSbom();
         if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && ReleasesContainers && options.Host is null)
         {
             throw new ReleaseException(ContainersNeedGitHub);
@@ -688,7 +688,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
             if (Config.Assets.Count > 0 || Config.Sbom is not null)
             {
-                assets = BuildAssets(root, Path.Combine(artifacts, "assets"), commit!);
+                assets = BuildAssets(root, artifacts, commit!);
             }
 
             // Before the tag, so that an unreadable image or a taken version stops the release while nothing is published.
@@ -923,7 +923,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         ArgumentNullException.ThrowIfNull(options);
         CheckReleaseNotes();
         CheckContainers();
-        CheckAttestations();
+        CheckSbom();
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var remote = Config.Remote;
@@ -1081,11 +1081,13 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
     }
 
-    private void CheckAttestations()
+    private void CheckSbom()
     {
+        // A configuration that code builds is refused here too, before anything runs.
+        Config.CheckGeneratedSbom("The configuration");
         if (options.Attestations.Contains(AttestationKind.Sbom) && Config.Sbom is null)
         {
-            throw new ReleaseException($"SBOM attestations need \"sbom\" in {Configuration.FileName}, the path of the SBOM that the release builds.");
+            throw new ReleaseException($"SBOM attestations need \"sbom\" in {Configuration.FileName}, which names the SBOM of the release or asks npr to generate one.");
         }
     }
 
@@ -1118,20 +1120,26 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
     }
 
-    private ReleaseAssets BuildAssets(string root, string directory, string commit)
+    private ReleaseAssets BuildAssets(string root, string artifacts, string commit)
     {
         var variables = new Dictionary<string, string?>(Variables())
         {
             ["NPR_RELEASE_COMMIT"] = commit,
         };
+        var directory = Path.Combine(artifacts, "assets");
         var status = git.Status();
+        if (Config.Sbom?.Format is not null)
+        {
+            return GenerateSbom(root, artifacts, directory, commit, status);
+        }
+
         if (Config.PackageCommand is { } command)
         {
             RunCommand("package-command", command, root, variables, status, commit, directory: null);
         }
 
         // The inventory is named after the first package, since a release has one version but may have many packages.
-        var retained = ReleaseAssets.Retain(root, Config.Assets, Config.Sbom, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
+        var retained = ReleaseAssets.Retain(root, Config.Assets, Config.Sbom?.Path is { } sbom ? Sbom.Find(root, sbom) : null, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
         variables["NPR_ASSET_DIRECTORY"] = directory;
         variables.Remove("SOURCE_DATE_EPOCH");
         if (Config.ArtifactCheckCommand is { } check)
@@ -1142,6 +1150,38 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         retained.Verify();
         options.Progress($"Built and checked the release assets {string.Join(", ", retained.Files.Select(file => file.Name))}.");
         return retained;
+    }
+
+    // The SBOM is the only release asset, because npr does not know what other assets contain.
+    private ReleaseAssets GenerateSbom(string root, string artifacts, string directory, string commit, IReadOnlyList<string> status)
+    {
+        var time = DateTimeOffset.FromUnixTimeSeconds(long.Parse(sourceDateEpoch!, System.Globalization.CultureInfo.InvariantCulture));
+        var bytes = new SbomGenerator(Builder()).Generate(root, packages!.Packages, artifacts, time);
+        if (bytes.Length > Sbom.MaximumSize)
+        {
+            throw new ReleaseException("The generated SBOM is larger than 16 MiB, the most that GitHub attests, so nothing is published.");
+        }
+
+        var after = git.Status();
+        if (!after.SequenceEqual(status))
+        {
+            throw new ReleaseException($"Generating the SBOM changed files in the repository, so nothing is published:\n{string.Join("\n", after)}");
+        }
+
+        var temporary = Directory.CreateTempSubdirectory("npr-sbom-").FullName;
+        try
+        {
+            var file = Path.Combine(temporary, Config.Sbom!.FileName);
+            File.WriteAllBytes(file, bytes);
+            var retained = ReleaseAssets.Retain(root, [], file, directory, packages.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
+            retained.Verify();
+            options.Progress($"Generated the SBOM {Config.Sbom.FileName} of {string.Join(", ", packages.Packages.Select(package => package.Id))} with {SbomGenerator.Tool} {SbomGenerator.ToolVersion}.");
+            return retained;
+        }
+        finally
+        {
+            Directory.Delete(temporary, recursive: true);
+        }
     }
 
     // Commands get the release identity in placeholders and variables, and must not change the repository.

@@ -14,7 +14,7 @@ public sealed class SbomAttestationTests : IDisposable
     private const string CycloneDx = """{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:1"}""";
     private const string Path = "out/widget.spdx.json";
     private const string Name = "widget.spdx.json";
-    private const string NoKey = "SBOM attestations need \"sbom\" in npr.json, the path of the SBOM that the release builds.";
+    private const string NoKey = "SBOM attestations need \"sbom\" in npr.json, which names the SBOM of the release or asks npr to generate one.";
 
     // Git aliases run in a shell on every platform. This one writes the version and the time of the build into the SBOM.
     private static readonly string[] Build = ["git", "-c", "alias.sbom=!f() { mkdir -p out; printf '{\"spdxVersion\":\"SPDX-2.3\",\"SPDXID\":\"SPDXRef-DOCUMENT\",\"name\":\"%s\",\"created\":\"%s\"}' \"$(sed -n 's/.*<Version>\\(.*\\)<.*/\\1/p' Directory.Build.props)\" \"$SOURCE_DATE_EPOCH\" > out/widget.spdx.json; }; f", "sbom"];

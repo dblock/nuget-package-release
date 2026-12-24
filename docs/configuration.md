@@ -37,7 +37,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `runner` | none | A command that runs npr with your own [hooks](hooks.md). |
 | `success-command`, `failure-command` | none | [Callbacks](#callbacks). |
 | `assets`, `package-command`, `artifact-check-command` | none | [Release assets](#release-assets). |
-| `sbom` | none | The path of the [SBOM](#sbom) that your project builds. |
+| `sbom` | none | The [SBOM](#sbom) that npr generates, or the path of the one that your project builds. |
 | `containers` | none | [Container images](#container-images). |
 | `download` | none | [Files to download](#download-files-built-elsewhere) before packing. |
 | `generated-files` | none | Package paths that need not come from Git. See [Content Audit](#content-audit). |
@@ -296,7 +296,27 @@ The three settings go together and need `github` in `destinations`. With [`downl
 
 ### SBOM
 
-An SBOM, a software bill of materials, lists what is in the packages, images, and other files of a release. npr does not generate one. Build it with `package-command` or a [hook](hooks.md), or [download](#download-files-built-elsewhere) it, and name the file. This needs 0.4.0, which is not released yet:
+An SBOM, a software bill of materials, lists what is in the packages, images, and other files of a release. For packages, one setting is enough. This needs 0.4.0, which is not released yet:
+
+```json
+{
+  "sbom": { "generate": "cyclonedx" }
+}
+```
+
+npr then lists the packages and their dependencies with [CycloneDX for .NET](https://github.com/CycloneDX/cyclonedx-dotnet), and attaches `sbom.cdx.json` to the GitHub Release. You install nothing, and your checkout does not change.
+
+- The versions are those that NuGet restored when the packages were built. Someone who installs a package can get other versions within its ranges. Commit [`packages.lock.json`](https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files#locking-dependencies), so that a rerun restores the same versions.
+- Indirect dependencies and projects that a package references are listed. Packages that only tests or other unreleased projects use are not. A project that the release does not publish has no package URL.
+- A package that only the build uses, such as an analyzer, is not listed when its reference has `PrivateAssets="all"`. Without that, a released library depends on it, so it is listed. A tool has no such dependencies, so an analyzer of a tool is not listed. A package with assemblies is always listed, and so is an analyzer that depends on one.
+- A self-contained tool is listed with the .NET runtime of each platform that it ships. npr reads that from the `.runtimeconfig.json` and `.deps.json` files in the package. A tool with `PublishAot` or `PublishSingleFile` has no such files, so it stops the release and needs a path instead. The small program that starts a tool, from `Microsoft.NETCore.App.Host`, is not listed.
+- Several packages share one SBOM. The first by package ID is its main component, and the others are components with their dependencies.
+- The same commit and restore give the same file in any directory. The time is that of the commit the release started from. User names, passwords, and tokens in URLs are left out.
+- Every package needs one project in the checkout with its package ID, which `pack` restores there. A package that is packed from a `.nuspec` file or elsewhere needs a path instead.
+- It describes only packages, so it is an error with `assets` or `containers`.
+- npr installs CycloneDX 6.3.2 in a temporary directory, from the NuGet sources of the repository. It needs nuget.org or another source that has this version. CycloneDX itself reads only the packages that NuGet restored, and contacts no source. When the installation or the tool fails, the release stops before anything is published, also in a dry run.
+
+To publish an SBOM that your project builds, set its path instead. Build it with `package-command` or a [hook](hooks.md), or [download](#download-files-built-elsewhere) it:
 
 ```json
 {
@@ -306,12 +326,12 @@ An SBOM, a software bill of materials, lists what is in the packages, images, an
 ```
 
 - The file is SPDX 2 JSON, or CycloneDX JSON with a `serialNumber`, of at most 16 MiB. A missing, larger, or invalid file stops the release before anything is published, also in a dry run.
-- The path is relative to the root, with no wildcards. It needs `github` in `destinations`, but not `assets` or `artifact-check-command`. The rules for [asset names](#release-assets) apply.
+- The path is relative to the root, with no wildcards. It does not need `assets` or `artifact-check-command`. The rules for [asset names](#release-assets) apply.
 - npr attaches the file to the GitHub Release once, also when a glob of `assets` selects it, and lists it in the inventory of the assets. Without `assets`, there is no inventory. An image glob of `containers` never selects it.
-- An SBOM with other contents is never replaced on GitHub, so build the same file in a rerun. Use a fixed serial number or namespace, and `SOURCE_DATE_EPOCH` for the time. `package-command` gets it, and a hook reads it from `context.SourceDateEpoch`.
+- Build the same file in a rerun, too. Use a fixed serial number or namespace, and `SOURCE_DATE_EPOCH` for the time. `package-command` gets it, and a hook reads it from `context.SourceDateEpoch`.
 - If a container image has a base with operating system packages, list those in the SBOM too. npr cannot tell that they are missing.
 
-To sign the SBOM for every published file and image, set [`attestations: sbom`](github-actions.md#attest-an-sbom).
+An SBOM with other contents is never replaced on GitHub, so a rerun that makes another one stops there. Both forms need `github` in `destinations`. To sign the SBOM for every published file and image, set [`attestations: sbom`](github-actions.md#attest-an-sbom).
 
 ## Container Images
 

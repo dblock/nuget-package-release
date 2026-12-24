@@ -15,12 +15,13 @@ internal sealed class ReleaseFixture : IDisposable
     public ReleaseFixture(string? changelog = Changelog)
     {
         Git = new GitFixture();
-        Runner = new ProcessRunner(new Dictionary<string, string?>(Git.Runner.Environment)
+        RunnerEnvironment = new Dictionary<string, string?>(Git.Runner.Environment)
         {
             ["NUGET_PACKAGES"] = System.IO.Path.Combine(Git.Temporary, "nuget"),
             ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
             ["DOTNET_NOLOGO"] = "1",
-        });
+        };
+        Runner = new ProcessRunner(RunnerEnvironment);
         Write(".gitignore", "bin/\nobj/\n");
         Write("nuget.config", "<configuration>\n  <packageSources>\n    <clear />\n  </packageSources>\n</configuration>\n");
         Write("Directory.Build.props", $"<Project>\n  <PropertyGroup>\n    <Version>1.2.3</Version>\n    <TargetFramework>{Framework.Value}</TargetFramework>\n    <Authors>Example</Authors>\n    <Description>An example.</Description>\n  </PropertyGroup>\n</Project>\n");
@@ -50,6 +51,16 @@ internal sealed class ReleaseFixture : IDisposable
     public GitFixture Git { get; }
 
     public ProcessRunner Runner { get; }
+
+    /// <summary>
+    /// The environment variables of the commands that a release runs.
+    /// </summary>
+    public Dictionary<string, string?> RunnerEnvironment { get; }
+
+    /// <summary>
+    /// The NuGet sources of the dependencies of the packages.
+    /// </summary>
+    public IReadOnlyList<string> ConsumerSources { get; set; } = [];
 
     public SimulatedRegistry Feed { get; } = new();
 
@@ -117,7 +128,7 @@ internal sealed class ReleaseFixture : IDisposable
                 return "api-key";
             },
             Host = GitHub.Client(gitHubClient),
-            ConsumerSources = [],
+            ConsumerSources = ConsumerSources,
             Clock = new FixedClock(Now),
             Sleep = Sleeps.Add,
             Progress = Progress.Add,
@@ -140,7 +151,7 @@ internal sealed class ReleaseFixture : IDisposable
         GitHubUploads = SimulatedReleaseHost.Uploads,
         GhAuthToken = ["git", "no-such-command"],
         GhAttestationVerify = GhAttestationVerify,
-        ConsumerSources = [],
+        ConsumerSources = ConsumerSources,
         Clock = new FixedClock(Now),
         Sleep = Sleeps.Add,
     };

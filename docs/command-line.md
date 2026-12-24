@@ -41,7 +41,7 @@ It runs no hooks and never starts the `runner`. It checks:
 
 For a channel, the push and ruleset checks cover only the tag.
 
-With `--attestations sbom`, it also checks that `npr.json` names an [SBOM](configuration.md#sbom).
+With `--attestations sbom`, it also checks that `npr.json` sets [`sbom`](configuration.md#sbom).
 
 `npr release --phase preflight` is the same check as the first step of a release: a problem runs the [failure callbacks](configuration.md#callbacks). The reusable workflow and the `release-preflight` action command use it.
 

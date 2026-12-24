@@ -1,6 +1,6 @@
 # Testing a Release
 
-The `NuGetPackageRelease.Testing` package runs a whole release in a test, with a local Git remote and simulated nuget.org and GitHub. It never contacts a real service. Reference it from a test project and copy the files the release needs into a `ReleaseTestProject`. These names need 0.3.0; see [Upgrading](../UPGRADING.md).
+The `NuGetPackageRelease.Testing` package runs a whole release in a test, with a local Git remote and simulated nuget.org and GitHub. It never contacts a real service, except that a [generated SBOM](configuration.md#sbom) installs CycloneDX from your NuGet sources. Reference it from a test project and copy the files the release needs into a `ReleaseTestProject`. These names need 0.3.0; see [Upgrading](../UPGRADING.md).
 
 ```csharp
 using NuGetPackageRelease;

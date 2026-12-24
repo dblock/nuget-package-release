@@ -42,14 +42,14 @@ internal sealed partial record ReleaseAssets(string Directory, string? Inventory
     /// </summary>
     /// <param name="root">The repository root.</param>
     /// <param name="patterns">Repository-relative globs, each of which must match at least one regular file.</param>
-    /// <param name="sbom">The repository-relative path of the SBOM, or null without one. A glob may select it too.</param>
+    /// <param name="sbom">The full path of the SBOM, or null without one. A glob may select it too.</param>
     /// <param name="directory">A new or empty directory outside the repository.</param>
     /// <param name="name">The product name of the inventory.</param>
     /// <param name="version">The release version.</param>
     /// <param name="commit">The release commit.</param>
     /// <param name="reserved">File names that no asset may have, such as the packages.</param>
     /// <returns>The retained assets.</returns>
-    /// <exception cref="ReleaseException">A glob matches nothing or a symbolic link, or two assets or an asset and a reserved file have the same name, or the SBOM is missing, too large, or not valid.</exception>
+    /// <exception cref="ReleaseException">A glob matches nothing or a symbolic link, or two assets or an asset and a reserved file have the same name, or the SBOM is not valid.</exception>
     public static ReleaseAssets Retain(string root, IReadOnlyList<string> patterns, string? sbom, string directory, string name, ReleaseVersion version, string commit, IEnumerable<string> reserved)
     {
         ArgumentNullException.ThrowIfNull(patterns);
@@ -60,7 +60,7 @@ internal sealed partial record ReleaseAssets(string Directory, string? Inventory
         var sources = Select(root, patterns);
         if (sbom is not null)
         {
-            sources.Add(NuGetPackageRelease.Sbom.Find(root, sbom));
+            sources.Add(sbom);
         }
 
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

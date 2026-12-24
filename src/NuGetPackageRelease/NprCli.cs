@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -498,9 +499,11 @@ public static class NprCli
         var files = packages.All.Select(package => package.Path)
             .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets).Order(StringComparer.Ordinal) : [])
             .ToList();
+        var sbom = attestations.Contains(AttestationKind.Sbom) ? SbomOfTheRelease(released, assets, version) : null;
+        // gh fetches 30 attestations by default and at most 1000, and the SBOM of the release can be any of them.
         var checks = attestations.Select(kind => kind == AttestationKind.Sbom
-            ? (Label: "SBOM", Arguments: (IReadOnlyList<string>)["--predicate-type", SbomPredicateType(released, assets, version)])
-            : (Label: "build provenance", Arguments: [])).ToList();
+            ? (Label: "SBOM", Arguments: (IReadOnlyList<string>)["--predicate-type", Sbom.PredicateType(sbom!), "--limit", "1000", "--format", "json"], Predicate: sbom)
+            : (Label: "build provenance", Arguments: [], Predicate: null)).ToList();
         // The registry comes first, because an attestation of an image that it doesn't hold says nothing about the published one.
         IReadOnlyList<ContainerTarget> containers = released.Destinations.Contains(Destination.Container) && !version.IsPrerelease ? released.Containers : [];
         var images = new ContainerPublisher(host.Environment, host.RegistryHttp).Verify(containers, prepared.Images, version);
@@ -509,16 +512,25 @@ public static class NprCli
             error.WriteLine($"Verified that {string.Join(", ", images.Select(image => $"{image.Name}:{version} is {image.Index.Digest}"))}.");
         }
 
+        // Either variable makes gh color its JSON in a pipe, also with NO_COLOR.
+        var plain = new Dictionary<string, string?> { ["CLICOLOR_FORCE"] = null, ["GH_FORCE_TTY"] = null };
+
         void Check(string file, string name)
         {
-            foreach (var (label, arguments) in checks)
+            foreach (var (label, arguments, predicate) in checks)
             {
                 IReadOnlyList<string> command = [.. host.GhAttestationVerify, file, "--repo", repository, "--cert-identity-regex", signer, .. arguments];
                 error.WriteLine($"Running {ProcessRunner.Display(command)}.");
-                var result = host.Runner.Run(command, root);
+                var result = host.Runner.Run(command, root, plain, progress: null, Encoding.UTF8);
                 if (!result.Succeeded)
                 {
                     throw new ReleaseException($"{name} has no valid {label} attestation of {repository}.\n{(result.Error + result.Output).Trim()}");
+                }
+
+                // gh checks who signed, and not what the signed SBOM says.
+                if (predicate is not null && !Sbom.IsAttested(predicate, result.Output, name))
+                {
+                    throw new ReleaseException($"No SBOM signed for {name} matches {Path.GetFileName(predicate)}, the SBOM of this release.");
                 }
             }
         }
@@ -544,7 +556,7 @@ public static class NprCli
         }
 
         List<string> names = [.. files.Select(file => Path.GetFileName(file)), .. images.Select(image => image.Name)];
-        foreach (var (label, _) in checks)
+        foreach (var (label, _, _) in checks)
         {
             error.WriteLine($"Verified the {label} attestations of {string.Join(", ", names)}.");
         }
@@ -552,8 +564,8 @@ public static class NprCli
         return names;
     }
 
-    // The format of the SBOM of the release decides the type of its attestations. Without it, gh would look for build provenance.
-    private static string SbomPredicateType(Configuration released, string assets, ReleaseVersion version)
+    // Its format decides the type of the attestations, and its contents are what they must hold.
+    private static string SbomOfTheRelease(Configuration released, string assets, ReleaseVersion version)
     {
         if (released.Sbom is null)
         {
@@ -563,7 +575,7 @@ public static class NprCli
         var name = released.Sbom.FileName;
         var path = Path.Combine(assets, name);
         return File.Exists(path)
-            ? Sbom.PredicateType(path)
+            ? path
             : throw new ReleaseException($"The artifact directory has no {PreparedRelease.AssetsDirectory}/{name}, the SBOM of the release.");
     }
 

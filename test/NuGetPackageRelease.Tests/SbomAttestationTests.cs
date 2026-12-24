@@ -300,14 +300,14 @@ public sealed class SbomAttestationTests : IDisposable
     public void VerifiesTheSbomAttestationOfEveryFile(string sbom, string type)
     {
         Release(sbom);
-        fixture.GhAttestationVerify = Recorder();
+        fixture.Attest(Log, sbom);
 
         var (code, output, error) = Verify("sbom");
 
         Assert.True(code == 0, error);
         var lines = File.ReadAllLines(Log);
         Assert.Equal(3, lines.Length);
-        Assert.All(lines, line => Assert.EndsWith($"--predicate-type {type}", line.Trim(), StringComparison.Ordinal));
+        Assert.All(lines, line => Assert.EndsWith($"--predicate-type {type} --limit 1000 --format json", line.Trim(), StringComparison.Ordinal));
         Assert.All(lines, line => Assert.Contains("--repo example/widget --cert-identity-regex (?i)^https://github", line, StringComparison.Ordinal));
         Assert.Contains("Verified the SBOM attestations of Example.Widget.1.2.3.nupkg, Example.Widget.1.2.3.snupkg, widget.spdx.json.", error, StringComparison.Ordinal);
         Assert.Equal(["sbom"], Kinds(output));
@@ -319,7 +319,7 @@ public sealed class SbomAttestationTests : IDisposable
     public void VerifiesExactlyTheKindsThatAreNamed(string kinds, int commands, int predicates)
     {
         Release(Spdx);
-        fixture.GhAttestationVerify = Recorder();
+        fixture.Attest(Log, Spdx);
 
         var (code, output, error) = Verify(kinds);
 
@@ -327,6 +327,58 @@ public sealed class SbomAttestationTests : IDisposable
         var lines = File.ReadAllLines(Log);
         Assert.Equal((commands, predicates), (lines.Length, lines.Count(line => line.Contains("--predicate-type", StringComparison.Ordinal))));
         Assert.Equal(predicates == 0 ? ["build-provenance"] : ["build-provenance", "sbom"], Kinds(output));
+    }
+
+    [Theory]
+    [InlineData("CLICOLOR_FORCE")]
+    [InlineData("GH_FORCE_TTY")]
+    public void ReadsTheAttestationsWhenTheEnvironmentForcesColor(string variable)
+    {
+        Release(Spdx);
+        var file = System.IO.Path.Combine(fixture.Git.Temporary, "gh.json");
+        File.WriteAllText(file, ReleaseFixture.Attestations(Spdx));
+
+        // Like gh, this colors the JSON when either variable has a value.
+        fixture.GhAttestationVerify = ["git", "-c", $"alias.attest=!f() {{ test -z \"$CLICOLOR_FORCE$GH_FORCE_TTY\" || printf '\\033[1;37m'; cat '{file.Replace('\\', '/')}'; }}; f", "attest"];
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var runner = new ProcessRunner(new Dictionary<string, string?>(fixture.Git.Runner.Environment) { [variable] = "1" });
+
+        var code = NprCli.Run(["verify", "--release-version", "1.2.3", "--artifact-directory", ArtifactDirectory, "--attestations", "sbom"], output, error, fixture.Host() with { Runner = runner });
+
+        Assert.True(code == 0, error.ToString());
+    }
+
+    // A release that failed and ran again leaves another SBOM for the same package. Signing and gh rewrite the JSON.
+    [Fact]
+    public void AcceptsTheSbomOfTheReleaseAmongOthers()
+    {
+        Release("""{ "spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT", "name": "Größe", "score": 10.0 }""");
+        fixture.Attest(Log, Spdx, """{"SPDXID":"SPDXRef-DOCUMENT","name":"Größe","score":10,"spdxVersion":"SPDX-2.3"}""");
+
+        var (code, _, error) = Verify("sbom");
+
+        Assert.True(code == 0, error);
+    }
+
+    [Theory]
+    [InlineData("""[{"verificationResult":{"statement":{"predicate":{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-OTHER"}}}}]""", "No SBOM signed for Example.Widget.1.2.3.nupkg matches widget.spdx.json, the SBOM of this release.")]
+    [InlineData("[]", "No SBOM signed for Example.Widget.1.2.3.nupkg matches widget.spdx.json, the SBOM of this release.")]
+    [InlineData("Loaded 1 attestation", "gh did not return the attestations of Example.Widget.1.2.3.nupkg as JSON. ")]
+    public void FailsWhenNoSignedSbomIsThatOfTheRelease(string attested, string message)
+    {
+        Release(Spdx);
+        fixture.AttestWithOutput(Log, attested);
+
+        var (code, output, error) = Verify("build-provenance,sbom");
+
+        Assert.Equal(1, code);
+        Assert.Empty(output);
+        Assert.Contains(message, error, StringComparison.Ordinal);
+
+        // The provenance does not depend on it.
+        (code, _, error) = Verify("build-provenance");
+        Assert.True(code == 0, error);
     }
 
     [Fact]
@@ -350,7 +402,7 @@ public sealed class SbomAttestationTests : IDisposable
         fixture.Commit("npr.json", """{ "validation": [], "github-repository": "example/widget" }""");
         Assert.Equal(0, fixture.Cli("release", "--artifact-directory", ArtifactDirectory).Code);
         Configure();
-        fixture.GhAttestationVerify = Recorder();
+        fixture.Attest(Log);
 
         var (code, _, error) = Verify("sbom");
         Assert.Equal(1, code);
@@ -366,7 +418,7 @@ public sealed class SbomAttestationTests : IDisposable
     {
         Release(Spdx);
         File.Delete(Retained);
-        fixture.GhAttestationVerify = Recorder();
+        fixture.Attest(Log);
 
         var (code, _, error) = Verify("sbom");
 
@@ -387,7 +439,7 @@ public sealed class SbomAttestationTests : IDisposable
             var files = manifest["files"]!.AsArray();
             files.Remove(files.Single(file => file!["path"]!.GetValue<string>() == $"assets/{Name}"));
         });
-        fixture.GhAttestationVerify = Recorder();
+        fixture.Attest(Log);
 
         var (code, _, error) = Verify("sbom");
 
@@ -418,7 +470,7 @@ public sealed class SbomAttestationTests : IDisposable
         fixture.Git.Run("tag", "--force", "v1.2.3");
         fixture.Git.Run("push", "--quiet", "--force", "origin", "v1.2.3");
         fixture.Write("npr.json", current);
-        fixture.GhAttestationVerify = Recorder();
+        fixture.Attest(Log);
 
         var (code, _, error) = Verify("sbom");
 
@@ -496,7 +548,4 @@ public sealed class SbomAttestationTests : IDisposable
         Assert.Empty(fixture.GitHub.Releases);
         Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
     }
-
-    private IReadOnlyList<string> Recorder() =>
-        ["git", "-c", $"alias.attest=!f() {{ echo \"$*\" >> '{Log.Replace('\\', '/')}'; }}; f", "attest"];
 }

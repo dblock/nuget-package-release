@@ -107,9 +107,11 @@ public sealed class ImageAttestationTests : IDisposable
     [Fact]
     public void SignsTheSbomAloneForTheImageAndNeverPushesTheSbom()
     {
+        const string Sbom = """{"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT"}""";
+
         // The image glob "*" matches the SBOM too.
         fixture.Commit("npr.json", Json.Replace("\"validation\": [],", "\"validation\": [], \"sbom\": \"out/widget.spdx.json\",", StringComparison.Ordinal));
-        fixture.Write("out/widget.spdx.json", """{"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT"}""");
+        fixture.Write("out/widget.spdx.json", Sbom);
         ReleaseOptions Phase(ReleaseAttestation? attestation) => Options() with { SbomAttestation = attestation, Attestations = [AttestationKind.Sbom] };
 
         new ReleaseEngine(Phase(null)).Run(ReleaseMode.PreparePhase);
@@ -124,12 +126,22 @@ public sealed class ImageAttestationTests : IDisposable
         Assert.Contains("widget.spdx.json", fixture.GitHub.Releases["v1.2.3"].Assets.Keys);
 
         remote = registry.Contents["1.2.3"];
-        fixture.GhAttestationVerify = Recorder();
+        fixture.GhAttestationVerify = Recorder(ReleaseFixture.Attestations(Sbom));
         var (code, _, error) = Cli("verify", "--release-version", "1.2.3", "--artifact-directory", ArtifactDirectory, "--attestations", "sbom");
         Assert.True(code == 0, error);
         var last = File.ReadAllLines(Log)[^1];
         Assert.StartsWith(registry.Manifests["1.2.3"]["sha256:".Length..], last, StringComparison.Ordinal);
-        Assert.Contains("--predicate-type https://spdx.dev/Document/v2.3", last, StringComparison.Ordinal);
+        Assert.Contains("--predicate-type https://spdx.dev/Document/v2.3 --limit 1000 --format json", last, StringComparison.Ordinal);
+
+        // The SBOM of the files is right, and that of the image is not.
+        var (right, wrong) = (Path.Combine(fixture.Git.Temporary, "right.json"), Path.Combine(fixture.Git.Temporary, "wrong.json"));
+        File.WriteAllText(right, ReleaseFixture.Attestations(Sbom));
+        File.WriteAllText(wrong, ReleaseFixture.Attestations("{}"));
+        fixture.GhAttestationVerify = ["git", "-c", $"alias.attest=!f() {{ case \"$1\" in *npr-release*) cat '{right.Replace('\\', '/')}';; *) cat '{wrong.Replace('\\', '/')}';; esac; }}; f", "attest"];
+        (code, var output, error) = Cli("verify", "--release-version", "1.2.3", "--artifact-directory", ArtifactDirectory, "--attestations", "sbom");
+        Assert.Equal(1, code);
+        Assert.Empty(output);
+        Assert.Contains($"No SBOM signed for {Image} matches widget.spdx.json, the SBOM of this release.", error, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -470,9 +482,9 @@ public sealed class ImageAttestationTests : IDisposable
         return response;
     }
 
-    // Records the digest of the file and the other arguments.
-    private IReadOnlyList<string> Recorder() =>
-        ["git", "-c", $"alias.attest=!f() {{ sum=$( (sha256sum \"$1\" || shasum -a 256 \"$1\") 2>/dev/null | cut -d' ' -f1 | tr -d '\\\\\\\\'); shift; echo \"$sum $*\" >> '{Log.Replace('\\', '/')}'; }}; f", "attest"];
+    // Records the digest of the file and the other arguments, and prints a text.
+    private IReadOnlyList<string> Recorder(string output = "") =>
+        ["git", "-c", $"alias.attest=!f() {{ sum=$( (sha256sum \"$1\" || shasum -a 256 \"$1\") 2>/dev/null | cut -d' ' -f1 | tr -d '\\\\\\\\'); shift; echo \"$sum $*\" >> '{Log.Replace('\\', '/')}'; printf %s '{output}'; }}; f", "attest"];
 
     private sealed class RegistryHandler(HttpMessageHandler services, Func<HttpRequestMessage, HttpResponseMessage> respond) : DelegatingHandler(services)
     {

@@ -118,7 +118,7 @@ Set `attestations: sbom` to sign the [SBOM](configuration.md#sbom) of the releas
 
 If either attestation fails, nothing is published. The action signs the copy of the SBOM that the release attaches, not a later build. GitHub accepts at most 1024 files and images in an attestation.
 
-Check the attestations later with [`npr verify --attestations build-provenance,sbom`](command-line.md#verify), or check one file with `gh`. By default `gh` looks for provenance, so name the type of the SBOM. It is `https://spdx.dev/Document/v2.3` for SPDX 2.3, and `https://cyclonedx.org/bom` for CycloneDX:
+Check the attestations later with [`npr verify --attestations build-provenance,sbom`](command-line.md#verify), which also checks that the signed SBOM is that of the release. Or check one file with `gh`, which does not compare them. By default `gh` looks for provenance, so name the type of the SBOM. It is `https://spdx.dev/Document/v2.3` for SPDX 2.3, and `https://cyclonedx.org/bom` for CycloneDX:
 
 ```sh
 gh attestation verify Example.Widget.1.0.0.nupkg --repo OWNER/REPO --predicate-type https://spdx.dev/Document/v2.3 --signer-workflow dblock/nuget-package-release/.github/workflows/release.yml

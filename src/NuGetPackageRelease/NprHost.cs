@@ -69,7 +69,7 @@ public sealed record NprHost
     public IReadOnlyList<string> GhAuthToken { get; init; } = GitHubClient.GhAuthToken;
 
     /// <summary>
-    /// The command that checks the build provenance attestation of a file, before the file and <c>--repo OWNER/REPO</c>.
+    /// The command that checks the build provenance attestation of a file, before the file, <c>--repo OWNER/REPO</c> and <c>--cert-identity-regex</c> with the workflows that may sign.
     /// </summary>
     public IReadOnlyList<string> GhAttestationVerify { get; init; } = ["gh", "attestation", "verify"];
 

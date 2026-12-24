@@ -56,7 +56,7 @@ dotnet npr verify --release-version 1.2.0 --artifact-directory npr-release
 - It checks that the remote has the tag, and looks for each package on nuget.org. Symbol packages are `not-checked`, since nuget.org does not serve them.
 - Without `nuget` in the `destinations` of the release or channel, each package is `not-checked` and `verification` is `pending`.
 - For a stable release, it checks each [floating tag](configuration.md#floating-tags) in the `npr.json` of the release commit.
-- With `--attestations build-provenance`, it first runs `gh attestation verify` on each package and release asset, and fails on the first without a valid [attestation](github-actions.md#attest-build-provenance). This needs `gh`, signed in. The repository is `github-repository`, the Actions repository, or the GitHub remote.
+- With `--attestations build-provenance`, it first runs `gh attestation verify` on each package and release asset, and fails on the first without a valid [attestation](github-actions.md#attest-build-provenance). It accepts an attestation of a release that ran in your repository, signed by one of your workflows or by the reusable workflow of `nuget-package-release`. This needs `gh`, signed in. The repository is `github-repository`, the Actions repository, or the GitHub remote.
 - It exits with 1 when nuget.org does not serve a package in time.
 
 ## Release in Two Phases

@@ -149,10 +149,10 @@ public sealed class GeneratedSbomTests : IClassFixture<FakeCycloneDx>, IDisposab
         Assert.True(code == 0, error);
         Assert.Equal(signed, fixture.GitHub.Releases["v1.2.3"].Assets[Name].Bytes);
 
-        fixture.GhAttestationVerify = ["git", "-c", $"alias.attest=!f() {{ echo \"$*\" >> '{Log.Replace('\\', '/')}'; }}; f", "attest"];
+        fixture.Attest(Log, File.ReadAllText(Retained));
         (code, _, error) = fixture.Cli("verify", "--release-version", "1.2.3", "--artifact-directory", ArtifactDirectory, "--attestations", "sbom");
         Assert.True(code == 0, error);
-        Assert.All(File.ReadAllLines(Log), line => Assert.EndsWith("--predicate-type https://cyclonedx.org/bom", line.Trim(), StringComparison.Ordinal));
+        Assert.All(File.ReadAllLines(Log), line => Assert.EndsWith("--predicate-type https://cyclonedx.org/bom --limit 1000 --format json", line.Trim(), StringComparison.Ordinal));
     }
 
     [Theory]

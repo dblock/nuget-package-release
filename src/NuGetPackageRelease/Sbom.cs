@@ -66,6 +66,88 @@ internal static partial class Sbom
         throw new ReleaseException($"The SBOM {Path.GetFileName(path)} must be SPDX 2 JSON with an SPDXID, or CycloneDX JSON with a serialNumber and a specVersion.");
     }
 
+    /// <summary>
+    /// Checks whether one of the attestations that gh verified holds the SBOM.
+    /// </summary>
+    /// <remarks>
+    /// One is enough, because a release that failed and ran again can leave another SBOM signed for the same bytes.
+    /// </remarks>
+    /// <param name="path">The SBOM.</param>
+    /// <param name="verified">The output of <c>gh attestation verify --format json</c>.</param>
+    /// <param name="name">The name of the attested file or image, for messages.</param>
+    /// <returns>Whether the SBOM is attested.</returns>
+    /// <exception cref="ReleaseException">The output is not a JSON list, or some text is not valid Unicode.</exception>
+    public static bool IsAttested(string path, string verified, string name)
+    {
+        using var sbom = JsonDocument.Parse(File.ReadAllBytes(path), new JsonDocumentOptions { MaxDepth = 1000 });
+        try
+        {
+            // An attestation holds the SBOM a few levels deep.
+            using var attestations = JsonDocument.Parse(verified, new JsonDocumentOptions { MaxDepth = 1010 });
+            return attestations.RootElement.ValueKind == JsonValueKind.Array
+                ? attestations.RootElement.EnumerateArray().Any(attestation => Predicate(attestation) is { } predicate && Same(predicate, sbom.RootElement))
+                : throw new ReleaseException($"gh returned no list of the attestations of {name}.");
+        }
+        catch (JsonException exception)
+        {
+            throw new ReleaseException($"gh did not return the attestations of {name} as JSON. {exception.Message}", exception);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new ReleaseException($"The SBOM {Path.GetFileName(path)} or the one signed for {name} has text that is not valid Unicode.", exception);
+        }
+    }
+
+    private static JsonElement? Predicate(JsonElement attestation)
+    {
+        var current = attestation;
+        foreach (var key in (string[])["verificationResult", "statement", "predicate"])
+        {
+            if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(key, out var value))
+            {
+                return null;
+            }
+
+            current = value;
+        }
+
+        return current;
+    }
+
+    // Signing goes through JavaScript, which writes 10.0 as 10 and keeps the digits of a double. JsonElement.DeepEquals compares every digit.
+    private static bool Same(JsonElement left, JsonElement right)
+    {
+        if (left.ValueKind != right.ValueKind)
+        {
+            return false;
+        }
+
+        switch (left.ValueKind)
+        {
+            case JsonValueKind.Number:
+                return left.GetDouble() == right.GetDouble();
+            case JsonValueKind.Array:
+                return left.GetArrayLength() == right.GetArrayLength() && left.EnumerateArray().Zip(right.EnumerateArray()).All(pair => Same(pair.First, pair.Second));
+            case JsonValueKind.Object:
+                var (first, second) = (Properties(left), Properties(right));
+                return first.Count == second.Count && first.All(property => second.TryGetValue(property.Key, out var value) && Same(property.Value, value));
+            default:
+                return JsonElement.DeepEquals(left, right);
+        }
+    }
+
+    // As in JavaScript, the last of several properties with one name counts.
+    private static Dictionary<string, JsonElement> Properties(JsonElement element)
+    {
+        var properties = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var property in element.EnumerateObject())
+        {
+            properties[property.Name] = property.Value;
+        }
+
+        return properties;
+    }
+
     private static string? Text(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
 

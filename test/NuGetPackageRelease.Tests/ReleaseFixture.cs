@@ -85,6 +85,27 @@ internal sealed class ReleaseFixture : IDisposable
     public IReadOnlyList<string> GhAttestationVerify { get; set; } = ["git", "no-such-command"];
 
     /// <summary>
+    /// Lets <c>gh attestation verify</c> accept every file, and print an attestation of each predicate when asked for JSON. It writes its arguments to a log.
+    /// </summary>
+    public void Attest(string log, params string[] predicates) => AttestWithOutput(log, Attestations(predicates));
+
+    /// <summary>
+    /// Lets <c>gh attestation verify</c> accept every file, and print a text when asked for JSON.
+    /// </summary>
+    public void AttestWithOutput(string log, string output)
+    {
+        var file = System.IO.Path.Combine(Git.Temporary, "gh-output.json");
+        File.WriteAllText(file, output);
+        GhAttestationVerify = ["git", "-c", $"alias.attest=!f() {{ echo \"$*\" >> '{log.Replace('\\', '/')}'; case \"$*\" in *--format*) cat '{file.Replace('\\', '/')}';; esac; }}; f", "attest"];
+    }
+
+    /// <summary>
+    /// The output of <c>gh attestation verify --format json</c> for attestations with these predicates.
+    /// </summary>
+    public static string Attestations(params string[] predicates) =>
+        $"[{string.Join(",", predicates.Select(predicate => """{"attestation":{},"verificationResult":{"statement":{"predicate":""" + predicate + "}}}"))}]";
+
+    /// <summary>
     /// Requests for a GitHub Actions OpenID Connect token.
     /// </summary>
     public List<string> TokenRequests => Services.TokenRequests;

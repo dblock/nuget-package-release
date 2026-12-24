@@ -84,5 +84,48 @@ public sealed class SbomTests : IDisposable
         Assert.Equal("sbom must not pass through a symbolic link, but \"sbom.json\" does.", Assert.Throws<ReleaseException>(() => Sbom.Find(directory.Path, "sbom.json")).Message);
     }
 
+    [Theory]
+    [InlineData("""{"a": {"x": 1, "y": [true, null, "s"]}, "b": 2}""", """{"b":2,"a":{"y":[true,null,"s"],"x":1}}""", true)]
+    [InlineData("""{"a": 10.0, "b": 0.76762634487247094, "c": 1e2, "d": -0.0}""", """{"a":10,"b":0.767626344872471,"c":100,"d":0}""", true)]
+    [InlineData("""{"a": "<b> \/ é"}""", """{"a":"<b> / é"}""", true)]
+    [InlineData("""{"a": 1, "a": 2}""", """{"a":2}""", true)]
+    [InlineData("""{"a": [1, 2]}""", """{"a":[2,1]}""", false)]
+    [InlineData("""{"a": [1]}""", """{"a":[1,2]}""", false)]
+    [InlineData("""{"a": 1}""", """{"a":1,"b":null}""", false)]
+    [InlineData("""{"a": 1, "b": null}""", """{"a":1,"c":null}""", false)]
+    [InlineData("""{"a": 1}""", """{"a":2}""", false)]
+    [InlineData("""{"a": 1}""", """{"a":"1"}""", false)]
+    [InlineData("""{"a": true}""", """{"a":false}""", false)]
+    [InlineData("""{"a": "x"}""", """{"a":"X"}""", false)]
+    public void ComparesTheValuesOfTheSignedSbom(string sbom, string signed, bool same) =>
+        Assert.Equal(same, IsAttested(sbom, ReleaseFixture.Attestations(signed)));
+
+    [Fact]
+    public void NeedsOneAttestationOfTheSbom()
+    {
+        Assert.True(IsAttested("{}", ReleaseFixture.Attestations("""{"a":1}""", "{}")));
+        Assert.False(IsAttested("{}", "[]"));
+        Assert.False(IsAttested("{}", """[null, {}, {"verificationResult": 1}, {"verificationResult": {"statement": {}}}]"""));
+    }
+
+    [Theory]
+    [InlineData("", "gh did not return the attestations of widget.nupkg as JSON. ")]
+    [InlineData("[", "gh did not return the attestations of widget.nupkg as JSON. ")]
+    [InlineData("{}", "gh returned no list of the attestations of widget.nupkg.")]
+    [InlineData("""[{"verificationResult":{"statement":{"predicate":{"a":"\ud800"}}}}]""", "The SBOM sbom.json or the one signed for widget.nupkg has text that is not valid Unicode.")]
+    public void NamesTheFileWhenTheAttestationsCannotBeRead(string verified, string message) =>
+        Assert.StartsWith(message, Assert.Throws<ReleaseException>(() => IsAttested("""{"a": "b"}""", verified)).Message, StringComparison.Ordinal);
+
+    // The deepest SBOM that a release accepts.
+    [Fact]
+    public void ComparesADeepSbom()
+    {
+        var deep = $"{new string('[', 1000)}{new string(']', 1000)}";
+
+        Assert.True(IsAttested(deep, ReleaseFixture.Attestations(deep)));
+    }
+
     public void Dispose() => directory.Dispose();
+
+    private bool IsAttested(string sbom, string verified) => Sbom.IsAttested(directory.Write("sbom.json", sbom), verified, "widget.nupkg");
 }

@@ -76,7 +76,7 @@ public sealed class AttestationTests : IDisposable
         Assert.Equal(["Example.Widget.1.2.3.nupkg", "Example.Widget.1.2.3.snupkg", "Example.Widget-1.2.3.assets.json", "Widget.cs"], Assert.Single(json.RootElement.GetProperty("attestations").EnumerateArray(), kind => kind.GetProperty("kind").GetString() == "build-provenance").GetProperty("subjects").EnumerateArray().Select(subject => subject.GetProperty("name").GetString()));
         var lines = File.ReadAllLines(Log).Select(line => line.Trim()).ToList();
         Assert.Equal(4, lines.Count);
-        Assert.Equal($"{Path.Combine(ArtifactDirectory, "packages", "Example.Widget.1.2.3.nupkg")} --repo example/widget", lines[0]);
+        Assert.Equal($"{Path.Combine(ArtifactDirectory, "packages", "Example.Widget.1.2.3.nupkg")} --repo example/widget --cert-identity-regex {Signer("example/widget")}", lines[0]);
         Assert.Contains("Verified the build provenance attestations of Example.Widget.1.2.3.nupkg, Example.Widget.1.2.3.snupkg, Example.Widget-1.2.3.assets.json, Widget.cs.", error, StringComparison.Ordinal);
     }
 
@@ -91,7 +91,30 @@ public sealed class AttestationTests : IDisposable
         var (code, _, error) = fixture.Cli("verify", "--release-version", "1.2.3", "--artifact-directory", ArtifactDirectory, "--attestations", "build-provenance");
 
         Assert.True(code == 0, error);
-        Assert.All(File.ReadAllLines(Log), line => Assert.EndsWith("--repo example/actions", line.Trim(), StringComparison.Ordinal));
+        Assert.All(File.ReadAllLines(Log), line => Assert.EndsWith($"--repo example/actions --cert-identity-regex {Signer("example/actions")}", line.Trim(), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AcceptsOnlyTheRepositoryAndTheReusableWorkflowAsSigners()
+    {
+        Assert.Equal(0, fixture.Cli("release", "--artifact-directory", ArtifactDirectory).Code);
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_REPOSITORY"] = "example/widget.net";
+        fixture.GhAttestationVerify = Recorder();
+
+        var (code, _, error) = fixture.Cli("verify", "--release-version", "1.2.3", "--artifact-directory", ArtifactDirectory, "--attestations", "build-provenance");
+
+        Assert.True(code == 0, error);
+        var pattern = File.ReadAllLines(Log)[0].Trim().Split(" --cert-identity-regex ")[1];
+        Assert.Matches(pattern, "https://github.com/Example/widget.net/.github/workflows/publish.yml@refs/heads/main");
+        Assert.Matches(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/release.yml@refs/tags/v0.3.1");
+        Assert.Matches(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/release.yml@0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a");
+        Assert.DoesNotMatch(pattern, "https://github.com/example/widget-net/.github/workflows/publish.yml@refs/heads/main");
+        Assert.DoesNotMatch(pattern, "https://github.com/example/widget.net-fork/.github/workflows/publish.yml@refs/heads/main");
+        Assert.DoesNotMatch(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/test.yml@refs/heads/master");
+        Assert.DoesNotMatch(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/release.yml.other.yml@refs/heads/master");
+        Assert.DoesNotMatch(pattern, "https://github.com/dblock/nuget-package-release/.github/workflows/release.yml@other.yml@refs/heads/master");
+        Assert.DoesNotMatch(pattern, "https://example.com/https://github.com/dblock/nuget-package-release/.github/workflows/release.yml@refs/heads/master");
     }
 
     [Fact]
@@ -192,6 +215,10 @@ public sealed class AttestationTests : IDisposable
     }
 
     public void Dispose() => fixture.Dispose();
+
+    // The workflows of the repository and the reusable workflow may sign.
+    private static string Signer(string repository) =>
+        $@"(?i)^https://github\.com/({repository}/|dblock/nuget-package-release/\.github/workflows/release\.yml@(refs/.*|[0-9a-f]+)$)";
 
     // A Git alias runs a shell command with the arguments appended, so it records them on every platform.
     private IReadOnlyList<string> Recorder() =>

@@ -2,6 +2,7 @@
 
 ## 0.3.1 (Next)
 
+- [#67](https://github.com/dblock/nuget-package-release/pull/67): `npr verify --attestations build-provenance` accepts attestations signed by the reusable workflow. It accepted only those signed by a workflow in your own repository - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

@@ -96,6 +96,16 @@ Set `attestations: build-provenance` to create a GitHub [build provenance attest
 
 Attestations work for public repositories, and for private ones on GitHub Enterprise Cloud. Check them later with [`npr verify --attestations build-provenance`](command-line.md#verify).
 
+Anyone can also check a file downloaded from the GitHub Release. The reusable workflow signs as itself, so name it:
+
+```sh
+gh attestation verify Example.Widget.1.0.0.nupkg --repo OWNER/REPO --signer-workflow dblock/nuget-package-release/.github/workflows/release.yml
+```
+
+This does not work for a `.nupkg` downloaded from nuget.org, because nuget.org adds a signature to every package, which changes its SHA-256.
+
+Leave out `--signer-workflow` if your own workflow runs the composite action, because then that workflow signs. If a shared workflow in another repository runs the action, that one signs. Name it with `--signer-workflow` instead, because `npr verify` does not accept it.
+
 ## Publish Container Images
 
 To publish [container images](configuration.md#container-images) to `ghcr.io`, grant `packages: write` to the job that calls `release.yml`. After the first push, link the package to the repository in the package's settings on GitHub, and set its visibility.

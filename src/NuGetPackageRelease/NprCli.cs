@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace NuGetPackageRelease;
 
@@ -471,13 +472,17 @@ public static class NprCli
     {
         var repository = Repository(config, root, host.Environment("GITHUB_ACTIONS") == "true", host)
             ?? throw new ReleaseException($"Checking attestations needs a GitHub repository. Set \"github-repository\" in {Configuration.FileName}.");
+        // The composite action signs as the workflow of the repository that runs it, and the reusable workflow as itself.
+        // With --repo alone, gh accepts only the first. --repo still requires that the release ran in the repository.
+        // The end is a Git reference or commit, so that no other file whose name starts with release.yml@ matches.
+        var signer = $@"(?i)^https://github\.com/({Regex.Escape(repository)}/|dblock/nuget-package-release/\.github/workflows/release\.yml@(refs/.*|[0-9a-f]+)$)";
         var assets = Path.Combine(artifacts, PreparedRelease.AssetsDirectory);
         var files = packages.All.Select(package => package.Path)
             .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets).Order(StringComparer.Ordinal) : [])
             .ToList();
         foreach (var file in files)
         {
-            IReadOnlyList<string> command = [.. host.GhAttestationVerify, file, "--repo", repository];
+            IReadOnlyList<string> command = [.. host.GhAttestationVerify, file, "--repo", repository, "--cert-identity-regex", signer];
             error.WriteLine($"Running {ProcessRunner.Display(command)}.");
             var result = host.Runner.Run(command, root);
             if (!result.Succeeded)

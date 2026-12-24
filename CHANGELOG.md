@@ -7,6 +7,7 @@
 - [#69](https://github.com/dblock/nuget-package-release/pull/69): Add `sbom`, the path of an SPDX or CycloneDX file that the project builds and the release attaches to the GitHub Release. `attestations: sbom` signs it for every published file and container image, and `npr verify --attestations sbom` checks that. Hooks get `SourceDateEpoch` - [@dblock](https://github.com/dblock).
 - [#71](https://github.com/dblock/nuget-package-release/pull/71): Add `"sbom": { "generate": "cyclonedx" }`, which publishes a CycloneDX SBOM of the released packages and their dependencies. The project installs nothing - [@dblock](https://github.com/dblock).
 - [#72](https://github.com/dblock/nuget-package-release/pull/72): `npr verify --attestations sbom` checks that the SBOM signed for each file and image is that of the release - [@dblock](https://github.com/dblock).
+- [#73](https://github.com/dblock/nuget-package-release/pull/73): `npr verify --attestations` checks a public container image without a login - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

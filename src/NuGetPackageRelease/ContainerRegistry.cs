@@ -33,6 +33,22 @@ internal interface IContainerRegistry
     void PutManifest(string reference, ContainerContent manifest);
 }
 
+/// <summary>
+/// What a login asks for. A registry can refuse an anonymous push although it allows an anonymous pull.
+/// </summary>
+internal enum ContainerAccess
+{
+    /// <summary>
+    /// Only to read, which a public repository allows without a login.
+    /// </summary>
+    Pull,
+
+    /// <summary>
+    /// To read and write.
+    /// </summary>
+    Push,
+}
+
 internal sealed class RegistryCredentials(string username, string token)
 {
     public string Basic => Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{token}"));
@@ -47,7 +63,8 @@ internal sealed class RegistryCredentials(string username, string token)
 /// <param name="origin">The registry, over HTTPS, or over HTTP on a loopback address for tests.</param>
 /// <param name="repository">The repository.</param>
 /// <param name="credentials">The login, or null to ask anonymously.</param>
-internal sealed partial class ContainerRegistry(HttpClient http, Uri origin, string repository, RegistryCredentials? credentials) : IContainerRegistry
+/// <param name="access">What the login asks for.</param>
+internal sealed partial class ContainerRegistry(HttpClient http, Uri origin, string repository, RegistryCredentials? credentials, ContainerAccess access) : IContainerRegistry
 {
     private const int MaximumPages = 100;
 
@@ -286,7 +303,7 @@ internal sealed partial class ContainerRegistry(HttpClient http, Uri origin, str
         }
 
         var query = (parameters.TryGetValue("service", out var name) ? $"service={Uri.EscapeDataString(name)}&" : string.Empty)
-            + $"scope={Uri.EscapeDataString($"repository:{repository}:pull,push")}";
+            + $"scope={Uri.EscapeDataString($"repository:{repository}:{(access == ContainerAccess.Pull ? "pull" : "pull,push")}")}";
         var url = new Uri($"{service.GetLeftPart(UriPartial.Query)}{(service.Query.Length > 0 ? '&' : '?')}{query}");
         using var response = SendOnce(HttpMethod.Get, url, credentials is null ? null : new AuthenticationHeaderValue("Basic", credentials.Basic), null, null);
         Expect(response, HttpStatusCode.OK, "token request");

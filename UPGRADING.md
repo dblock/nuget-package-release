@@ -2,7 +2,7 @@
 
 ## Upgrading to 0.4.0
 
-`npr verify --attestations build-provenance` also checks the [container images](docs/configuration.md#container-images) of a stable release. It now reads the registry, so set the login variables of a private one. It fails for a release that an older version published with images, because those images have no attestation. Check the files of such a release with [`gh attestation verify`](docs/github-actions.md#attest-build-provenance).
+`npr verify --attestations build-provenance` also checks the [container images](docs/configuration.md#container-images) of a stable release. It now reads the registry, so set the login variables of a private one. A public image needs no login. The command fails for a release that an older version published with images, because those images have no attestation. Check the files of such a release with [`gh attestation verify`](docs/github-actions.md#attest-build-provenance).
 
 If you use a custom [`runner`](docs/hooks.md), update its `NuGetPackageRelease` package to 0.4.0 too. The images are attested only then. With an older package, the release still succeeds and attests its files, but not its images. Update the action together with the runner, because an older action with a newer runner reports an image as attested without signing it.
 

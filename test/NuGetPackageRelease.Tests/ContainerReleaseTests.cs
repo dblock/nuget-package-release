@@ -28,7 +28,7 @@ public sealed class ContainerReleaseTests : IDisposable
 
     private static Configuration Config => Configuration.Parse(Json);
 
-    private ReleaseOptions Options(Configuration? config = null) => fixture.Options(config ?? Config) with { Containers = new ContainerPublisher(_ => registry) };
+    private ReleaseOptions Options(Configuration? config = null) => fixture.Options(config ?? Config) with { Containers = new ContainerPublisher((_, _) => registry) };
 
     private ReleaseResult Run(ReleaseMode mode = ReleaseMode.Release, Configuration? config = null) => new ReleaseEngine(Options(config)).Run(mode);
 

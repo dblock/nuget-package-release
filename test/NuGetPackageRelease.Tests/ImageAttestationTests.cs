@@ -390,7 +390,7 @@ public sealed class ImageAttestationTests : IDisposable
     private ReleaseOptions Options(ReleaseAttestation? attestation = null, string config = "npr.json") => fixture.Options(Configuration.Parse(File.ReadAllText(Path.Combine(fixture.Git.Path, config)))) with
     {
         ArtifactDirectory = ArtifactDirectory,
-        Containers = new ContainerPublisher(_ => registry),
+        Containers = new ContainerPublisher((_, _) => registry),
         Attestation = attestation,
         Attestations = attestation is null ? [] : [AttestationKind.BuildProvenance],
     };

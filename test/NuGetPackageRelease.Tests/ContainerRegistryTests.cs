@@ -79,7 +79,7 @@ public sealed class ContainerRegistryTests : IDisposable
 
     private static string Basic => $"Basic {Convert.ToBase64String("user:secret"u8)}";
 
-    private ContainerRegistry Client(RegistryCredentials? credentials) => new(http, origin, "owner/widget", credentials);
+    private ContainerRegistry Client(RegistryCredentials? credentials, ContainerAccess access = ContainerAccess.Push) => new(http, origin, "owner/widget", credentials, access);
 
     private void RequireToken()
     {
@@ -129,6 +129,16 @@ public sealed class ContainerRegistryTests : IDisposable
     }
 
     [Fact]
+    public void AsksOnlyToPullWithALoginToo()
+    {
+        RequireToken();
+
+        Assert.Null(Client(Credentials, ContainerAccess.Pull).Manifest("1.2.3"));
+
+        Assert.Contains($"GET /token?service=registry&scope=repository%3Aowner%2Fwidget%3Apull {Basic}", requests);
+    }
+
+    [Fact]
     public void LogsInAgainWhenTheTokenExpires()
     {
         RequireToken();
@@ -175,7 +185,7 @@ public sealed class ContainerRegistryTests : IDisposable
 
     [Fact]
     public void RequiresHttpsAwayFromThisMachine() =>
-        Assert.Equal("The container registry must use HTTPS.", Assert.Throws<ReleaseException>(() => new ContainerRegistry(http, new Uri("http://registry.example.com/"), "widget", null)).Message);
+        Assert.Equal("The container registry must use HTTPS.", Assert.Throws<ReleaseException>(() => new ContainerRegistry(http, new Uri("http://registry.example.com/"), "widget", null, ContainerAccess.Push)).Message);
 
     [Fact]
     public void FollowsTheTagPagesAndReportsAStatus()

@@ -360,7 +360,7 @@ Push images that your build saves as files, with `docker save` or as OCI layouts
 
 `containers` needs `container` and `github` in `destinations`, and `assets`. `container` needs `containers`. A registry and repository pair may appear once.
 
-`github-token` sends `GITHUB_ACTOR` and `GH_TOKEN` or `GITHUB_TOKEN`, and works only for `ghcr.io` without a port, so no other registry gets your GitHub token. npr sends a login only to the registry and its HTTPS token service, ignoring proxy settings. Without a login it asks anonymously.
+`github-token` sends `GITHUB_ACTOR` and `GH_TOKEN` or `GITHUB_TOKEN`, and works only for `ghcr.io` without a port, so no other registry gets your GitHub token. npr sends a login only to the registry and its HTTPS token service, ignoring proxy settings. Without a login it asks anonymously. A release always asks to pull and push. A registry that refuses this without a login, such as `ghcr.io`, stops the release before it publishes the packages. Docker Hub and Quay let anyone read a public repository, so a missing login there fails only when npr pushes the images, after the packages are published.
 
 - Several files make one multi-platform image. Two images for one platform are an error.
 - A stable version is tagged `1.2.3`, `1.2`, and `latest`. `1.2` and `latest` never move back.

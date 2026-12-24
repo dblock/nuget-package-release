@@ -5,7 +5,7 @@ namespace NuGetPackageRelease;
 /// </summary>
 public sealed class ContainerPublisher
 {
-    private readonly Func<ContainerTarget, IContainerRegistry> open;
+    private readonly Func<ContainerTarget, ContainerAccess, IContainerRegistry> open;
 
     /// <summary>
     /// Creates a publisher.
@@ -13,13 +13,13 @@ public sealed class ContainerPublisher
     /// <param name="environment">Reads an environment variable, for the logins.</param>
     /// <param name="http">The client for the registries and their token services. It must not follow redirects.</param>
     public ContainerPublisher(Func<string, string?> environment, HttpClient http)
-        : this(settings => new ContainerRegistry(http, new Uri($"https://{settings.Registry}/"), settings.Repository, Credentials(settings, environment)))
+        : this((settings, access) => new ContainerRegistry(http, new Uri($"https://{settings.Registry}/"), settings.Repository, Credentials(settings, environment), access))
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(http);
     }
 
-    internal ContainerPublisher(Func<ContainerTarget, IContainerRegistry> open) => this.open = open;
+    internal ContainerPublisher(Func<ContainerTarget, ContainerAccess, IContainerRegistry> open) => this.open = open;
 
     /// <summary>
     /// The login of an entry, or null to ask anonymously when a variable is not set.
@@ -73,7 +73,7 @@ public sealed class ContainerPublisher
             var index = ContainerImage.Index(Images(settings, assets, read));
             if (publishes)
             {
-                Plan(open(settings), settings.Name, index, version);
+                Plan(open(settings, ContainerAccess.Push), settings.Name, index, version);
                 found.Add(new ReleaseImage(settings.Name, index.Digest));
             }
 
@@ -111,7 +111,7 @@ public sealed class ContainerPublisher
         Each(containers, "The image check", settings =>
         {
             // The digest comes from the bytes, not from the header of the registry.
-            var index = ContainerContent.Of(ContainerImage.IndexType, open(settings).Manifest(version.ToString()) ?? throw new ReleaseException($"The registry has no tag {version}."));
+            var index = ContainerContent.Of(ContainerImage.IndexType, open(settings, ContainerAccess.Pull).Manifest(version.ToString()) ?? throw new ReleaseException($"The registry has no tag {version}."));
             if (index.Digest != digests[settings.Name])
             {
                 throw new ReleaseException($"The tag {version} holds {index.Digest}, not the image {digests[settings.Name]} of this release.");
@@ -130,7 +130,8 @@ public sealed class ContainerPublisher
         var found = new List<string>();
         Each(containers, "The container check", settings =>
         {
-            var registry = open(settings);
+            // A registry such as ghcr.io refuses an anonymous push here, before the packages are published. Docker Hub and Quay grant only the read, so a missing login shows there when the images are pushed.
+            var registry = open(settings, ContainerAccess.Push);
             var taken = registry.Tags().Contains(version.ToString());
             found.Add(taken
                 ? $"{settings.Name} already has {version}, so the release succeeds only if it builds the same images."
@@ -148,7 +149,7 @@ public sealed class ContainerPublisher
         Each(containers, "Container publication", settings =>
         {
             var images = Images(settings, assets, read);
-            Publish(open(settings), settings.Name, images, version, progress);
+            Publish(open(settings, ContainerAccess.Push), settings.Name, images, version, progress);
         });
     }
 

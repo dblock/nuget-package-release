@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace NuGetPackageRelease.Tests;
 
 /// <summary>
@@ -26,7 +28,7 @@ public sealed class ContainerPublisherTests : IDisposable
 
     private static ContainerTarget Settings(string registry = "registry.example.com", string images = "widget-*.tar") => new() { Registry = registry, Repository = "widget", Images = [images] };
 
-    private ContainerPublisher Publisher => new(_ => registry);
+    private ContainerPublisher Publisher => new((_, _) => registry);
 
     private void Publish(ReleaseVersion? version = null) => Publisher.Publish([Settings()], assets, version ?? Version, progress.Add);
 
@@ -177,7 +179,7 @@ public sealed class ContainerPublisherTests : IDisposable
     public void TriesEveryRegistry()
     {
         var other = new FakeContainerRegistry { Unreachable = new ReleaseException("The registry requires credentials.") };
-        var publisher = new ContainerPublisher(settings => settings.Registry == "other.example.com" ? other : registry);
+        var publisher = new ContainerPublisher((settings, _) => settings.Registry == "other.example.com" ? other : registry);
 
         var error = Fails(() => publisher.Publish([Settings("other.example.com"), Settings()], assets, Version, progress.Add));
 
@@ -201,6 +203,52 @@ public sealed class ContainerPublisherTests : IDisposable
 
         Assert.Equal("registry.example.com/widget already has 1.2.3, so the release succeeds only if it builds the same images.", Publisher.Preflight([Settings()], Version));
         Assert.Empty(registry.Writes);
+    }
+
+    // Like ghcr.io, this gives an anonymous client a token to pull and none to push.
+    [Fact]
+    public void AsksOnlyToPullWhenItVerifiesAndAlsoToPushForARelease()
+    {
+        byte[] index = [1, 2, 3];
+        var handler = new FakeHandler
+        {
+            Respond = request =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/token")
+                {
+                    return request.RequestUri.Query.EndsWith("%3Apull", StringComparison.Ordinal) ? FakeHandler.Json("""{"token":"anonymous"}""") : new HttpResponseMessage(HttpStatusCode.Forbidden);
+                }
+
+                if (request.Headers.Authorization is not null)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(index) };
+                }
+
+                var refused = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                refused.Headers.WwwAuthenticate.ParseAdd("Bearer realm=\"https://registry.example.com/token\"");
+                return refused;
+            },
+        };
+        using var http = new HttpClient(handler);
+        var publisher = new ContainerPublisher(_ => null, http);
+        ContainerTarget[] containers = [Settings() with { Auth = ContainerAuth.Variables, UsernameVariable = "USER_NAME", TokenVariable = "USER_TOKEN" }];
+        IEnumerable<string> Tokens() => handler.Requests.Select(request => request.Line).Where(line => line.Contains("/token", StringComparison.Ordinal));
+
+        var (name, verified) = Assert.Single(publisher.Verify(containers, [new ReleaseImage("registry.example.com/widget", ImageArchive.Digest(index))], Version));
+
+        Assert.Equal("registry.example.com/widget", name);
+        Assert.Equal(index, verified.Bytes);
+        Assert.Equal(["GET https://registry.example.com/token?scope=repository%3Awidget%3Apull"], Tokens());
+
+        foreach (var action in (Action[])[
+            () => publisher.Preflight(containers, Version),
+            () => publisher.Check(containers, assets, Version, true, progress.Add),
+            () => publisher.Publish(containers, assets, Version, progress.Add)])
+        {
+            handler.Requests.Clear();
+            Assert.Contains("The registry token request failed with HTTP 403.", Fails(action), StringComparison.Ordinal);
+            Assert.Equal(["GET https://registry.example.com/token?scope=repository%3Awidget%3Apull%2Cpush"], Tokens());
+        }
     }
 
     [Fact]

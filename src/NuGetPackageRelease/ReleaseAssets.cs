@@ -14,13 +14,13 @@ namespace NuGetPackageRelease;
 public sealed record ReleaseAsset(string Name, long Size, string Sha256);
 
 /// <summary>
-/// The retained copies of the release assets, and the inventory that lists them.
+/// The retained copies of the release assets and the SBOM, and the inventory that lists them.
 /// </summary>
 /// <param name="Directory">The directory that holds the copies and the inventory.</param>
-/// <param name="Inventory">The inventory, <c>&lt;name&gt;-&lt;version&gt;.assets.json</c>, which is a release asset too.</param>
-/// <param name="Files">The assets, ordered by name.</param>
-/// <param name="InventorySha256">The SHA-256 of the inventory, as lowercase hexadecimal digits.</param>
-internal sealed partial record ReleaseAssets(string Directory, string Inventory, IReadOnlyList<ReleaseAsset> Files, string InventorySha256)
+/// <param name="Inventory">The inventory, <c>&lt;name&gt;-&lt;version&gt;.assets.json</c>, which is a release asset too, or null when the SBOM is the only file.</param>
+/// <param name="Files">The assets with the SBOM, ordered by name.</param>
+/// <param name="InventorySha256">The SHA-256 of the inventory, as lowercase hexadecimal digits, or null without one.</param>
+internal sealed partial record ReleaseAssets(string Directory, string? Inventory, IReadOnlyList<ReleaseAsset> Files, string? InventorySha256)
 {
     /// <summary>
     /// The name of the recovery bundle in the artifact directory, which no asset may have.
@@ -28,23 +28,29 @@ internal sealed partial record ReleaseAssets(string Directory, string Inventory,
     public const string Bundle = "release.bundle";
 
     /// <summary>
-    /// Every file to attach: the assets, then the inventory.
+    /// The file name of the SBOM, which <see cref="Files"/> lists too, or null without one.
     /// </summary>
-    public IEnumerable<string> Paths => Files.Select(file => Path.Combine(Directory, file.Name)).Append(Inventory);
+    public string? Sbom { get; init; }
 
     /// <summary>
-    /// Selects the files that match the globs, copies them unchanged into an empty directory, and writes the inventory beside them.
+    /// Every file to attach: the assets with the SBOM, then the inventory.
+    /// </summary>
+    public IEnumerable<string> Paths => Files.Select(file => Path.Combine(Directory, file.Name)).Concat(Inventory is null ? [] : [Inventory]);
+
+    /// <summary>
+    /// Selects the files that match the globs and the SBOM, copies them unchanged into an empty directory, and writes the inventory beside them. Without globs, there is only the SBOM and no inventory.
     /// </summary>
     /// <param name="root">The repository root.</param>
     /// <param name="patterns">Repository-relative globs, each of which must match at least one regular file.</param>
+    /// <param name="sbom">The repository-relative path of the SBOM, or null without one. A glob may select it too.</param>
     /// <param name="directory">A new or empty directory outside the repository.</param>
     /// <param name="name">The product name of the inventory.</param>
     /// <param name="version">The release version.</param>
     /// <param name="commit">The release commit.</param>
     /// <param name="reserved">File names that no asset may have, such as the packages.</param>
     /// <returns>The retained assets.</returns>
-    /// <exception cref="ReleaseException">A glob matches nothing or a symbolic link, or two assets or an asset and a reserved file have the same name.</exception>
-    public static ReleaseAssets Retain(string root, IReadOnlyList<string> patterns, string directory, string name, ReleaseVersion version, string commit, IEnumerable<string> reserved)
+    /// <exception cref="ReleaseException">A glob matches nothing or a symbolic link, or two assets or an asset and a reserved file have the same name, or the SBOM is missing, too large, or not valid.</exception>
+    public static ReleaseAssets Retain(string root, IReadOnlyList<string> patterns, string? sbom, string directory, string name, ReleaseVersion version, string commit, IEnumerable<string> reserved)
     {
         ArgumentNullException.ThrowIfNull(patterns);
         ArgumentNullException.ThrowIfNull(version);
@@ -52,6 +58,11 @@ internal sealed partial record ReleaseAssets(string Directory, string Inventory,
         var inventory = $"{name}-{version}.assets.json";
         var taken = new HashSet<string>(reserved.Append(Bundle).Append(inventory), StringComparer.OrdinalIgnoreCase);
         var sources = Select(root, patterns);
+        if (sbom is not null)
+        {
+            sources.Add(NuGetPackageRelease.Sbom.Find(root, sbom));
+        }
+
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in sources)
         {
@@ -74,10 +85,22 @@ internal sealed partial record ReleaseAssets(string Directory, string Inventory,
 
         System.IO.Directory.CreateDirectory(directory);
         var files = names.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => Copy(entry.Value, Path.Combine(directory, entry.Key))).ToList();
+        var bill = sbom is null ? null : Path.GetFileName(sbom);
+        if (bill is not null)
+        {
+            // The copy is what the release attaches and attests.
+            _ = NuGetPackageRelease.Sbom.PredicateType(Path.Combine(directory, bill));
+        }
+
+        if (patterns.Count == 0)
+        {
+            return new ReleaseAssets(directory, null, files, null) { Sbom = bill };
+        }
+
         var path = Path.Combine(directory, inventory);
         var bytes = InventoryJson(name, version, commit, files);
         File.WriteAllBytes(path, bytes);
-        return new ReleaseAssets(directory, path, files, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+        return new ReleaseAssets(directory, path, files, Convert.ToHexStringLower(SHA256.HashData(bytes))) { Sbom = bill };
     }
 
     /// <summary>
@@ -86,7 +109,13 @@ internal sealed partial record ReleaseAssets(string Directory, string Inventory,
     /// <exception cref="ReleaseException">A file is missing, is not a regular file, or changed.</exception>
     public void Verify()
     {
-        foreach (var (path, size, digest) in Files.Select(file => (Path.Combine(Directory, file.Name), (long?)file.Size, file.Sha256)).Append((Inventory, null, InventorySha256)))
+        var retained = Files.Select(file => (Path: Path.Combine(Directory, file.Name), Size: (long?)file.Size, Digest: file.Sha256));
+        if (Inventory is not null)
+        {
+            retained = retained.Append((Inventory, null, InventorySha256!));
+        }
+
+        foreach (var (path, size, digest) in retained)
         {
             var info = new FileInfo(path);
             if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0 || (size is not null && info.Length != size) || Sha256(path) != digest)
@@ -96,7 +125,7 @@ internal sealed partial record ReleaseAssets(string Directory, string Inventory,
         }
     }
 
-    private static List<string> Select(string root, IReadOnlyList<string> patterns)
+    private static SortedSet<string> Select(string root, IReadOnlyList<string> patterns)
     {
         var selected = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var pattern in patterns)
@@ -115,7 +144,7 @@ internal sealed partial record ReleaseAssets(string Directory, string Inventory,
             }
         }
 
-        return [.. selected];
+        return selected;
     }
 
     private static int Walk(string root, DirectoryInfo directory, Glob glob, SortedSet<string> selected)

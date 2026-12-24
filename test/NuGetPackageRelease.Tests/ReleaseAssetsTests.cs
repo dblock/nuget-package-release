@@ -80,8 +80,8 @@ public sealed class ReleaseAssetsTests : IDisposable
         var linux = assets.Files.Single(file => file.Name == "widget-linux.zip");
         Assert.Equal(5, linux.Size);
         Assert.Equal(Sha256("linux"), linux.Sha256);
-        var inventory = File.ReadAllText(assets.Inventory);
-        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(assets.Inventory))), assets.InventorySha256);
+        var inventory = File.ReadAllText(assets.Inventory!);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(assets.Inventory!))), assets.InventorySha256);
         Assert.EndsWith("}\n", inventory, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", inventory, StringComparison.Ordinal);
         using var json = JsonDocument.Parse(inventory);
@@ -211,7 +211,7 @@ public sealed class ReleaseAssetsTests : IDisposable
         Assert.Contains("b.zip changed after it was built.", Assert.Throws<ReleaseException>(assets.Verify).Message, StringComparison.Ordinal);
 
         File.WriteAllText(Path.Combine(Retained, "b.zip"), "b");
-        File.AppendAllText(assets.Inventory, " ");
+        File.AppendAllText(assets.Inventory!, " ");
         Assert.Contains(".assets.json changed after it was built.", Assert.Throws<ReleaseException>(assets.Verify).Message, StringComparison.Ordinal);
     }
 
@@ -236,5 +236,5 @@ public sealed class ReleaseAssetsTests : IDisposable
     }
 
     private ReleaseAssets Retain(IReadOnlyList<string> patterns) =>
-        ReleaseAssets.Retain(repository.Path, patterns, Retained, "Example.Widget", ReleaseVersion.Parse("1.2.3"), Commit, ["Example.Widget.1.2.3.nupkg", "Example.Widget.1.2.3.snupkg"]);
+        ReleaseAssets.Retain(repository.Path, patterns, null, Retained, "Example.Widget", ReleaseVersion.Parse("1.2.3"), Commit, ["Example.Widget.1.2.3.nupkg", "Example.Widget.1.2.3.snupkg"]);
 }

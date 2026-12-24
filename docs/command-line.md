@@ -41,6 +41,8 @@ It runs no hooks and never starts the `runner`. It checks:
 
 For a channel, the push and ruleset checks cover only the tag.
 
+With `--attestations sbom`, it also checks that `npr.json` names an [SBOM](configuration.md#sbom).
+
 `npr release --phase preflight` is the same check as the first step of a release: a problem runs the [failure callbacks](configuration.md#callbacks). The reusable workflow and the `release-preflight` action command use it.
 
 It reports every problem at once. On success, its JSON has the `version`, `tag`, and `branch` that a release would use, and what each check found in `checks`.
@@ -57,6 +59,7 @@ dotnet npr verify --release-version 1.2.0 --artifact-directory npr-release
 - Without `nuget` in the `destinations` of the release or channel, each package is `not-checked` and `verification` is `pending`.
 - For a stable release, it checks each [floating tag](configuration.md#floating-tags) in the `npr.json` of the release commit.
 - With `--attestations build-provenance`, it first runs `gh attestation verify` on each package, release asset, and [container image](configuration.md#container-images), and fails on the first without a valid [attestation](github-actions.md#attest-build-provenance). It accepts an attestation of a release that ran in your repository, signed by one of your workflows or by the reusable workflow of `nuget-package-release`. This needs `gh`, signed in. The repository is `github-repository`, the Actions repository, or the GitHub remote.
+- With `--attestations sbom`, it does the same for the [SBOM attestation](github-actions.md#attest-an-sbom) of each file and image, in the format of the release's SBOM. It fails without a configuration that sets `sbom`. It does not compare the signed contents with the SBOM file. It checks only the kinds that you name, so list both as `build-provenance,sbom`.
 - `--attestations` needs the whole artifact directory of the release, and fails when a file differs from `release.json`. It also fails when it cannot read the `npr.json` of the release commit. When neither the release commit nor the checkout has an `npr.json`, it fails only if `release.json` has no `images`, as in a release that a version before 0.4.0 prepared. Pass `--config` if your configuration has another name.
 - For the images of a stable release, `--attestations` first checks that the version tag in each registry holds the digest in `release.json`. A private registry needs its login variables. It downloads the index of each image and never builds it again, so any computer can check a release.
 - It exits with 1 when nuget.org does not serve a package in time.
@@ -72,7 +75,7 @@ dotnet npr release --phase publish --artifact-directory ../npr-release
 
 `prepare` stops after the local tag and writes `release.json`, with the SHA-256 of each file. Unlike `npr prepare`, it runs the [failure callbacks](configuration.md#callbacks) when it fails. `publish` must run in the same checkout. It checks every file against `release.json` and publishes without packing again. A channel takes the same `--release-version` in both phases.
 
-In GitHub Actions, `publish` also needs `--artifact-id ID` of the uploaded `npr-release-<run>-<attempt>` artifact of the current run and attempt, and the `actions: read` permission. It publishes nothing unless the download matches the prepared files. With `--attestations build-provenance`, it also needs `--attestation-id`, and accepts `--attestation-url`.
+In GitHub Actions, `publish` also needs `--artifact-id ID` of the uploaded `npr-release-<run>-<attempt>` artifact of the current run and attempt, and the `actions: read` permission. It publishes nothing unless the download matches the prepared files. With `--attestations build-provenance`, it also needs `--attestation-id`, and accepts `--attestation-url`. With `--attestations sbom`, it needs `--sbom-attestation-id`, and accepts `--sbom-attestation-url`. Give `prepare` the same `--attestations`, so that a release without an SBOM stops before it changes anything.
 
 ## Output and Exit Codes
 
@@ -88,8 +91,8 @@ A release writes a result like this.
 | --- | --- |
 | `phase` | `prepare` or `publish`, for a phase. |
 | `channel` | A channel prerelease or its preflight. |
-| `assets` | With [release assets](configuration.md#release-assets): the `name`, `size`, and `sha256` of each, ending with the inventory. |
+| `assets` | With [release assets](configuration.md#release-assets) or an [SBOM](configuration.md#sbom): the `name`, `size`, and `sha256` of each. With `assets` in `npr.json`, the inventory is the last. |
 | `floating-tags` | With [floating tags](configuration.md#floating-tags): the tags that point at the release, or that `verify` checked. |
-| `attestations` | With attestations: the `kind`, and `subjects` with the `name` of each file and container image. A publish phase adds the `id`, the `url` when reported, and each `sha256`. |
+| `attestations` | With attestations, one entry for each kind: the `kind`, `build-provenance` or `sbom`, and `subjects` with the `name` of each file and container image. A publish phase adds the `id`, the `url` when reported, and each `sha256`. |
 
 A package's `outcome` is `skipped` when nothing is published to nuget.org.

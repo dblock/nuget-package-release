@@ -13,7 +13,7 @@ public static class NprCli
     /// <summary>
     /// The usage text.
     /// </summary>
-    public const string Usage = "Usage: npr prepare|release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL].\n       npr release --phase publish --artifact-directory PATH [--release-version CHANNEL] [--artifact-id ID] [--attestations KINDS] [--attestation-id ID] [--attestation-url URL] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL].\n       npr verify --release-version VERSION --artifact-directory PATH [--attestations KINDS] [--root PATH] [--config FILE].\n       npr --help|--version.";
+    public const string Usage = "Usage: npr prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL] [--attestations KINDS].\n       npr release [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL].\n       npr release --phase prepare [--root PATH] [--config FILE] [--artifact-directory PATH] [--release-version VERSION|CHANNEL] [--attestations KINDS].\n       npr release --phase preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL] [--attestations KINDS].\n       npr release --phase publish --artifact-directory PATH [--release-version CHANNEL] [--artifact-id ID] [--attestations KINDS] [--attestation-id ID] [--attestation-url URL] [--sbom-attestation-id ID] [--sbom-attestation-url URL] [--root PATH] [--config FILE].\n       npr preflight [--root PATH] [--config FILE] [--release-version VERSION|CHANNEL] [--attestations KINDS].\n       npr verify --release-version VERSION --artifact-directory PATH [--attestations KINDS] [--root PATH] [--config FILE].\n       npr --help|--version.";
 
     /// <summary>
     /// The exit code of a usage error.
@@ -25,10 +25,11 @@ public static class NprCli
     /// </summary>
     public const string RunnerVariable = "NPR_RUNNER";
 
-    // The only kind of attestation that --attestations takes.
+    // The kinds of attestation that --attestations takes.
     private const string BuildProvenance = "build-provenance";
+    private const string SbomKind = "sbom";
 
-    private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version", "--phase", "--artifact-id", "--attestation-id", "--attestation-url", "--attestations"];
+    private static readonly string[] Options = ["--root", "--config", "--artifact-directory", "--release-version", "--phase", "--artifact-id", "--attestation-id", "--attestation-url", "--sbom-attestation-id", "--sbom-attestation-url", "--attestations"];
 
     /// <summary>
     /// Runs npr with the given arguments and returns the process exit code.
@@ -176,37 +177,44 @@ public static class NprCli
             artifactId = parsed;
         }
 
-        if (values.ContainsKey("--attestations") && mode != ReleaseMode.PublishPhase && args[0] != "verify")
+        // A release in one step leaves the workflow no point to attest its files.
+        if (values.ContainsKey("--attestations") && mode == ReleaseMode.Release)
         {
-            return Fail(error, "--attestations works only with release --phase publish and verify.");
+            return Fail(error, "--attestations does not work with release without --phase.");
         }
 
-        if ((values.ContainsKey("--attestation-id") || values.ContainsKey("--attestation-url")) && mode != ReleaseMode.PublishPhase)
-        {
-            return Fail(error, "--attestation-id and --attestation-url work only with release --phase publish.");
-        }
-
-        // Attestation kinds are separated by commas or spaces, and build-provenance is the only kind.
+        // Attestation kinds are separated by commas or spaces.
         var kinds = values.GetValueOrDefault("--attestations", string.Empty).Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList();
-        if (kinds.FirstOrDefault(kind => kind != BuildProvenance) is { } unknown)
+        if (kinds.FirstOrDefault(kind => kind is not (BuildProvenance or SbomKind)) is { } unknown)
         {
-            return Fail(error, $"--attestations must list {BuildProvenance}, not {unknown}.");
+            return Fail(error, $"--attestations must list {BuildProvenance} or {SbomKind}, not {unknown}.");
         }
 
-        var attest = kinds.Count > 0;
-        if (!attest && (values.ContainsKey("--attestation-id") || values.ContainsKey("--attestation-url")))
+        foreach (var (kind, prefix) in new[] { (BuildProvenance, "--attestation"), (SbomKind, "--sbom-attestation") })
         {
-            return Fail(error, $"--attestation-id and --attestation-url need --attestations {BuildProvenance}.");
+            if (!values.ContainsKey($"{prefix}-id") && !values.ContainsKey($"{prefix}-url"))
+            {
+                continue;
+            }
+
+            if (mode != ReleaseMode.PublishPhase)
+            {
+                return Fail(error, $"{prefix}-id and {prefix}-url work only with release --phase publish.");
+            }
+
+            if (!kinds.Contains(kind))
+            {
+                return Fail(error, $"{prefix}-id and {prefix}-url need --attestations {kind}.");
+            }
+
+            if (!values.ContainsKey($"{prefix}-id"))
+            {
+                return Fail(error, $"{prefix}-url needs {prefix}-id.");
+            }
         }
 
-        if (values.ContainsKey("--attestation-url") && !values.ContainsKey("--attestation-id"))
-        {
-            return Fail(error, "--attestation-url needs --attestation-id.");
-        }
-
-        var attestation = values.TryGetValue("--attestation-id", out var attestationId) && attestationId.Length > 0
-            ? new ReleaseAttestation(attestationId, Present(values.GetValueOrDefault("--attestation-url")))
-            : null;
+        // The order in which a workflow names the kinds does not matter.
+        IReadOnlyList<AttestationKind> attestations = [.. kinds.Select(kind => kind == SbomKind ? AttestationKind.Sbom : AttestationKind.BuildProvenance).Order()];
 
         if (args[0] == "verify" && (version is null || !values.ContainsKey("--artifact-directory")))
         {
@@ -219,7 +227,7 @@ public static class NprCli
             var config = Configuration.Load(root, values.GetValueOrDefault("--config"));
             if (args[0] == "preflight")
             {
-                return Preflight(root, config, version, channel, false, output, error, host);
+                return Preflight(root, config, version, channel, attestations, false, output, error, host);
             }
 
             if (releasePreflight)
@@ -227,17 +235,17 @@ public static class NprCli
                 // The runner has the failure hooks.
                 return config.Runner is { } hooked && host.Environment(RunnerVariable) != "1"
                     ? Dispatch(hooked, args[0], root, values, output, error, host)
-                    : Preflight(root, config, version, channel, true, output, error, host);
+                    : Preflight(root, config, version, channel, attestations, true, output, error, host);
             }
 
             if (mode is null)
             {
-                return Verify(root, config, values, version!, attest, output, error, host);
+                return Verify(root, config, values, version!, attestations, output, error, host);
             }
 
             return config.Runner is { } runner && host.Environment(RunnerVariable) != "1"
                 ? Dispatch(runner, args[0], root, values, output, error, host)
-                : Release(mode.Value, root, config, values, version, channel, artifactId, (attest, attestation), output, error, host);
+                : Release(mode.Value, root, config, values, version, channel, artifactId, attestations, output, error, host);
         }
         catch (Exception exception) when (exception is ReleaseException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
@@ -265,7 +273,7 @@ public static class NprCli
         ? key => error.WriteLine($"::add-mask::{key.Replace("%", "%25", StringComparison.Ordinal)}")
         : null;
 
-    private static int Release(ReleaseMode mode, string root, Configuration config, Dictionary<string, string> values, ReleaseVersion? version, string? channel, long? artifactId, (bool Required, ReleaseAttestation? Attestation) attest, TextWriter output, TextWriter error, NprHost host)
+    private static int Release(ReleaseMode mode, string root, Configuration config, Dictionary<string, string> values, ReleaseVersion? version, string? channel, long? artifactId, IReadOnlyList<AttestationKind> attestations, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var artifacts = values.TryGetValue("--artifact-directory", out var directory)
@@ -292,8 +300,9 @@ public static class NprCli
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             PreservedArtifact = artifactId is { } artifact ? Preserved(artifact, root, host) : null,
             RequirePreservedArtifact = actions,
-            RequireAttestation = attest.Required,
-            Attestation = attest.Attestation,
+            Attestations = attestations,
+            Attestation = Attestation(values, "--attestation"),
+            SbomAttestation = Attestation(values, "--sbom-attestation"),
             ReleaseNotes = Notes(config, channel, github),
             Downloader = config.Download.Count > 0 ? Downloader(config, root, actions, host) : null,
             ConsumerSources = host.ConsumerSources,
@@ -366,7 +375,7 @@ public static class NprCli
     }
 
     // A preflight checks only what it can without changing anything. It runs no hooks, except the failure callbacks when it is part of a release.
-    private static int Preflight(string root, Configuration config, ReleaseVersion? version, string? channel, bool release, TextWriter output, TextWriter error, NprHost host)
+    private static int Preflight(string root, Configuration config, ReleaseVersion? version, string? channel, IReadOnlyList<AttestationKind> attestations, bool release, TextWriter output, TextWriter error, NprHost host)
     {
         var actions = host.Environment("GITHUB_ACTIONS") == "true";
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
@@ -391,6 +400,7 @@ public static class NprCli
             Host = github,
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             Rulesets = rulesets,
+            Attestations = attestations,
             ReleaseNotes = Notes(config, channel, github),
             Hooks = host.Hooks,
             Progress = error.WriteLine,
@@ -415,7 +425,7 @@ public static class NprCli
         return 0;
     }
 
-    private static int Verify(string root, Configuration config, Dictionary<string, string> values, ReleaseVersion version, bool attest, TextWriter output, TextWriter error, NprHost host)
+    private static int Verify(string root, Configuration config, Dictionary<string, string> values, ReleaseVersion version, IReadOnlyList<AttestationKind> attestations, TextWriter output, TextWriter error, NprHost host)
     {
         var artifacts = Path.GetFullPath(Path.Combine(root, values["--artifact-directory"]));
         var tag = $"v{version}";
@@ -428,8 +438,8 @@ public static class NprCli
 
         var floating = VerifyFloatingTags(root, config, values, version, commit, host);
         var packages = Packer.Read(directory, version);
-        var released = Released(root, config, values, version, commit, attest ? artifacts : null, host);
-        var attested = attest ? VerifyAttestations(root, config, released, artifacts, packages, version, commit, error, host) : null;
+        var released = Released(root, config, values, version, commit, attestations.Count > 0 ? artifacts : null, host);
+        var attested = attestations.Count > 0 ? VerifyAttestations(root, config, released, artifacts, packages, version, commit, attestations, error, host) : null;
         var nuget = new NuGetClient(host.Http, host.NuGetSource, host.NuGetFlatContainer);
         var published = released.Destinations.Contains(Destination.NuGet);
         var downloads = Path.Combine(Path.GetTempPath(), $"npr-{Guid.NewGuid():N}");
@@ -449,11 +459,11 @@ public static class NprCli
             var json = Json("verify", result, artifacts);
             if (attested is not null)
             {
-                json["attestations"] = new JsonArray(new JsonObject
+                json["attestations"] = new JsonArray([.. attestations.Select(kind => new JsonObject
                 {
-                    ["kind"] = BuildProvenance,
+                    ["kind"] = KindName(kind),
                     ["subjects"] = new JsonArray([.. attested.Select(name => new JsonObject { ["name"] = name })]),
-                });
+                })]);
             }
 
             output.WriteLine(json.ToJsonString());
@@ -468,8 +478,8 @@ public static class NprCli
         }
     }
 
-    // The packages, the release assets beside them, and the container images must each have a build provenance attestation of the repository.
-    private static List<string> VerifyAttestations(string root, Configuration config, Configuration released, string artifacts, PackedPackages packages, ReleaseVersion version, string commit, TextWriter error, NprHost host)
+    // The packages, the release assets beside them, and the container images must each have an attestation of the repository, of every kind that is asked for.
+    private static List<string> VerifyAttestations(string root, Configuration config, Configuration released, string artifacts, PackedPackages packages, ReleaseVersion version, string commit, IReadOnlyList<AttestationKind> attestations, TextWriter error, NprHost host)
     {
         var repository = Repository(config, root, host.Environment("GITHUB_ACTIONS") == "true", host)
             ?? throw new ReleaseException($"Checking attestations needs a GitHub repository. Set \"github-repository\" in {Configuration.FileName}.");
@@ -488,6 +498,9 @@ public static class NprCli
         var files = packages.All.Select(package => package.Path)
             .Concat(Directory.Exists(assets) ? Directory.EnumerateFiles(assets).Order(StringComparer.Ordinal) : [])
             .ToList();
+        var checks = attestations.Select(kind => kind == AttestationKind.Sbom
+            ? (Label: "SBOM", Arguments: (IReadOnlyList<string>)["--predicate-type", SbomPredicateType(released, assets, version)])
+            : (Label: "build provenance", Arguments: [])).ToList();
         // The registry comes first, because an attestation of an image that it doesn't hold says nothing about the published one.
         IReadOnlyList<ContainerTarget> containers = released.Destinations.Contains(Destination.Container) && !version.IsPrerelease ? released.Containers : [];
         var images = new ContainerPublisher(host.Environment, host.RegistryHttp).Verify(containers, prepared.Images, version);
@@ -498,12 +511,15 @@ public static class NprCli
 
         void Check(string file, string name)
         {
-            IReadOnlyList<string> command = [.. host.GhAttestationVerify, file, "--repo", repository, "--cert-identity-regex", signer];
-            error.WriteLine($"Running {ProcessRunner.Display(command)}.");
-            var result = host.Runner.Run(command, root);
-            if (!result.Succeeded)
+            foreach (var (label, arguments) in checks)
             {
-                throw new ReleaseException($"{name} has no valid build provenance attestation of {repository}.\n{(result.Error + result.Output).Trim()}");
+                IReadOnlyList<string> command = [.. host.GhAttestationVerify, file, "--repo", repository, "--cert-identity-regex", signer, .. arguments];
+                error.WriteLine($"Running {ProcessRunner.Display(command)}.");
+                var result = host.Runner.Run(command, root);
+                if (!result.Succeeded)
+                {
+                    throw new ReleaseException($"{name} has no valid {label} attestation of {repository}.\n{(result.Error + result.Output).Trim()}");
+                }
             }
         }
 
@@ -528,8 +544,27 @@ public static class NprCli
         }
 
         List<string> names = [.. files.Select(file => Path.GetFileName(file)), .. images.Select(image => image.Name)];
-        error.WriteLine($"Verified the build provenance attestations of {string.Join(", ", names)}.");
+        foreach (var (label, _) in checks)
+        {
+            error.WriteLine($"Verified the {label} attestations of {string.Join(", ", names)}.");
+        }
+
         return names;
+    }
+
+    // The format of the SBOM of the release decides the type of its attestations. Without it, gh would look for build provenance.
+    private static string SbomPredicateType(Configuration released, string assets, ReleaseVersion version)
+    {
+        if (released.Sbom is null)
+        {
+            throw new ReleaseException($"{Configuration.FileName} of v{version} has no \"sbom\", so the release has no SBOM attestations to check.");
+        }
+
+        var name = Path.GetFileName(released.Sbom);
+        var path = Path.Combine(assets, name);
+        return File.Exists(path)
+            ? Sbom.PredicateType(path)
+            : throw new ReleaseException($"The artifact directory has no {PreparedRelease.AssetsDirectory}/{name}, the SBOM of the release.");
     }
 
     // A channel prerelease, built from every push, takes GitHub's notes also when they list no pull request.
@@ -704,11 +739,17 @@ public static class NprCli
             json["floating-tags"] = new JsonArray([.. result.FloatingTags.Select(name => JsonValue.Create(name))]);
         }
 
-        if (result.Attestation is { } attestation)
+        var attestations = new JsonArray();
+        foreach (var (kind, attestation) in new[] { (AttestationKind.BuildProvenance, result.Attestation), (AttestationKind.Sbom, result.SbomAttestation) })
         {
+            if (attestation is null)
+            {
+                continue;
+            }
+
             var attested = new JsonObject
             {
-                ["kind"] = BuildProvenance,
+                ["kind"] = KindName(kind),
                 ["id"] = attestation.Id,
                 ["subjects"] = new JsonArray([.. result.AttestedFiles.Select(file => new JsonObject
                 {
@@ -725,7 +766,12 @@ public static class NprCli
                 attested["url"] = attestation.Url;
             }
 
-            json["attestations"] = new JsonArray(attested);
+            attestations.Add(attested);
+        }
+
+        if (attestations.Count > 0)
+        {
+            json["attestations"] = attestations;
         }
 
         if (result.Assets.Count > 0)
@@ -740,6 +786,12 @@ public static class NprCli
 
         return json;
     }
+
+    private static string KindName(AttestationKind kind) => kind == AttestationKind.Sbom ? SbomKind : BuildProvenance;
+
+    // An empty ID is that of a workflow step that created nothing.
+    private static ReleaseAttestation? Attestation(Dictionary<string, string> values, string prefix) =>
+        Present(values.GetValueOrDefault($"{prefix}-id")) is { } id ? new ReleaseAttestation(id, Present(values.GetValueOrDefault($"{prefix}-url"))) : null;
 
     private static string? Present(string? value) => string.IsNullOrEmpty(value) ? null : value;
 

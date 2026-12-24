@@ -37,6 +37,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `runner` | none | A command that runs npr with your own [hooks](hooks.md). |
 | `success-command`, `failure-command` | none | [Callbacks](#callbacks). |
 | `assets`, `package-command`, `artifact-check-command` | none | [Release assets](#release-assets). |
+| `sbom` | none | The path of the [SBOM](#sbom) that your project builds. |
 | `containers` | none | [Container images](#container-images). |
 | `download` | none | [Files to download](#download-files-built-elsewhere) before packing. |
 | `generated-files` | none | Package paths that need not come from Git. See [Content Audit](#content-audit). |
@@ -292,6 +293,25 @@ The three settings go together and need `github` in `destinations`. With [`downl
 - npr also attaches `<id>-<version>.assets.json`, which lists the package ID, version, commit, and each file's name, size, and SHA-256.
 - npr checks the copies again before attaching them, and stops if a command changed them.
 - A published asset is never replaced, and a rerun builds again. Make builds reproducible, or delete a wrong asset on GitHub before rerunning.
+
+### SBOM
+
+An SBOM, a software bill of materials, lists what is in the packages, images, and other files of a release. npr does not generate one. Build it with `package-command` or a [hook](hooks.md), or [download](#download-files-built-elsewhere) it, and name the file. This needs 0.4.0, which is not released yet:
+
+```json
+{
+  "package-command": ["sh", "build/sbom.sh", "{release-version}"],
+  "sbom": "artifacts/widget.spdx.json"
+}
+```
+
+- The file is SPDX 2 JSON, or CycloneDX JSON with a `serialNumber`, of at most 16 MiB. A missing, larger, or invalid file stops the release before anything is published, also in a dry run.
+- The path is relative to the root, with no wildcards. It needs `github` in `destinations`, but not `assets` or `artifact-check-command`. The rules for [asset names](#release-assets) apply.
+- npr attaches the file to the GitHub Release once, also when a glob of `assets` selects it, and lists it in the inventory of the assets. Without `assets`, there is no inventory. An image glob of `containers` never selects it.
+- An SBOM with other contents is never replaced on GitHub, so build the same file in a rerun. Use a fixed serial number or namespace, and `SOURCE_DATE_EPOCH` for the time. `package-command` gets it, and a hook reads it from `context.SourceDateEpoch`.
+- If a container image has a base with operating system packages, list those in the SBOM too. npr cannot tell that they are missing.
+
+To sign the SBOM for every published file and image, set [`attestations: sbom`](github-actions.md#attest-an-sbom).
 
 ## Container Images
 

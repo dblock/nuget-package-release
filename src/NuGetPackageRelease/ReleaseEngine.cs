@@ -141,17 +141,22 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
     public ReleaseAttestation? Attestation { get; init; }
 
     /// <summary>
-    /// The files that the attestation covers: the packages, the release assets, and their inventory, or empty without an attestation.
+    /// The SBOM attestation of the published files and container images, or null without one.
+    /// </summary>
+    public ReleaseAttestation? SbomAttestation { get; init; }
+
+    /// <summary>
+    /// The files that each attestation covers: the packages, the release assets with the SBOM, and their inventory, or empty without an attestation.
     /// </summary>
     public IReadOnlyList<ReleaseAsset> AttestedFiles { get; init; } = [];
 
     /// <summary>
-    /// The container images that the attestation covers, or empty without an attestation or without images.
+    /// The container images that each attestation covers, or empty without an attestation or without images.
     /// </summary>
     public IReadOnlyList<ReleaseImage> AttestedImages { get; init; } = [];
 
     /// <summary>
-    /// The release assets and the inventory that lists them, or empty without assets.
+    /// The release assets with the SBOM, and the inventory that lists them, or empty without any.
     /// </summary>
     public IReadOnlyList<ReleaseAsset> Assets { get; init; } = [];
 
@@ -167,7 +172,23 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
 }
 
 /// <summary>
-/// A build provenance attestation that the workflow created for the prepared files and container images before the publish phase.
+/// A kind of attestation that a workflow creates for the files and container images of a release.
+/// </summary>
+public enum AttestationKind
+{
+    /// <summary>
+    /// <c>build-provenance</c>: which workflow run signed the files and images.
+    /// </summary>
+    BuildProvenance,
+
+    /// <summary>
+    /// <c>sbom</c>: the SBOM of <see cref="Configuration.Sbom"/>, signed for the files and images.
+    /// </summary>
+    Sbom,
+}
+
+/// <summary>
+/// An attestation that the workflow created for the prepared files and container images before the publish phase.
 /// </summary>
 /// <param name="Id">The attestation ID.</param>
 /// <param name="Url">The URL of the attestation, when the workflow reported one.</param>
@@ -191,7 +212,13 @@ public sealed record PreflightResult(ReleaseVersion Version, string Tag, string 
 /// <param name="NextVersion">The next development version, or null when disabled.</param>
 /// <param name="Packages">The packed packages, once the build step has run.</param>
 /// <param name="Completed">The steps that already ran.</param>
-public sealed record ReleaseHookContext(ReleaseStep Step, string Root, ReleaseVersion Version, ReleaseVersion? NextVersion, PackedPackages? Packages, IReadOnlyList<ReleaseStep> Completed);
+public sealed record ReleaseHookContext(ReleaseStep Step, string Root, ReleaseVersion Version, ReleaseVersion? NextVersion, PackedPackages? Packages, IReadOnlyList<ReleaseStep> Completed)
+{
+    /// <summary>
+    /// The <c>SOURCE_DATE_EPOCH</c> that the commands of the release get, or null when they get none. A hook that builds a file passes it on, so that a rerun builds the same file.
+    /// </summary>
+    public string? SourceDateEpoch { get; init; }
+}
 
 /// <summary>
 /// Code that runs before or after release steps, in the order it was added.
@@ -357,9 +384,14 @@ public sealed record ReleaseOptions
     public ReleaseAttestation? Attestation { get; init; }
 
     /// <summary>
-    /// Whether the publish phase fails without <see cref="Attestation"/>, because the workflow was asked to attest the files. The failure runs the failure callbacks.
+    /// The SBOM attestation of the prepared files, which the publish phase records in its result.
     /// </summary>
-    public bool RequireAttestation { get; init; }
+    public ReleaseAttestation? SbomAttestation { get; init; }
+
+    /// <summary>
+    /// The attestations that the workflow was asked for. The publish phase fails without <see cref="Attestation"/> or <see cref="SbomAttestation"/> of a kind in the list, and every phase fails when the list has <see cref="AttestationKind.Sbom"/> and the configuration has no SBOM. The failure runs the failure callbacks.
+    /// </summary>
+    public IReadOnlyList<AttestationKind> Attestations { get; init; } = [];
 
     /// <summary>
     /// Downloads the files of the <c>download</c> setting, or null when there are none.
@@ -539,6 +571,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         next = null;
         CheckReleaseNotes();
         CheckContainers();
+        CheckAttestations();
         if (mode is ReleaseMode.Release or ReleaseMode.PublishPhase && options.PrereleaseChannel is null && ReleasesContainers && options.Host is null)
         {
             throw new ReleaseException(ContainersNeedGitHub);
@@ -653,7 +686,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 options.Progress($"The consumer check skipped {string.Join(", ", report.Skipped)}, which are neither libraries nor tools.");
             }
 
-            if (Config.Assets.Count > 0)
+            if (Config.Assets.Count > 0 || Config.Sbom is not null)
             {
                 assets = BuildAssets(root, Path.Combine(artifacts, "assets"), commit!);
             }
@@ -735,16 +768,35 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             options.Progress($"Verified the artifact {PreservedArtifact.Name(preserved.Run, preserved.Attempt)} against the prepared files.");
         }
 
-        if (options.RequireAttestation && options.Attestation is null)
+        if (Config.Sbom is not null && assets?.Sbom is null)
+        {
+            throw new ReleaseException($"The prepared release has no SBOM, but {Configuration.FileName} sets \"sbom\", so nothing is published. Run npr release --phase prepare again.");
+        }
+
+        if (options.Attestations.Contains(AttestationKind.BuildProvenance) && options.Attestation is null)
         {
             throw new ReleaseException("The release asked for build provenance attestations, but the workflow created none, so nothing is published.");
         }
 
-        if (options.Attestation is { } attestation)
+        if (options.Attestations.Contains(AttestationKind.Sbom) && options.SbomAttestation is null)
+        {
+            throw new ReleaseException("The release asked for SBOM attestations, but the workflow created none, so nothing is published.");
+        }
+
+        if (options.Attestation is not null || options.SbomAttestation is not null)
         {
             attested = [.. prepared.Files.Where(file => file.Path != ReleaseAssets.Bundle).Select(file => new ReleaseAsset(Path.GetFileName(file.Path), file.Size, file.Sha256))];
             images = PublishesImages ? CheckImages(prepared) : [];
-            options.Progress($"The attestation {attestation.Id} covers {string.Join(", ", attested.Select(file => file.Name).Concat(images.Select(image => image.Name)))}.");
+            var names = string.Join(", ", attested.Select(file => file.Name).Concat(images.Select(image => image.Name)));
+            if (options.Attestation is { } provenance)
+            {
+                options.Progress($"The attestation {provenance.Id} covers {names}.");
+            }
+
+            if (options.SbomAttestation is { } sbom)
+            {
+                options.Progress($"The SBOM attestation {sbom.Id} covers {names}.");
+            }
         }
 
         options.Progress($"Publishing the prepared {tag} without packing again.");
@@ -871,6 +923,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         ArgumentNullException.ThrowIfNull(options);
         CheckReleaseNotes();
         CheckContainers();
+        CheckAttestations();
         git = Git.Open(options.Root, options.Runner, options.Identity);
         var root = git.Root;
         var remote = Config.Remote;
@@ -1028,6 +1081,14 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
     }
 
+    private void CheckAttestations()
+    {
+        if (options.Attestations.Contains(AttestationKind.Sbom) && Config.Sbom is null)
+        {
+            throw new ReleaseException($"SBOM attestations need \"sbom\" in {Configuration.FileName}, the path of the SBOM that the release builds.");
+        }
+    }
+
     private void CheckReleaseNotes()
     {
         if (Config.ChangelogFormat == ChangelogFormat.GitHubReleaseNotes && (options.ReleaseNotes is null || !Config.ReleasesOnGitHub))
@@ -1070,10 +1131,14 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         // The inventory is named after the first package, since a release has one version but may have many packages.
-        var retained = ReleaseAssets.Retain(root, Config.Assets, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
+        var retained = ReleaseAssets.Retain(root, Config.Assets, Config.Sbom, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
         variables["NPR_ASSET_DIRECTORY"] = directory;
         variables.Remove("SOURCE_DATE_EPOCH");
-        RunCommand("artifact-check-command", Config.ArtifactCheckCommand!, root, variables, status, commit, directory);
+        if (Config.ArtifactCheckCommand is { } check)
+        {
+            RunCommand("artifact-check-command", check, root, variables, status, commit, directory);
+        }
+
         retained.Verify();
         options.Progress($"Built and checked the release assets {string.Join(", ", retained.Files.Select(file => file.Name))}.");
         return retained;
@@ -1852,7 +1917,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         foreach (var hook in options.Hooks.For(step, before))
         {
             var snapshot = editable ? null : git.Snapshot();
-            hook(new ReleaseHookContext(step, git.Root, version, next, packages, [.. completed]));
+            hook(new ReleaseHookContext(step, git.Root, version, next, packages, [.. completed]) { SourceDateEpoch = sourceDateEpoch });
             if (snapshot is not null && !Same(snapshot, git.Snapshot()))
             {
                 throw new ReleaseException($"A hook {(before ? "before" : "after")} the {step.ToString().ToLowerInvariant()} step changed files. Only hooks of the prepare step and hooks before the next step may change files.");
@@ -1896,8 +1961,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private ReleaseResult Result(string tag, string commit, Dictionary<string, string> outcomes, string? developmentCommit, VerificationStatus status, int attempts) =>
         new(version, tag, commit, [.. packages!.All.Select(package => new ReleasedPackage(package.Id, package.FileName, package.ContentDigest, outcomes[package.Path]))], developmentCommit is null ? null : next, developmentCommit, status, attempts)
         {
-            Assets = assets is null ? [] : [.. assets.Files, new ReleaseAsset(Path.GetFileName(assets.Inventory), new FileInfo(assets.Inventory).Length, assets.InventorySha256)],
+            Assets = assets is null ? [] : assets.Inventory is null ? assets.Files : [.. assets.Files, new ReleaseAsset(Path.GetFileName(assets.Inventory), new FileInfo(assets.Inventory).Length, assets.InventorySha256!)],
             Attestation = attested.Count > 0 ? options.Attestation : null,
+            SbomAttestation = attested.Count > 0 ? options.SbomAttestation : null,
             AttestedFiles = attested,
             AttestedImages = attested.Count > 0 ? images : [],
             PrereleaseChannel = options.PrereleaseChannel,

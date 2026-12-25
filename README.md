@@ -85,19 +85,49 @@ The run tests and packs your projects, publishes version `0.1.0` of every packag
 
 If nuget.org rejects the packages, see [Limitations](docs/limitations.md). A failed run can be started again.
 
-## Extending the Workflow
+## Features
 
-Write [hooks](docs/hooks.md) in C# to run your own code before or after a release step, starting from the [examples](docs/examples.md). [Test a whole release](docs/testing.md) before running it for real.
+The workflow above uses v0.2.0. Some features [need a later version](docs/github-actions.md).
+
+- [Trusted Publishing](#3-enable-trusted-publishing) publishes to nuget.org without a stored API key. The first release [creates a new package](docs/limitations.md).
+- [Changelogs](docs/configuration.md#changelog) in Keep a Changelog or Intridea format become the notes of the release. The [release notes that GitHub generates](docs/configuration.md#github-release-notes) can be used instead.
+- [Dry Runs](docs/github-actions.md#dry-run) check a release and build its packages without publishing them.
+- [Preflight](docs/command-line.md#preflight) checks what a release needs, without changing anything.
+- [Validation](docs/configuration.md#validation) tests the files of the release before anything is committed or published.
+- [Recovery](docs/github-actions.md#release-artifact) continues a failed release without publishing twice.
+- [Several Packages per Release](docs/configuration.md) share one version.
+- [Version and Release References](docs/configuration.md#version-references) keep the version in other files current, and accept globs from 0.4.0.
+- [Markdown Section Editing](docs/markdown.md) replaces one section of a Markdown file in a hook.
+- [Next Development Version](docs/configuration.md#settings) can follow each release, as the next patch or a version that you choose.
+- [Git Identity](docs/configuration.md#git-identity) sets who makes the release commits and tags.
+- [Floating Tags](docs/configuration.md#floating-tags), such as `v1` and `v1.2`, follow the latest release.
+- [Semantic Releases](docs/configuration.md#semantic-releases) choose the version from commit messages.
+- [Maintenance Branches](docs/configuration.md#maintenance-branches) release patches of older versions.
+- [Prerelease Versions](docs/configuration.md#prereleases), such as `1.2.0-rc.1`, are marked as prereleases on nuget.org and GitHub.
+- [Prerelease Channels](docs/configuration.md#prerelease-channels) release a prerelease from each build that passes CI.
+- [GitHub-Only Releases](docs/configuration.md#releases-without-nuget) attach the packages to the GitHub Release and do not publish to nuget.org.
+- [Release Assets](docs/configuration.md#release-assets) attach executables and other files that your project builds.
+- [Files Built Elsewhere](docs/configuration.md#download-files-built-elsewhere), in [other jobs](docs/github-actions.md#release-files-built-by-other-jobs), in earlier releases, or on the web, can go into packages and release assets.
+- [Archive Checks](docs/configuration.md#content-audit) check, before publishing, that files in the packages other than build output come from Git or a download.
+- [Container Images](docs/configuration.md#container-images) that your build saves as files are [pushed to registries](docs/github-actions.md#publish-container-images).
+- [Build Provenance](docs/github-actions.md#attest-build-provenance) can sign the packages and release assets, and from 0.4.0 the container images, to show which workflow run they came from.
+- [SBOMs](docs/configuration.md#sbom), from 0.4.0, list what is in a release. npr can generate one for a release of only packages, or publish one that your project builds. It can also [sign it](docs/github-actions.md#attest-an-sbom) for every published file and image.
+- [Verification](docs/command-line.md#verify) checks that nuget.org serves a finished release. It can also check the build provenance of packages and release assets. From 0.4.0, it can check that of container images and of releases made with the reusable workflow, and SBOMs.
+- [Hooks and Project Commands](docs/hooks.md) run your code in a release. Hooks are C# code that runs before or after a release step. Commands can replace the default [validation and packing](docs/configuration.md#settings), and [run after a release](docs/configuration.md#callbacks) succeeds or fails. Start from the [examples](docs/examples.md).
+- [Testing a Release](docs/testing.md) runs a whole release in a test, with simulated nuget.org and GitHub, before you run it for real.
+- [Pinned Runners and Containers](docs/github-actions.md#run-on-a-pinned-runner-or-container) release on the same environment as your CI.
+- [Custom Jobs](docs/github-actions.md#action) run the release as an action inside your own job.
 
 ## Documentation
 
 - [GitHub Actions](docs/github-actions.md): the workflow inputs and outputs, the release artifact, and the action.
 - [Command Line](docs/command-line.md): the `npr prepare`, `npr release`, `npr preflight`, and `npr verify` commands.
 - [Configuration](docs/configuration.md): the version file, the changelog, [container images](docs/configuration.md#container-images), and every `npr.json` setting.
+- SBOMs, from 0.4.0: [configure or generate one](docs/configuration.md#sbom), [sign it](docs/github-actions.md#attest-an-sbom), and [verify it](docs/command-line.md#verify).
 - [Hooks](docs/hooks.md): C# code that runs before or after a release step.
 - [Updating Markdown Sections](docs/markdown.md): replace one section of a Markdown file in a hook.
 - [Examples](docs/examples.md): hooks that update version pins, audit packages, and notify, with tests.
-- [Testing a Release](docs/testing.md): a whole release in a test, without a real service.
+- [Testing a Release](docs/testing.md): a whole release in a test, with simulated nuget.org and GitHub.
 - [Limitations](docs/limitations.md): what npr does not do.
 
 ## Contributing

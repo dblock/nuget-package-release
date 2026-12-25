@@ -67,6 +67,23 @@ public sealed partial class Git
     }
 
     /// <summary>
+    /// Returns the files in the index, in the order of Git, without those that were deleted from the work tree. A submodule is one path. Files that a sparse checkout leaves out are listed.
+    /// </summary>
+    /// <returns>The paths, relative to the root, with forward slashes.</returns>
+    internal IReadOnlyList<string> TrackedFiles()
+    {
+        var deleted = List("--deleted").ToHashSet(StringComparer.Ordinal);
+        return [.. List("--cached").Distinct(StringComparer.Ordinal).Where(file => !deleted.Contains(file))];
+
+        string[] List(string kind)
+        {
+            var command = Command(["ls-files", "-z", kind]);
+            var result = runner.Run(command, Root, null, null, Utf8);
+            return result.Succeeded ? result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : throw ProcessRunner.Failure(command, result);
+        }
+    }
+
+    /// <summary>
     /// Returns the status codes and unquoted paths, empty when the work tree is clean. A rename or copy gives its new path.
     /// </summary>
     /// <returns>The two-letter status code and the path of each change.</returns>

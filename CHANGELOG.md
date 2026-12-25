@@ -9,6 +9,7 @@
 - [#72](https://github.com/dblock/nuget-package-release/pull/72): `npr verify --attestations sbom` checks that the SBOM signed for each file and image is that of the release - [@dblock](https://github.com/dblock).
 - [#73](https://github.com/dblock/nuget-package-release/pull/73): `npr verify --attestations` checks a public container image without a login - [@dblock](https://github.com/dblock).
 - [#74](https://github.com/dblock/nuget-package-release/pull/74): Stop a release before it publishes anything when a login variable of a container registry is not set. When a registry lets anyone read the repository, the release failed only at the image push, after the packages were published - [@dblock](https://github.com/dblock).
+- [#75](https://github.com/dblock/nuget-package-release/pull/75): Accept a glob, such as `samples/**/*.csproj`, in the `file` of `version-references` and `release-references`. Stop a release before it publishes anything when a reference sets a version in a file in `.github/workflows`, because GitHub refuses the push of such a change - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

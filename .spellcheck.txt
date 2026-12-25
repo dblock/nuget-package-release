@@ -15,3 +15,4 @@ zstd
 ATX
 setext
 UTF
+SBOMs

@@ -17,7 +17,7 @@ Read [Contributing](CONTRIBUTING.md) for setup, commands, tests, and PR rules, a
 - Verify registry visibility against the released version and the retained packages, never against the advanced development version.
 - Follow the [test rules](CONTRIBUTING.md#tests): no test reaches a real service, and runtime code stays close to fully covered.
 - npr releases itself with `.github/workflows/publish.yml`, which calls the local `release.yml` with `tool-ref` set to the dispatched commit. Keep it working with the defaults, without an `npr.json`.
-- Keep the README to what a first release needs: the version file, the workflow, and the setup steps. Settings, hooks, testing, command details, and limitations go in `docs/`, linked from the README.
+- Keep the README to what a first release needs, which is the version file, the workflow, and the setup steps, and to the Features list, with one line and a link for each feature. A change that adds a feature or a documentation page updates the README. Settings, hooks, testing, command details, and limitations go in `docs/`, linked from the README.
 - Keep the [examples](CONTRIBUTING.md#examples) and [benchmarks](CONTRIBUTING.md#benchmarks) working.
 - Validate as in [Contributing](CONTRIBUTING.md#setup-and-validation) before every push.
 

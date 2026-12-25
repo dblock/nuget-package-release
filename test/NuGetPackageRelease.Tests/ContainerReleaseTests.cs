@@ -68,6 +68,23 @@ public sealed class ContainerReleaseTests : IDisposable
     }
 
     [Fact]
+    public void PublishesNothingInAPublishPhaseWithoutTheLogin()
+    {
+        var artifacts = Path.Combine(fixture.Git.Temporary, "npr-release");
+        new ReleaseEngine(Options() with { ArtifactDirectory = artifacts }).Run(ReleaseMode.PreparePhase);
+        var handler = new FakeHandler();
+        using var http = new HttpClient(handler);
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { ArtifactDirectory = artifacts, Containers = new ContainerPublisher(_ => null, http) }).Run(ReleaseMode.PublishPhase));
+
+        Assert.EndsWith("\nregistry.example.com/example/widget: Set NPR_TEST_USER and NPR_TEST_TOKEN to log in to the registry.", error.Message, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+        Assert.Empty(fixture.Feed.Packages);
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
+        Assert.Empty(fixture.GitHub.Releases);
+    }
+
+    [Fact]
     public void FinishesTheRegistriesOnARerun()
     {
         registry.BeforeWrite = write => _ = write == "manifest latest" ? throw new ReleaseException("The registry manifest upload failed with HTTP 500.") : 0;
@@ -160,6 +177,8 @@ public sealed class ContainerReleaseTests : IDisposable
     {
         using var client = new HttpClient(new FakeHandler { Respond = request => new HttpResponseMessage(HttpStatusCode.Forbidden) });
         fixture.Commit("npr.json", Json);
+        fixture.Environment["NPR_TEST_USER"] = "user";
+        fixture.Environment["NPR_TEST_TOKEN"] = "secret";
         using var output = new StringWriter();
         using var error = new StringWriter();
 

@@ -8,6 +8,7 @@
 - [#71](https://github.com/dblock/nuget-package-release/pull/71): Add `"sbom": { "generate": "cyclonedx" }`, which publishes a CycloneDX SBOM of the released packages and their dependencies. The project installs nothing - [@dblock](https://github.com/dblock).
 - [#72](https://github.com/dblock/nuget-package-release/pull/72): `npr verify --attestations sbom` checks that the SBOM signed for each file and image is that of the release - [@dblock](https://github.com/dblock).
 - [#73](https://github.com/dblock/nuget-package-release/pull/73): `npr verify --attestations` checks a public container image without a login - [@dblock](https://github.com/dblock).
+- [#74](https://github.com/dblock/nuget-package-release/pull/74): Stop a release before it publishes anything when a login variable of a container registry is not set. When a registry lets anyone read the repository, the release failed only at the image push, after the packages were published - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

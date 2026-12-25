@@ -783,6 +783,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw new ReleaseException("The release asked for SBOM attestations, but the workflow created none, so nothing is published.");
         }
 
+        if (PublishesImages)
+        {
+            options.Containers!.CheckLogins(Config.Containers);
+        }
+
         if (options.Attestation is not null || options.SbomAttestation is not null)
         {
             attested = [.. prepared.Files.Where(file => file.Path != ReleaseAssets.Bundle).Select(file => new ReleaseAsset(Path.GetFileName(file.Path), file.Size, file.Sha256))];

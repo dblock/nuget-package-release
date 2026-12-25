@@ -230,7 +230,9 @@ public sealed class ContainerPublisherTests : IDisposable
             },
         };
         using var http = new HttpClient(handler);
-        var publisher = new ContainerPublisher(_ => null, http);
+        // Verification has no login. A release has one that may not push.
+        var login = false;
+        var publisher = new ContainerPublisher(_ => login ? "set" : null, http);
         ContainerTarget[] containers = [Settings() with { Auth = ContainerAuth.Variables, UsernameVariable = "USER_NAME", TokenVariable = "USER_TOKEN" }];
         IEnumerable<string> Tokens() => handler.Requests.Select(request => request.Line).Where(line => line.Contains("/token", StringComparison.Ordinal));
 
@@ -240,6 +242,7 @@ public sealed class ContainerPublisherTests : IDisposable
         Assert.Equal(index, verified.Bytes);
         Assert.Equal(["GET https://registry.example.com/token?scope=repository%3Awidget%3Apull"], Tokens());
 
+        login = true;
         foreach (var action in (Action[])[
             () => publisher.Preflight(containers, Version),
             () => publisher.Check(containers, assets, Version, true, progress.Add),
@@ -249,6 +252,32 @@ public sealed class ContainerPublisherTests : IDisposable
             Assert.Contains("The registry token request failed with HTTP 403.", Fails(action), StringComparison.Ordinal);
             Assert.Equal(["GET https://registry.example.com/token?scope=repository%3Awidget%3Apull%2Cpush"], Tokens());
         }
+    }
+
+    // Docker Hub and Quay let anyone read a public repository, so only the push would fail there.
+    [Theory]
+    [InlineData(null, null, "USER_NAME and USER_TOKEN")]
+    [InlineData("user", null, "USER_TOKEN")]
+    [InlineData("user", "", "USER_TOKEN")]
+    [InlineData("", "secret", "USER_NAME")]
+    public void RefusesAReleaseWithoutTheLoginVariables(string? username, string? token, string missing)
+    {
+        var handler = new FakeHandler { Respond = _ => FakeHandler.Json("""{"tags":[]}""") };
+        using var http = new HttpClient(handler);
+        var publisher = new ContainerPublisher(name => name == "USER_NAME" ? username : token, http);
+        ContainerTarget[] containers = [Settings() with { Auth = ContainerAuth.Variables, UsernameVariable = "USER_NAME", TokenVariable = "USER_TOKEN" }];
+
+        foreach (var action in (Action[])[
+            () => publisher.Preflight(containers, Version),
+            () => publisher.Check(containers, assets, Version, true, progress.Add),
+            () => publisher.Publish(containers, assets, Version, progress.Add)])
+        {
+            Assert.EndsWith($"\nregistry.example.com/widget: Set {missing} to log in to the registry.", Fails(action), StringComparison.Ordinal);
+        }
+
+        // A prerelease publishes no image, so it needs no login.
+        publisher.Check(containers, assets, ReleaseVersion.Parse("1.2.3-rc.1"), false, progress.Add);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]

@@ -12,6 +12,10 @@ For hooks and programs that use the library, `ReleaseOptions.Attestations`, a li
 
 A stable release, `npr preflight`, `npr prepare`, and a dry run now stop when a login variable of a `containers` entry with `"auth": "variables"` is not set. Before, a registry that lets anyone read a public repository, such as Docker Hub, let them continue without a login. Set the variables, also for a dry run in a fork. A prerelease publishes no image and needs no login.
 
+A release, `npr preflight`, and `npr prepare` now stop when a `version-references` or `release-references` pattern matches in a file in `.github/workflows`. GitHub refuses the push of such a change with the token of a workflow, and the push came after the packages were published. This also applies to a release from your own machine, where the push could work before. A channel does not set `release-references`, so there only `version-references` are checked for this. Remove the reference, and update the version in the workflow with a pull request.
+
+A `file` with `*`, `?`, `[`, or `{` that is not the name of an existing file is now a glob. It was an error before.
+
 ## Upgrading to 0.3.0
 
 0.3.0 renames public names to the ones shared with the [sibling release libraries](https://github.com/dblock/releases-as-code/blob/master/design/names.md). These are breaking changes. The old names are not accepted. A release does the same work as before.

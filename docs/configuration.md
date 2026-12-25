@@ -83,8 +83,24 @@ Update other files that hold the version, such as a constant or an install comma
 - `release-references` are set to the release version, also a prerelease, and stay there. A channel changes neither them nor the changelog.
 - A pattern is a .NET regular expression with exactly one capture group, which is replaced in every match. Each line is matched on its own.
 - A missing file or a pattern that matches nothing stops the release before any change.
+- A match in a file in `.github/workflows` stops the release too, because the token of a workflow cannot push a change to it. This includes a release from your own machine. Update the version there with a pull request. A channel does not stop for `release-references`, because it does not change them.
 - Patterns are JSON strings, so write each backslash twice. Capture only the version: `([0-9.]+)` also takes a period that ends a sentence.
 - Each match times out after one second.
+
+When the same version is in many files, `file` can be a glob. This needs 0.4.0, which is not released yet:
+
+```json
+{ "release-references": [{ "file": "samples/**/*.csproj", "pattern": "Include=\"Example\\.Widget\" Version=\"([^\"]+)\"" }] }
+```
+
+- `*` and `?` stop at `/`. `**` matches any number of directories, and must stand alone between slashes. `[ab]`, `[!ab]`, and `{a,b}` work too. An existing file with exactly that name is not a glob.
+- Only files that Git tracks match, so `bin/` and `obj/` stay out. A file that a [hook](hooks.md) adds is not tracked yet, so it matches in that release only when the hook also runs `git add` for it. A deleted file does not match. A file that a sparse checkout leaves out stops the release. A file named literally does not have to be tracked. A symbolic link that matches stops the release.
+- A glob with a backslash, an empty segment, or a `.` or `..` segment is an error.
+- Every matching file with a match of the pattern gets the version. The others are skipped, such as a project that does not use the package, or a file that is not UTF-8 text.
+- A glob without a file, or without a match in any file, stops the release.
+- `**/*.md` also matches your changelog and upgrade guides, which name old versions. Choose a glob and a pattern that leave them alone.
+
+Because files are skipped, a glob cannot prove that every file is covered. The output of `npr preflight`, `npr prepare`, and `npr release` names the files that are set and the ones that are skipped. Use one entry per file when each of them must have the version.
 
 ## Semantic Releases
 

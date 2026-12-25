@@ -646,7 +646,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 {
                     // Notes are generated from the commit the release starts from, before any file changes.
                     generated = channel is null ? Generate(guard.Source, tag) : ChannelNotes(guard.Source, tag, channel, guard.Previous);
-                    notes = (channel is null ? Prepare(root, versionFile) : PrepareChannel(root, versionFile)) ?? generated ?? notes;
+                    notes = (channel is null ? Prepare(root, versionFile) : PrepareChannel(versionFile)) ?? generated ?? notes;
                 }, editable: true);
                 edits = git.ChangedPaths();
             }
@@ -962,7 +962,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             // A preflight runs no hooks, so it checks the download directories and the references without the capture step.
             FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
-            CheckReferences(root);
+            CheckReferences(options.Progress);
             var state = rerun ? $"{guard.Branch} is clean, and {remote} has {tag} from an earlier run of this release."
                 : channel is null ? $"{guard.Branch} is clean and at the tip of {remote}/{guard.Branch}, and {tag} is not taken."
                 : guard.ReleaseCommit is null ? $"The checkout is clean and on {remote}/{guard.Branch}, and the next prerelease of the {channel} channel is {tag}."
@@ -1108,20 +1108,22 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private void GuardStep(string root) => Step(ReleaseStep.Capture, () =>
     {
         FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
-        CheckReferences(root);
+        CheckReferences();
     });
 
-    // A renamed file or a reworded line stops the release before any change.
-    private void CheckReferences(string root)
+    // A renamed file or a reworded line stops the release before any change. Only a preflight reports the files of globs here, because a release does so when it sets them.
+    private void CheckReferences(Action<string>? progress = null)
     {
         foreach (var reference in Config.VersionReferences)
         {
-            reference.Check(root, "version-references");
+            reference.Check(git, version, "version-references", progress);
         }
 
+        // A channel leaves the release references alone, so it may have one in a workflow.
+        var applied = options.PrereleaseChannel is null;
         foreach (var reference in Config.ReleaseReferences)
         {
-            reference.Check(root, "release-references");
+            reference.Check(git, version, "release-references", applied ? progress : null, refuseWorkflows: applied);
         }
     }
 
@@ -1522,12 +1524,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             .FirstOrDefault();
 
     // Only the version file and the version references change: the changelog and the release references describe stable releases.
-    private string? PrepareChannel(string root, VersionFile versionFile)
+    private string? PrepareChannel(VersionFile versionFile)
     {
         File.WriteAllText(versionFile.Path, versionFile.WithVersion(version));
         foreach (var reference in Config.VersionReferences)
         {
-            reference.Apply(root, version, "version-references");
+            reference.Apply(git, version, "version-references", options.Progress);
         }
 
         return null;
@@ -1779,12 +1781,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         foreach (var reference in Config.VersionReferences)
         {
-            reference.Apply(root, version, "version-references");
+            reference.Apply(git, version, "version-references", options.Progress);
         }
 
         foreach (var reference in Config.ReleaseReferences)
         {
-            reference.Apply(root, version, "release-references");
+            reference.Apply(git, version, "release-references", options.Progress);
         }
 
         if (ChangelogFile(root) is not { } changelog)
@@ -1922,7 +1924,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             foreach (var reference in Config.VersionReferences)
             {
-                reference.Apply(root, next!, "version-references");
+                reference.Apply(git, next!, "version-references", options.Progress);
             }
         }
         catch (ReleaseException exception)

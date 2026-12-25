@@ -13,7 +13,7 @@ public sealed class ContainerPublisher
     /// <param name="environment">Reads an environment variable, for the logins.</param>
     /// <param name="http">The client for the registries and their token services. It must not follow redirects.</param>
     public ContainerPublisher(Func<string, string?> environment, HttpClient http)
-        : this((settings, access) => new ContainerRegistry(http, new Uri($"https://{settings.Registry}/"), settings.Repository, Credentials(settings, environment), access))
+        : this((settings, access) => new ContainerRegistry(http, new Uri($"https://{settings.Registry}/"), settings.Repository, Login(settings, access, environment), access))
     {
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(http);
@@ -22,7 +22,24 @@ public sealed class ContainerPublisher
     internal ContainerPublisher(Func<ContainerTarget, ContainerAccess, IContainerRegistry> open) => this.open = open;
 
     /// <summary>
-    /// The login of an entry, or null to ask anonymously when a variable is not set.
+    /// The login of an entry for an access. To push, it fails when a variable that the entry names is not set, because a registry such as Docker Hub lets anyone read a public repository, and would refuse only the images, after the packages are published.
+    /// </summary>
+    private static RegistryCredentials? Login(ContainerTarget settings, ContainerAccess access, Func<string, string?> environment)
+    {
+        if (access == ContainerAccess.Push && settings.Auth == ContainerAuth.Variables)
+        {
+            var missing = new[] { settings.UsernameVariable!, settings.TokenVariable! }.Where(name => string.IsNullOrEmpty(environment(name))).ToList();
+            if (missing.Count > 0)
+            {
+                throw new ReleaseException($"Set {string.Join(" and ", missing)} to log in to the registry.");
+            }
+        }
+
+        return Credentials(settings, environment);
+    }
+
+    /// <summary>
+    /// The login of an entry, or null when a variable is not set.
     /// </summary>
     internal static RegistryCredentials? Credentials(ContainerTarget settings, Func<string, string?> environment)
     {
@@ -130,7 +147,7 @@ public sealed class ContainerPublisher
         var found = new List<string>();
         Each(containers, "The container check", settings =>
         {
-            // A registry such as ghcr.io refuses an anonymous push here, before the packages are published. Docker Hub and Quay grant only the read, so a missing login shows there when the images are pushed.
+            // This asks to push, so that a missing login stops the release before the packages are published.
             var registry = open(settings, ContainerAccess.Push);
             var taken = registry.Tags().Contains(version.ToString());
             found.Add(taken
@@ -139,6 +156,11 @@ public sealed class ContainerPublisher
         });
         return string.Join(" ", found);
     }
+
+    /// <summary>
+    /// Fails when a login variable of an entry is not set, without asking a registry. A publish phase can run without the variables that the prepare phase had.
+    /// </summary>
+    internal void CheckLogins(IReadOnlyList<ContainerTarget> containers) => Each(containers, "The container login check", settings => open(settings, ContainerAccess.Push));
 
     /// <summary>
     /// Pushes to each registry what it lacks, then reads every tag back. A failed registry does not stop the others.

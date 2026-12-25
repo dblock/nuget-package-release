@@ -10,6 +10,8 @@ If you use a custom [`runner`](docs/hooks.md), update its `NuGetPackageRelease` 
 
 For hooks and programs that use the library, `ReleaseOptions.Attestations`, a list of `AttestationKind`, replaces `RequireAttestation`. Use `[AttestationKind.BuildProvenance]` for `true`, and leave it out for `false`.
 
+A stable release, `npr preflight`, `npr prepare`, and a dry run now stop when a login variable of a `containers` entry with `"auth": "variables"` is not set. Before, a registry that lets anyone read a public repository, such as Docker Hub, let them continue without a login. Set the variables, also for a dry run in a fork. A prerelease publishes no image and needs no login.
+
 ## Upgrading to 0.3.0
 
 0.3.0 renames public names to the ones shared with the [sibling release libraries](https://github.com/dblock/releases-as-code/blob/master/design/names.md). These are breaking changes. The old names are not accepted. A release does the same work as before.

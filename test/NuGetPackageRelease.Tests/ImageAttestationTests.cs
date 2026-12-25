@@ -63,6 +63,8 @@ public sealed class ImageAttestationTests : IDisposable
 
         // Outside GitHub Actions, the publish phase needs no uploaded artifact.
         fixture.Environment.Remove("GITHUB_ACTIONS");
+        fixture.Environment["NPR_TEST_USER"] = "user";
+        fixture.Environment["NPR_TEST_TOKEN"] = "secret";
 
         // The registry already has the image under every tag, so the command only reads it.
         remote = [];

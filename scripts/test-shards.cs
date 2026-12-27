@@ -9,6 +9,8 @@ using System.Xml.Linq;
 // A sharded run names these projects, so another test project in the solution would not run there.
 string[] projects = ["examples/Release.Tests/Release.Tests.csproj", "test/NuGetPackageRelease.Tests/NuGetPackageRelease.Tests.csproj"];
 
+const int ExamplesWeight = 200;
+
 // Rough seconds of the slow classes, only to balance the shards. A new or renamed class still runs.
 var weights = new Dictionary<string, int>(StringComparer.Ordinal)
 {
@@ -72,7 +74,9 @@ int Plan(string assembly, int shard, int count, string directory)
     File.WriteAllLines(Path.Combine(directory, "classes.txt"), classes);
 
     // The slowest class goes first, each to the shard with the least work.
+    // The first shard also runs the examples, which take about as long as ExamplesWeight.
     var totals = new int[count];
+    totals[0] = ExamplesWeight;
     foreach (var item in classes.Select(name => (Name: name, Weight: weights.GetValueOrDefault(name[(name.LastIndexOf(".", StringComparison.Ordinal) + 1)..], 10))).OrderByDescending(item => item.Weight).ThenBy(item => item.Name, StringComparer.Ordinal))
     {
         var lightest = Array.IndexOf(totals, totals.Min());

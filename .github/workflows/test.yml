@@ -23,11 +23,14 @@ jobs:
         entry:
           - { dotnet: '10', os: ubuntu-latest, shard: 1, shards: 1 }
           - { dotnet: '11', os: ubuntu-latest, shard: 1, shards: 1 }
-          - { dotnet: '11', os: macos-latest, shard: 1, shards: 2 }
-          - { dotnet: '11', os: macos-latest, shard: 2, shards: 2 }
-          - { dotnet: '11', os: windows-latest, shard: 1, shards: 3 }
-          - { dotnet: '11', os: windows-latest, shard: 2, shards: 3 }
-          - { dotnet: '11', os: windows-latest, shard: 3, shards: 3 }
+          - { dotnet: '11', os: macos-latest, shard: 1, shards: 4 }
+          - { dotnet: '11', os: macos-latest, shard: 2, shards: 4 }
+          - { dotnet: '11', os: macos-latest, shard: 3, shards: 4 }
+          - { dotnet: '11', os: macos-latest, shard: 4, shards: 4 }
+          - { dotnet: '11', os: windows-latest, shard: 1, shards: 4 }
+          - { dotnet: '11', os: windows-latest, shard: 2, shards: 4 }
+          - { dotnet: '11', os: windows-latest, shard: 3, shards: 4 }
+          - { dotnet: '11', os: windows-latest, shard: 4, shards: 4 }
     env:
       DOTNET_NOLOGO: true
       DOTNET_ROLL_FORWARD: ${{ matrix.entry.dotnet == '11' && 'Major' || 'Minor' }}
@@ -112,7 +115,7 @@ jobs:
           pattern: test-shard-*
           path: ${{ runner.temp }}/shards
       - name: Check That Every Class Ran Once
-        run: dotnet run scripts/test-shards.cs check "$RUNNER_TEMP/shards" macos-latest=2 windows-latest=3
+        run: dotnet run scripts/test-shards.cs check "$RUNNER_TEMP/shards" macos-latest=4 windows-latest=4
   action:
     name: Prepare a Release With the Action on ${{ matrix.entry.name }}
     runs-on: ${{ matrix.entry.os }}

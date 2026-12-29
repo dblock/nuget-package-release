@@ -375,7 +375,7 @@ The three settings go together and need `github` in `destinations`. With [`downl
 
 ### SBOM
 
-An SBOM, a software bill of materials, lists what is in the packages, images, and other files of a release. For packages, one setting is enough. This needs 0.4.0, which is not released yet:
+An SBOM, a software bill of materials, lists what is in the packages, images, and other files of a release. One setting is enough. This needs 0.4.0, which is not released yet:
 
 ```json
 {
@@ -386,13 +386,15 @@ An SBOM, a software bill of materials, lists what is in the packages, images, an
 npr then lists the packages and their dependencies with [CycloneDX for .NET](https://github.com/CycloneDX/cyclonedx-dotnet), and attaches `sbom.cdx.json` to the GitHub Release. You install nothing, and your checkout does not change.
 
 - The versions are those that NuGet restored when the packages were built. Someone who installs a package can get other versions within its ranges. Commit [`packages.lock.json`](https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files#locking-dependencies), so that a rerun restores the same versions.
-- Indirect dependencies and projects that a package references are listed. Packages that only tests or other unreleased projects use are not. A project that the release does not publish has no package URL.
+- Indirect dependencies and projects that a package references are listed. Packages that only tests or other unreleased projects use are not. A project that the release does not publish has no package URL. Neither have the released packages when neither `destinations` nor a [channel](#prerelease-channels) sends them to nuget.org, because a URL would mean a package there.
 - A package that only the build uses, such as an analyzer, is not listed when its reference has `PrivateAssets="all"`. Without that, a released library depends on it, so it is listed. A tool has no such dependencies, so an analyzer of a tool is not listed. A package with assemblies is always listed, and so is an analyzer that depends on one.
 - A self-contained tool is listed with the .NET runtime of each platform that it ships. npr reads that from the `.runtimeconfig.json` and `.deps.json` files in the package. A tool with `PublishAot` or `PublishSingleFile` has no such files, so it stops the release and needs a path instead. The small program that starts a tool, from `Microsoft.NETCore.App.Host`, is not listed.
 - Several packages share one SBOM. The first by package ID is its main component, and the others are components with their dependencies.
-- The same commit and restore give the same file in any directory. The time is that of the commit the release started from. User names, passwords, and tokens in URLs are left out.
+- The same commit and restore give the same file in any directory. With container images, this needs image files that are the same too, because the SBOM has their digests. The time is that of the commit the release started from. User names, passwords, and tokens in URLs are left out.
 - Every package needs one project in the checkout with its package ID, which `pack` restores there. A package that is packed from a `.nuspec` file or elsewhere needs a path instead.
-- It describes only packages, so it is an error with `assets` or `containers`.
+- For [container images](#container-images), it also lists each image and the packages of its operating system. See [Images in a Generated SBOM](#images-in-a-generated-sbom).
+- For [release assets](#release-assets), it lists only the packages of the release and their dependencies. If your files hold anything else, publish an SBOM that your project builds.
+- npr reads the restored packages before `package-command` runs, so that command can restore again for other platforms. No asset can have the name `sbom.cdx.json`.
 - npr installs CycloneDX 6.3.2 in a temporary directory, from the NuGet sources of the repository. It needs nuget.org or another source that has this version. CycloneDX itself reads only the packages that NuGet restored, and contacts no source. When the installation or the tool fails, the release stops before anything is published, also in a dry run.
 
 To publish an SBOM that your project builds, set its path instead. Build it with `package-command` or a [hook](hooks.md), or [download](#download-files-built-elsewhere) it:
@@ -408,9 +410,21 @@ To publish an SBOM that your project builds, set its path instead. Build it with
 - The path is relative to the root, with no wildcards. It does not need `assets` or `artifact-check-command`. The rules for [asset names](#release-assets) apply.
 - npr attaches the file to the GitHub Release once, also when a glob of `assets` selects it, and lists it in the inventory of the assets. Without `assets`, there is no inventory. An image glob of `containers` never selects it.
 - Build the same file in a rerun, too. Use a fixed serial number or namespace, and `SOURCE_DATE_EPOCH` for the time. `package-command` gets it, and a hook reads it from `context.SourceDateEpoch`.
-- If a container image has a base with operating system packages, list those in the SBOM too. npr cannot tell that they are missing.
+- If you publish container images, list the packages of their operating system too. npr cannot tell that they are missing.
 
 An SBOM with other contents is never replaced on GitHub, so a rerun that makes another one stops there. Both forms need `github` in `destinations`. To sign the SBOM for every published file and image, set [`attestations: sbom`](github-actions.md#attest-an-sbom).
+
+#### Images in a Generated SBOM
+
+npr reads the packages from the image files, without Docker or a network connection. An `os-release` file or package database of more than 64 MiB, or more than 256 MiB in one image, stops the release.
+
+| Image | Listed |
+| --- | --- |
+| Alpine, Wolfi, Debian, Ubuntu, distroless, and others with apk or dpkg | The image in each repository, its operating system, and every installed package. |
+| `FROM scratch` | The image in each repository. |
+| Fedora, Red Hat, and other systems without apk or dpkg | The release stops, because npr cannot read their packages. Publish an SBOM that your project builds. |
+
+npr does not find programs, libraries, or npm packages that a `Dockerfile` copies or downloads into the image. An image without an `os-release` file and a package database, such as `busybox`, counts as `FROM scratch`. A prerelease or channel build lists its images in the same way, although npr does not push them. If your images hold such files, publish an SBOM that your project builds.
 
 ## Container Images
 

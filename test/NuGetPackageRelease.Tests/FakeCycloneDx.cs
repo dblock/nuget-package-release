@@ -30,7 +30,9 @@ public sealed class FakeCycloneDx : IDisposable
         var failure = Environment.GetEnvironmentVariable("FAKE_CYCLONEDX_FAILURE");
         if (failure == "exit")
         {
-            Console.Error.WriteLine("Unable to read https://user:hunter2@packages.example.com/index.json?token=hunter2.");
+            // The line endings of Windows on every platform.
+            Console.Error.Write("Unable to read https://user:hunter2@packages.example.com/index.json?token=hunter2.\r\n");
+            Console.Error.Write("Unable to read https://user:hunter2/x@packages.example.com/index.json.\r\n");
             return 4;
         }
 

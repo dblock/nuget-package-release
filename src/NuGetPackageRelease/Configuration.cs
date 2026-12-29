@@ -502,7 +502,6 @@ public sealed partial record Configuration
         }
 
         CheckBranchUpdates(name);
-        CheckGeneratedSbom(name);
         if (Assets.Count == 0 && Sbom?.Path is null && (PackageCommand is not null || ArtifactCheckCommand is not null))
         {
             throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\" or an \"sbom\" path.");
@@ -529,20 +528,6 @@ public sealed partial record Configuration
         }
 
         return this;
-    }
-
-    /// <summary>
-    /// Checks that a generated SBOM covers everything that the release publishes. Every release publishes packages, so there is always something to describe.
-    /// </summary>
-    /// <param name="name">The name of the configuration for messages.</param>
-    /// <exception cref="ReleaseException">The release also publishes images or assets, of which npr does not know the contents.</exception>
-    internal void CheckGeneratedSbom(string name)
-    {
-        if (Sbom?.Format is not null && (Containers.Count > 0 || Assets.Count > 0))
-        {
-            var (setting, files) = Containers.Count > 0 ? ("containers", "images") : ("assets", "assets");
-            throw new ReleaseException($"{name} sets \"sbom\" to generate an SBOM, which describes only the packages, and also sets \"{setting}\". Set \"sbom\" to the path of an SBOM that covers the {files} too.");
-        }
     }
 
     private static List<ContainerTarget> ContainerEntries(JsonElement value, string setting)

@@ -57,7 +57,7 @@ internal sealed partial record ReleaseAssets(string Directory, string? Inventory
         ArgumentNullException.ThrowIfNull(reserved);
         var inventory = $"{name}-{version}.assets.json";
         var taken = new HashSet<string>(reserved.Append(Bundle).Append(inventory), StringComparer.OrdinalIgnoreCase);
-        var sources = Select(root, patterns);
+        var sources = new SortedSet<string>(Select(root, patterns), StringComparer.Ordinal);
         if (sbom is not null)
         {
             sources.Add(sbom);
@@ -125,7 +125,14 @@ internal sealed partial record ReleaseAssets(string Directory, string? Inventory
         }
     }
 
-    private static SortedSet<string> Select(string root, IReadOnlyList<string> patterns)
+    /// <summary>
+    /// Finds the files that match the globs.
+    /// </summary>
+    /// <param name="root">The repository root.</param>
+    /// <param name="patterns">Repository-relative globs, each of which must match at least one regular file.</param>
+    /// <returns>The full paths, in order.</returns>
+    /// <exception cref="ReleaseException">A glob matches nothing or a symbolic link.</exception>
+    public static IReadOnlyCollection<string> Select(string root, IReadOnlyList<string> patterns)
     {
         var selected = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var pattern in patterns)
@@ -230,7 +237,7 @@ internal sealed partial record ReleaseAssets(string Directory, string? Inventory
         return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
-    private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+    internal static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
 
     // GitHub renames assets with other characters, so a rerun could not find them by name.
     [GeneratedRegex(@"^(?!\.)[A-Za-z0-9._-]+(?<!\.)$")]

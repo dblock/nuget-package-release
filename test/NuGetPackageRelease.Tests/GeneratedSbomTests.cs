@@ -180,7 +180,7 @@ public sealed class GeneratedSbomTests : IClassFixture<FakeCycloneDx>, IDisposab
     }
 
     [Theory]
-    [InlineData("exit", "CycloneDX 6.3.2 could not describe Example.Widget for the SBOM, so nothing is published.\nUnable to read https://packages.example.com/index.json")]
+    [InlineData("exit", "CycloneDX 6.3.2 could not describe Example.Widget for the SBOM, so nothing is published.\nUnable to read https://packages.example.com/index.json\n(npr does not show this line, because a URL in it can have a password.)")]
     [InlineData("paths", "CycloneDX 6.3.2 could not describe Example.Widget for the SBOM, so nothing is published.\nFailed for ./a.cs, <temp>/")]
     [InlineData("silent", "CycloneDX 6.3.2 could not describe Example.Widget for the SBOM, so nothing is published.")]
     [InlineData("text", "The generated SBOM of Example.Widget is not valid JSON, so nothing is published.")]
@@ -384,15 +384,106 @@ public sealed class GeneratedSbomTests : IClassFixture<FakeCycloneDx>, IDisposab
     }
 
     [Fact]
-    public void RefusesAssetsInAConfigurationFromCodeBeforeAnythingRuns()
+    public void DescribesThePackagesAndTheImagesAmongTheAssets()
     {
-        var config = Config with { Assets = ["out/*"], PackageCommand = ["git", "--version"], ArtifactCheckCommand = ["git", "--version"] };
+        // Another restore of the package command is not the one that made the package.
+        var restores = Directory.CreateDirectory(Path.Combine(fixture.Git.Path, "Widget", "obj")).FullName;
+        fixture.Commit(".gitignore", "bin/\nobj/\nout/\n");
+        Asset("widget-amd64.tar", ImageArchive.Image([ImageArchive.Layer(("etc/os-release", "ID=wolfi\n"), ("lib/apk/db/installed", "P:musl\nV:1-r0\nA:x86_64\nL:MIT\n"))]));
+        Asset("notes.txt", "Notes."u8.ToArray());
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
+        var registry = new FakeContainerRegistry();
+        var config = Configuration.Parse("""
+            {"validation": [], "github-repository": "example/widget", "sbom": {"generate": "cyclonedx"}, "destinations": ["nuget", "github", "container"],
+             "assets": ["out/*"], "package-command": ["git", "-c", "alias.drop=!rm -f Widget/obj/project.assets.json", "drop"], "artifact-check-command": ["git", "--version"],
+             "containers": [{"registry": "registry.example.com", "repository": "example/widget", "images": ["*.tar"], "auth": "variables", "username-variable": "NPR_TEST_USER", "token-variable": "NPR_TEST_TOKEN"},
+                            {"registry": "registry.example.com", "repository": "example/copy", "images": ["widget-*"], "auth": "variables", "username-variable": "NPR_TEST_USER", "token-variable": "NPR_TEST_TOKEN"}]}
+            """);
 
-        var error = fixture.Fails(ReleaseMode.Prepare, config);
+        new ReleaseEngine(fixture.Options(config) with { Containers = new ContainerPublisher((_, _) => registry) }).Run(ReleaseMode.Release);
 
-        Assert.Equal("The configuration sets \"sbom\" to generate an SBOM, which describes only the packages, and also sets \"assets\". Set \"sbom\" to the path of an SBOM that covers the assets too.", error.Message);
-        Assert.Empty(fixture.Progress);
-        Assert.False(Directory.Exists(fixture.Artifacts));
+        Assert.False(File.Exists(Path.Combine(restores, "project.assets.json")));
+        var assets = fixture.GitHub.Releases["v1.2.3"].Assets;
+        Assert.Contains("Example.Widget-1.2.3.assets.json", assets.Keys);
+        var sbom = JsonNode.Parse(assets[Name].Bytes)!;
+        const string Musl = "pkg:apk/wolfi/musl@1-r0?arch=x86_64&distro=wolfi";
+        Assert.Equal(["Example.Logging 3.0.0", "Example.Text 2.0.0", "musl 1-r0", "registry.example.com/example/copy 1.2.3", "registry.example.com/example/widget 1.2.3", "wolfi "], Components(sbom).Order(StringComparer.Ordinal));
+        var images = DependsOn(sbom, "pkg:nuget/Example.Widget@1.2.3").Where(reference => reference.StartsWith("pkg:oci/", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, images.Count);
+        Assert.All(images, image => Assert.Equal(["os/wolfi", Musl], DependsOn(sbom, image)));
+        Assert.All(images, image => Assert.Contains(image.Split('@', '?')[1], registry.Manifests.Keys));
+    }
+
+    [Fact]
+    public void GivesNoPackageUrlToAPackageThatIsOnlyOnGitHub()
+    {
+        fixture.Run(ReleaseMode.Prepare, Config with { Destinations = [Destination.GitHub] });
+
+        var sbom = JsonNode.Parse(File.ReadAllBytes(Path.Combine(fixture.Artifacts, "assets", Name)))!;
+        var main = sbom["metadata"]!["component"]!;
+        Assert.Equal("Example.Widget@1.2.3", (string)main["bom-ref"]!);
+        Assert.Null(main["purl"]);
+        Assert.Equal(["pkg:nuget/Example.Logging@3.0.0"], DependsOn(sbom, "Example.Widget@1.2.3"));
+        Assert.DoesNotContain("pkg:nuget/Example.Widget", sbom.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KeepsTheReferencesBetweenPackagesWithoutPackageUrls()
+    {
+        fixture.Write("Example.Core/Example.Core.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        fixture.Write("Widget/Example.Widget.csproj", Widget("\n    <ProjectReference Include=\"../Example.Core/Example.Core.csproj\" />"));
+        fixture.Write("Example.slnx", "<Solution>\n  <Project Path=\"Widget/Example.Widget.csproj\" />\n  <Project Path=\"Example.Core/Example.Core.csproj\" />\n</Solution>\n");
+
+        var sbom = JsonNode.Parse(Generate(Pack(), published: false))!;
+
+        Assert.Equal("Example.Core@1.2.3", (string)sbom["metadata"]!["component"]!["bom-ref"]!);
+        Assert.Equal(["Example.Logging 3.0.0", "Example.Text 2.0.0", "Example.Widget 1.2.3"], Components(sbom).Order(StringComparer.Ordinal));
+        Assert.Equal(["Example.Core@1.2.3", "pkg:nuget/Example.Logging@3.0.0"], DependsOn(sbom, "Example.Widget@1.2.3"));
+        Assert.DoesNotContain("pkg:nuget/Example.Core", sbom.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("pkg:nuget/Example.Widget", sbom.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KeepsThePackageUrlOfAPackageThatAChannelPublishes()
+    {
+        fixture.Run(ReleaseMode.Prepare, Config with { Destinations = [Destination.GitHub], Channels = new Dictionary<string, Channel> { ["next"] = new() { Destinations = [Destination.GitHub, Destination.NuGet] } } });
+
+        var sbom = JsonNode.Parse(File.ReadAllBytes(Path.Combine(fixture.Artifacts, "assets", Name)))!;
+        Assert.Equal("pkg:nuget/Example.Widget@1.2.3", (string)sbom["metadata"]!["component"]!["purl"]!);
+    }
+
+    [Fact]
+    public void StopsForAnImageThatItCannotReadBeforeAnythingIsPublished()
+    {
+        fixture.Commit(".gitignore", "bin/\nobj/\nout/\n");
+        Asset("widget.tar", ImageArchive.Image([ImageArchive.Layer(("etc/os-release", "ID=fedora\n"))]));
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
+        var registry = new FakeContainerRegistry();
+        var config = Configuration.Parse("""
+            {"validation": [], "github-repository": "example/widget", "sbom": {"generate": "cyclonedx"}, "destinations": ["nuget", "github", "container"],
+             "assets": ["out/*"], "package-command": ["git", "--version"], "artifact-check-command": ["git", "--version"],
+             "containers": [{"registry": "registry.example.com", "repository": "example/widget", "images": ["*.tar"], "auth": "variables", "username-variable": "NPR_TEST_USER", "token-variable": "NPR_TEST_TOKEN"}]}
+            """);
+
+        var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(fixture.Options(config) with { Containers = new ContainerPublisher((_, _) => registry) }).Run(ReleaseMode.Release));
+
+        Assert.StartsWith("Describing widget.tar in the SBOM failed. ", error.Message, StringComparison.Ordinal);
+        Assert.Empty(registry.Manifests);
+        AssertNothingPublished();
+    }
+
+    [Fact]
+    public void StopsForAnAssetWithTheNameOfTheGeneratedSbom()
+    {
+        fixture.Commit(".gitignore", "bin/\nobj/\nout/\n");
+        Asset(Name, "{}"u8.ToArray());
+
+        var error = fixture.Fails(ReleaseMode.Release, Config with { Assets = ["out/*"], PackageCommand = ["git", "--version"], ArtifactCheckCommand = ["git", "--version"] });
+
+        Assert.Equal("The release asset out/sbom.cdx.json has the name of the generated SBOM. Rename it, or set \"sbom\" to its path to publish it instead.", error.Message);
+        AssertNothingPublished();
     }
 
     [Fact]
@@ -467,7 +558,9 @@ public sealed class GeneratedSbomTests : IClassFixture<FakeCycloneDx>, IDisposab
     private IReadOnlyList<PackageFile> Pack() =>
         new Packer(fixture.Runner).Pack(fixture.Git.Path, ["dotnet", "pack", "--configuration", "Release"], ReleaseFixture.Version, Path.Combine(fixture.Git.Temporary, "packages")).Packages;
 
-    private byte[] Generate(IReadOnlyList<PackageFile> packages) => new SbomGenerator(fixture.Runner).Generate(fixture.Git.Git.Root, packages, ArtifactDirectory, ReleaseFixture.Now);
+    private void Asset(string name, byte[] contents) => File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(fixture.Git.Path, "out")).FullName, name), contents);
+
+    private byte[] Generate(IReadOnlyList<PackageFile> packages, bool published = true) => CycloneDxDocument.Merge(new SbomGenerator(fixture.Runner).Describe(fixture.Git.Git.Root, packages, ArtifactDirectory, published), [], ReleaseFixture.Now);
 
     // Every file of the checkout, also those that Git ignores, and the packages.
     private List<string> Snapshot() =>

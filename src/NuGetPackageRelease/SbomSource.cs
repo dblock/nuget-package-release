@@ -12,7 +12,7 @@ public enum SbomFormat
 }
 
 /// <summary>
-/// Where the software bill of materials (SBOM) of a release comes from: a file that the project builds, or npr, which generates one from the released packages.
+/// Where the software bill of materials (SBOM) of a release comes from: a file that the project builds, or npr, which generates one from the released packages and container images.
 /// </summary>
 public sealed record SbomSource
 {
@@ -51,7 +51,7 @@ public sealed record SbomSource
     }
 
     /// <summary>
-    /// An SBOM that npr generates. It describes only the released packages and their dependencies, so a release with containers or assets needs <see cref="FromPath"/>.
+    /// An SBOM that npr generates. It describes the released packages, their dependencies, and the container images with their operating system packages. A release whose assets or images hold anything else needs <see cref="FromPath"/>.
     /// </summary>
     /// <param name="format">The format.</param>
     /// <returns>The source.</returns>

@@ -44,10 +44,24 @@ internal static class ImageArchive
     {
         var shared = Encoding.UTF8.GetBytes("shared layer");
         var own = Encoding.UTF8.GetBytes($"{content} for {architecture} {variant}");
-        var extra = variant is null ? string.Empty : $",\"variant\":\"{variant}\"";
-        var config = Encoding.UTF8.GetBytes($"{{\"os\":\"linux\",\"architecture\":\"{architecture}\"{extra},\"rootfs\":{{\"type\":\"layers\",\"diff_ids\":[\"{Digest(shared)}\",\"{Digest(own)}\"]}}}}");
-        var name = $"{Digest(config)[7..]}.json";
-        var manifest = Encoding.UTF8.GetBytes($"[{{\"Config\":\"{name}\",\"Layers\":[\"a/layer.tar\",\"b/layer.tar\"]}}]");
-        return Tar(("manifest.json", manifest), (name, config), ("a/layer.tar", shared), ("b/layer.tar", own));
+        return Image([shared, own], architecture, variant);
     }
+
+    /// <summary>
+    /// One image with these layers.
+    /// </summary>
+    public static byte[] Image(IReadOnlyList<byte[]> layers, string architecture = "amd64", string? variant = null, string os = "linux")
+    {
+        var extra = variant is null ? string.Empty : $",\"variant\":\"{variant}\"";
+        var config = Encoding.UTF8.GetBytes($"{{\"os\":\"{os}\",\"architecture\":\"{architecture}\"{extra},\"rootfs\":{{\"type\":\"layers\",\"diff_ids\":[{string.Join(',', layers.Select(layer => $"\"{Digest(layer)}\""))}]}}}}");
+        var name = $"{Digest(config)[7..]}.json";
+        var names = layers.Select((_, index) => $"{(char)('a' + index)}/layer.tar").ToList();
+        var manifest = Encoding.UTF8.GetBytes($"[{{\"Config\":\"{name}\",\"Layers\":[{string.Join(',', names.Select(layer => $"\"{layer}\""))}]}}]");
+        return Tar([("manifest.json", manifest), (name, config), .. names.Zip(layers)]);
+    }
+
+    /// <summary>
+    /// A layer of text files.
+    /// </summary>
+    public static byte[] Layer(params (string Name, string Text)[] files) => Tar([.. files.Select(file => (file.Name, Encoding.UTF8.GetBytes(file.Text)))]);
 }

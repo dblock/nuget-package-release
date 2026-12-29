@@ -16,3 +16,7 @@ ATX
 setext
 UTF
 SBOMs
+apk
+dpkg
+Wolfi
+distroless

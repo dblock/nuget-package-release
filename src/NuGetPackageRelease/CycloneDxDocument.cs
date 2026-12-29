@@ -85,12 +85,31 @@ internal sealed partial class CycloneDxDocument
     }
 
     /// <summary>
-    /// Makes one document of the packages of a release. The first is its main component, and the others are components.
+    /// Leaves the package with only its name and version. Its package URL would mean the package with that name on nuget.org, which can be another one.
+    /// </summary>
+    public void RemovePackageUrl()
+    {
+        var old = Text(Main, "bom-ref")!;
+        var reference = $"{id}@{Text(Main, "version")}";
+        Main.Remove("purl");
+        Main["bom-ref"] = reference;
+        foreach (var dependency in Objects(json, "dependencies"))
+        {
+            if (string.Equals(Text(dependency, "ref"), old, StringComparison.OrdinalIgnoreCase))
+            {
+                dependency["ref"] = reference;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Makes one document of the packages and images of a release. The first package is its main component, and the others are components. It depends on every image.
     /// </summary>
     /// <param name="documents">The documents of the packages, which are used up.</param>
+    /// <param name="images">The images.</param>
     /// <param name="time">The time of the document.</param>
     /// <returns>The document without credentials and local paths, with a serial number that depends only on the rest of it.</returns>
-    public static byte[] Merge(IReadOnlyList<CycloneDxDocument> documents, DateTimeOffset time)
+    public static byte[] Merge(IReadOnlyList<CycloneDxDocument> documents, IReadOnlyList<ImageComponents> images, DateTimeOffset time)
     {
         var merged = documents[0].json;
         var released = documents.ToDictionary(document => document.id, document => Text(document.Main, "bom-ref")!, StringComparer.OrdinalIgnoreCase);
@@ -150,11 +169,27 @@ internal sealed partial class CycloneDxDocument
         }
 
         var references = components.Keys.Append(main).ToDictionary(reference => reference, StringComparer.OrdinalIgnoreCase);
-        merged["components"] = new JsonArray([.. components.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value.DeepClone())]);
-        merged["dependencies"] = new JsonArray([.. references.Values.Order(StringComparer.Ordinal).Select(reference =>
+        var uses = references.Values.ToDictionary(reference => reference, reference => dependencies.GetValueOrDefault(reference, []).Where(references.ContainsKey).Select(target => references[target]).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+
+        // Images with the same package share its component. Unlike IDs of NuGet, versions of other packages can differ only by case.
+        var all = components.ToDictionary(StringComparer.Ordinal);
+        foreach (var image in images)
         {
-            var entry = new JsonObject { ["ref"] = reference };
-            var targets = dependencies.GetValueOrDefault(reference, []).Where(references.ContainsKey).Select(target => references[target]).Order(StringComparer.Ordinal).ToList();
+            var reference = Text(image.Image, "bom-ref")!;
+            uses[main].Add(reference);
+            uses[reference] = image.Contents.Select(content => Text(content, "bom-ref")!).ToHashSet(StringComparer.Ordinal);
+            foreach (var component in image.Contents.Prepend(image.Image))
+            {
+                all[Text(component, "bom-ref")!] = component;
+                uses.TryAdd(Text(component, "bom-ref")!, []);
+            }
+        }
+
+        merged["components"] = new JsonArray([.. all.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value.DeepClone())]);
+        merged["dependencies"] = new JsonArray([.. uses.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(use =>
+        {
+            var entry = new JsonObject { ["ref"] = use.Key };
+            var targets = use.Value.Order(StringComparer.Ordinal).ToList();
             if (targets.Count > 0)
             {
                 entry["dependsOn"] = new JsonArray([.. targets.Select(target => JsonValue.Create(target))]);

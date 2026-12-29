@@ -1274,8 +1274,6 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
     private void CheckSbom()
     {
-        // A configuration that code builds is refused here too, before anything runs.
-        Config.CheckGeneratedSbom("The configuration");
         if (options.Attestations.Contains(AttestationKind.Sbom) && Config.Sbom is null)
         {
             throw new ReleaseException($"SBOM attestations need \"sbom\" in {Configuration.FileName}, which names the SBOM of the release or asks npr to generate one.");
@@ -1338,18 +1336,15 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         };
         var directory = Path.Combine(artifacts, "assets");
         var status = git.Status();
-        if (Config.Sbom?.Format is not null)
-        {
-            return GenerateSbom(root, artifacts, directory, commit, status);
-        }
 
+        // Before the package command, which can restore again for another platform.
+        var documents = Config.Sbom?.Format is null ? null : DescribePackages(root, artifacts, status);
         if (Config.PackageCommand is { } command)
         {
             RunCommand("package-command", command, root, variables, status, commit, directory: null);
         }
 
-        // The inventory is named after the first package, since a release has one version but may have many packages.
-        var retained = ReleaseAssets.Retain(root, Config.Assets, Config.Sbom?.Path is { } sbom ? Sbom.Find(root, sbom) : null, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
+        var retained = documents is not null ? GenerateSbom(root, documents, Retain) : Retain(Config.Sbom?.Path is { } path ? Sbom.Find(root, path) : null);
         variables["NPR_ASSET_DIRECTORY"] = directory;
         variables.Remove("SOURCE_DATE_EPOCH");
         if (Config.ArtifactCheckCommand is { } check)
@@ -1358,24 +1353,44 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         retained.Verify();
-        options.Progress($"Built and checked the release assets {string.Join(", ", retained.Files.Select(file => file.Name))}.");
-        return retained;
-    }
-
-    // The SBOM is the only release asset, because npr does not know what other assets contain.
-    private ReleaseAssets GenerateSbom(string root, string artifacts, string directory, string commit, IReadOnlyList<string> status)
-    {
-        var time = DateTimeOffset.FromUnixTimeSeconds(long.Parse(sourceDateEpoch!, System.Globalization.CultureInfo.InvariantCulture));
-        var bytes = new SbomGenerator(Builder()).Generate(root, packages!.Packages, artifacts, time);
-        if (bytes.Length > Sbom.MaximumSize)
+        if (documents is null || Config.Assets.Count > 0)
         {
-            throw new ReleaseException("The generated SBOM is larger than 16 MiB, the most that GitHub attests, so nothing is published.");
+            options.Progress($"Built and checked the release assets {string.Join(", ", retained.Files.Select(file => file.Name))}.");
         }
 
+        return retained;
+
+        // The inventory is named after the first package, since a release has one version but may have many packages.
+        ReleaseAssets Retain(string? sbom) => ReleaseAssets.Retain(root, Config.Assets, sbom, directory, packages!.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
+    }
+
+    private IReadOnlyList<CycloneDxDocument> DescribePackages(string root, string artifacts, IReadOnlyList<string> status)
+    {
+        var published = Config.Destinations.Contains(Destination.NuGet) || Config.Channels.Values.Any(channel => channel.Destinations.Contains(Destination.NuGet));
+        var documents = new SbomGenerator(Builder()).Describe(root, packages!.Packages, artifacts, published);
         var after = git.Status();
         if (!after.SequenceEqual(status))
         {
             throw new ReleaseException($"Generating the SBOM changed files in the repository, so nothing is published:\n{string.Join("\n", after)}");
+        }
+
+        return documents;
+    }
+
+    // Adds the images among the assets to the packages. npr does not know what other assets contain.
+    private ReleaseAssets GenerateSbom(string root, IReadOnlyList<CycloneDxDocument> documents, Func<string, ReleaseAssets> retain)
+    {
+        var assets = ReleaseAssets.Select(root, Config.Assets);
+        if (assets.FirstOrDefault(asset => string.Equals(Path.GetFileName(asset), Config.Sbom!.FileName, StringComparison.OrdinalIgnoreCase)) is { } taken)
+        {
+            throw new ReleaseException($"The release asset {ReleaseAssets.Relative(root, taken)} has the name of the generated SBOM. Rename it, or set \"sbom\" to its path to publish it instead.");
+        }
+
+        var time = DateTimeOffset.FromUnixTimeSeconds(long.Parse(sourceDateEpoch!, System.Globalization.CultureInfo.InvariantCulture));
+        var bytes = CycloneDxDocument.Merge(documents, ImageComponents.Of(ReleasesContainers ? Config.Containers : [], assets, version), time);
+        if (bytes.Length > Sbom.MaximumSize)
+        {
+            throw new ReleaseException("The generated SBOM is larger than 16 MiB, the most that GitHub attests, so nothing is published.");
         }
 
         var temporary = Directory.CreateTempSubdirectory("npr-sbom-").FullName;
@@ -1383,9 +1398,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             var file = Path.Combine(temporary, Config.Sbom!.FileName);
             File.WriteAllBytes(file, bytes);
-            var retained = ReleaseAssets.Retain(root, [], file, directory, packages.Packages[0].Id, version, commit, packages.All.Select(package => package.FileName));
-            retained.Verify();
-            options.Progress($"Generated the SBOM {Config.Sbom.FileName} of {string.Join(", ", packages.Packages.Select(package => package.Id))} with {SbomGenerator.Tool} {SbomGenerator.ToolVersion}.");
+            var retained = retain(file);
+            options.Progress($"Generated the SBOM {Config.Sbom.FileName} of {string.Join(", ", packages!.Packages.Select(package => package.Id))} with {SbomGenerator.Tool} {SbomGenerator.ToolVersion}.");
             return retained;
         }
         finally

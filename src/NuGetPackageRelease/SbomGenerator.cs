@@ -29,10 +29,10 @@ internal sealed class SbomGenerator(ProcessRunner runner)
     /// <param name="root">The repository root, where the packages were packed.</param>
     /// <param name="packages">The packages, of which the first is the main component.</param>
     /// <param name="excluded">A directory in which no project is searched for, which holds the artifacts of the release.</param>
-    /// <param name="time">The time of the document.</param>
-    /// <returns>The CycloneDX JSON document, the same bytes for the same packages, restore, and time.</returns>
+    /// <param name="published">Whether nuget.org gets the packages, so that they have package URLs.</param>
+    /// <returns>One document for each package, which <see cref="CycloneDxDocument.Merge"/> makes into an SBOM.</returns>
     /// <exception cref="ReleaseException">A package has no single restore in the checkout or ships an unknown .NET runtime, or the tool could not be installed or failed, or a file could not be read.</exception>
-    public byte[] Generate(string root, IReadOnlyList<PackageFile> packages, string excluded, DateTimeOffset time)
+    public IReadOnlyList<CycloneDxDocument> Describe(string root, IReadOnlyList<PackageFile> packages, string excluded, bool published)
     {
         List<(string Folder, string Name)> folders = [(root, "."), (excluded, "<artifacts>")];
         try
@@ -41,7 +41,7 @@ internal sealed class SbomGenerator(ProcessRunner runner)
             var restores = NuGetRestore.Find(root, excluded);
             var found = packages.Select(package => (Package: package, Contents: PackageContents.Read(package), Restore: restores.Of(package.Id))).ToList();
             folders.AddRange(found.SelectMany(package => package.Restore.Folders).Select(folder => (folder, "<packages>")));
-            return Generate(root, found, time);
+            return Describe(root, found, published);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -49,7 +49,7 @@ internal sealed class SbomGenerator(ProcessRunner runner)
         }
     }
 
-    private byte[] Generate(string root, IReadOnlyList<(PackageFile Package, PackageContents Contents, NuGetRestore Restore)> found, DateTimeOffset time)
+    private List<CycloneDxDocument> Describe(string root, IReadOnlyList<(PackageFile Package, PackageContents Contents, NuGetRestore Restore)> found, bool published)
     {
         var directory = Directory.CreateTempSubdirectory("npr-sbom-").FullName;
         try
@@ -58,10 +58,16 @@ internal sealed class SbomGenerator(ProcessRunner runner)
             List<CycloneDxDocument> documents = [];
             foreach (var (package, contents, restore) in found)
             {
-                documents.Add(Describe(root, tool, package, contents, restore, Path.Combine(directory, $"package{documents.Count}")));
+                var document = Describe(root, tool, package, contents, restore, Path.Combine(directory, $"package{documents.Count}"));
+                if (!published)
+                {
+                    document.RemovePackageUrl();
+                }
+
+                documents.Add(document);
             }
 
-            return CycloneDxDocument.Merge(documents, time);
+            return documents;
         }
         finally
         {
@@ -127,7 +133,10 @@ internal sealed class SbomGenerator(ProcessRunner runner)
     // NuGet names its sources in errors, and a source can have a password.
     private static string Output(ProcessResult result, string root, IReadOnlyList<string> packages)
     {
-        var text = string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0));
-        return text.Length == 0 ? string.Empty : $"\n{LocalPaths.Hide(UrlCredentials.Remove(text), packages.Select(folder => (folder, "<packages>")).Append((root, ".")))}";
+        var text = string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0)).Replace("\r\n", "\n", StringComparison.Ordinal);
+        return text.Length == 0 ? string.Empty : $"\n{LocalPaths.Hide(string.Join('\n', text.Split('\n').Select(HidePassword)), packages.Select(folder => (folder, "<packages>")).Append((root, ".")))}";
     }
+
+    // A line with a password that nothing can find the end of is not shown.
+    private static string HidePassword(string line) => UrlCredentials.IsAmbiguous(line) ? "(npr does not show this line, because a URL in it can have a password.)" : UrlCredentials.Remove(line);
 }

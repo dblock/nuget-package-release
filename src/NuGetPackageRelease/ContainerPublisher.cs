@@ -241,11 +241,21 @@ public sealed class ContainerPublisher
         return tags;
     }
 
-    private static List<ContainerImage> Images(ContainerTarget settings, ReleaseAssets assets, Dictionary<string, ContainerImage> read)
+    /// <summary>
+    /// Tells by its name whether a release asset is an image of a repository.
+    /// </summary>
+    internal static Func<string, bool> Matcher(ContainerTarget settings)
     {
         var globs = settings.Images.Select(pattern => Glob.Parse(pattern, "containers images")).ToList();
+        return file => globs.Any(glob => glob.IsMatch(file));
+    }
+
+    private static List<ContainerImage> Images(ContainerTarget settings, ReleaseAssets assets, Dictionary<string, ContainerImage> read)
+    {
+        var matches = Matcher(settings);
+
         // The SBOM is never an image, also when * matches it.
-        var files = assets.Files.Select(file => file.Name).Where(file => file != assets.Sbom && globs.Any(glob => glob.IsMatch(file))).ToList();
+        var files = assets.Files.Select(file => file.Name).Where(file => file != assets.Sbom && matches(file)).ToList();
         if (files.Count == 0)
         {
             throw new ReleaseException($"No release asset matches the images of {settings.Name}.");

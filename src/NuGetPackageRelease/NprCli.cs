@@ -236,6 +236,12 @@ public static class NprCli
                 return Fail(error, PublishArguments);
             }
 
+            // An earlier job that passes on an empty version must not make a stable release, which is permanent.
+            if (channel is null && args[0] != "verify" && host.Environment("GITHUB_ACTIONS") == "true" && host.Environment("GITHUB_EVENT_NAME") == "workflow_run")
+            {
+                throw new ReleaseException($"A workflow_run can only release a prerelease channel. Set the version to a channel of {Configuration.FileName}, such as next, or to a build of one, such as 1.2.0-next.4. Start any other release by hand, with workflow_dispatch.");
+            }
+
             if (args[0] == "preflight")
             {
                 return Preflight(root, config, version, channel, attestations, false, output, error, host);

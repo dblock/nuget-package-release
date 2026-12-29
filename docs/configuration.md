@@ -248,6 +248,7 @@ jobs:
       version: next
 ```
 
+- A `workflow_run` can only release a channel, by its name or [by the exact version of a build](#choose-the-version-of-a-build-first). npr stops without a version, with a stable one, or with an ordinary prerelease. Start those releases by hand.
 - A channel with `nuget` also needs `id-token: write` and `nuget-user`, or the `nuget-api-key` secret.
 - The deployment branches of the `release` environment must include the default branch. Required reviewers would hold every build.
 - GitHub keeps only the newest pending run of a concurrency group, so a burst of pushes may skip builds. The next build of the same branch includes their commits. With maintenance branches, a push to one branch can cancel the pending build of another.

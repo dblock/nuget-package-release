@@ -14,6 +14,8 @@ A stable release, `npr preflight`, `npr prepare`, and a dry run now stop when a 
 
 A release, `npr preflight`, and `npr prepare` now stop when a `version-references` or `release-references` pattern matches in a file in `.github/workflows`. GitHub refuses the push of such a change with the token of a workflow, and the push came after the packages were published. This also applies to a release from your own machine, where the push could work before. A channel does not set `release-references`, so there only `version-references` are checked for this. Remove the reference, and update the version in the workflow with a pull request.
 
+A run started by `workflow_run` can now only release a [prerelease channel](docs/configuration.md#prerelease-channels). Before, one without a version or with a stable version published a stable release from the newest commit of the branch, which CI may not have tested. Start stable releases with `workflow_dispatch`.
+
 A `file` with `*`, `?`, `[`, or `{` that is not the name of an existing file is now a glob. It was an error before.
 
 [GitHub Release Notes](docs/configuration.md#github-release-notes) now leave out pull requests titled `Release X.Y.Z`, and [semantic releases](docs/configuration.md#semantic-releases) leave out commits with the subject `Release X.Y.Z` or `Prepare for X.Y.Z development`. They come from [releases through pull requests](docs/configuration.md#releases-through-pull-requests).

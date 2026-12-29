@@ -87,8 +87,9 @@ on:
 # attestations needs attestations: write. GitHub checks a declared block against every caller.
 concurrency:
   # Each channel queues apart from releases, since GitHub keeps one pending run per group. A version has a dot, and a channel name does not.
-  # An expression cannot read the channel of an exact version, so prereleases started by workflow_run share a group.
-  group: npr-${{ github.repository }}-${{ github.event_name == 'workflow_run' && contains(inputs.version, '.') && contains(inputs.version, '-') && 'workflow-run' || (inputs.version == '' || contains(inputs.version, '.')) && 'release' || inputs.version }}
+  # An expression cannot read the channel of an exact version, so runs started by workflow_run with one share a group.
+  # So do those without a channel, which are refused and must not cancel a pending release.
+  group: npr-${{ github.repository }}-${{ github.event_name == 'workflow_run' && (inputs.version == '' || contains(inputs.version, '.')) && 'workflow-run' || (inputs.version == '' || contains(inputs.version, '.')) && 'release' || inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -104,6 +105,13 @@ jobs:
       pull-request: ${{ steps.release.outputs.pull-request }}
       result: ${{ steps.release.outputs.result }}
     steps:
+      # npr refuses the same, and also a prerelease that fits no channel, which only npr.json can tell.
+      - name: Require Channel After CI
+        if: github.event_name == 'workflow_run' && (inputs.version == '' || (contains(inputs.version, '.') && !contains(inputs.version, '-')))
+        shell: sh
+        run: |
+          echo '::error::A workflow_run can only release a prerelease channel. Set version to a channel of npr.json, such as next, or to a build of one, such as 1.2.0-next.4. Start any other release by hand, with workflow_dispatch.'
+          exit 1
       - name: Keep Container Search Path
         if: inputs.container != ''
         shell: sh
@@ -137,9 +145,8 @@ jobs:
         with:
           fetch-depth: 0
           path: repository
-          # A channel prerelease started by workflow_run builds the commit that CI tested, not the newest commit.
-          # So does an exact version of a channel, which has a hyphen, as every prerelease.
-          ref: ${{ inputs.version != '' && (!contains(inputs.version, '.') || contains(inputs.version, '-')) && github.event.workflow_run.head_sha || '' }}
+          # A workflow_run releases only a channel, and builds the commit that CI tested, not the newest commit.
+          ref: ${{ github.event.workflow_run.head_sha || '' }}
       - name: Check Out Release Tool
         uses: actions/checkout@v7.0.1
         with:

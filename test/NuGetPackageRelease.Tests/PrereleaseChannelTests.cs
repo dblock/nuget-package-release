@@ -1319,6 +1319,61 @@ public sealed class PrereleaseChannelTests : IDisposable
         Assert.True(code == 0, error);
     }
 
+    [Theory]
+    [InlineData("preflight", null, null)]
+    [InlineData("prepare", null, null)]
+    [InlineData("release", null, null)]
+    [InlineData("release", "preflight", null)]
+    [InlineData("release", "prepare", null)]
+    [InlineData("release", null, "1.2.3")]
+    [InlineData("release", null, "1.2.3-rc.1")]
+    public void ReleasesOnlyAChannelAfterCi(string command, string? phase, string? version)
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+        StartedBy("workflow_run");
+        var head = fixture.Git.Git.Commit("HEAD");
+        var artifacts = Path.Combine(fixture.Git.Temporary, "cli");
+        string[] arguments = [command, .. phase is null ? Array.Empty<string>() : ["--phase", phase], .. version is null ? Array.Empty<string>() : ["--release-version", version], .. command == "preflight" || phase == "preflight" ? Array.Empty<string>() : ["--artifact-directory", artifacts]];
+
+        var (code, output, error) = fixture.Cli(arguments);
+
+        Assert.Equal(1, code);
+        Assert.Empty(output);
+        Assert.Equal("A workflow_run can only release a prerelease channel. Set the version to a channel of npr.json, such as next, or to a build of one, such as 1.2.0-next.4. Start any other release by hand, with workflow_dispatch.", error.Trim());
+        Assert.Empty(fixture.Feed.Packages);
+        Assert.Empty(fixture.GitHub.Releases);
+        Assert.Empty(fixture.Git.Git.RemoteTags("origin", "v*"));
+        Assert.Equal(head, fixture.Git.Git.Commit("HEAD"));
+        Assert.False(Directory.Exists(artifacts));
+    }
+
+    [Theory]
+    [InlineData("next")]
+    [InlineData("1.2.3-next.1")]
+    public void ReleasesAChannelAfterCi(string version)
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+        StartedBy("workflow_run");
+
+        var (code, _, error) = fixture.Cli("release", "--phase", "prepare", "--release-version", version, "--artifact-directory", Path.Combine(fixture.Git.Temporary, "cli"));
+
+        Assert.True(code == 0, error);
+    }
+
+    [Theory]
+    [InlineData("workflow_dispatch")]
+    [InlineData("push")]
+    [InlineData("schedule")]
+    public void ReleasesAStableVersionInAnyOtherEvent(string name)
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+        StartedBy(name);
+
+        var (code, _, error) = fixture.Cli("release", "--phase", "prepare", "--artifact-directory", Path.Combine(fixture.Git.Temporary, "cli"));
+
+        Assert.True(code == 0, error);
+    }
+
     [Fact]
     public void RefusesAnUnreadableWorkflowRunEvent()
     {
@@ -1331,6 +1386,14 @@ public sealed class PrereleaseChannelTests : IDisposable
 
         Assert.NotEqual(0, code);
         Assert.Contains("Could not read the workflow_run event in ", error, StringComparison.Ordinal);
+    }
+
+    private void StartedBy(string name)
+    {
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_EVENT_NAME"] = name;
+        fixture.Environment["GITHUB_REF"] = "refs/heads/master";
+        fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
     }
 
     private ReleaseOptions Options(Configuration? config = null) => fixture.Options(config ?? Channel) with { PrereleaseChannel = "next" };

@@ -378,7 +378,7 @@ public sealed partial record Configuration
                     "failure-command" => config with { FailureCommand = Command(value, setting) },
                     "package-command" => config with { PackageCommand = Command(value, setting) },
                     "artifact-check-command" => config with { ArtifactCheckCommand = Command(value, setting) },
-                    "assets" => config with { Assets = AssetPatterns(value, setting) },
+                    "assets" => config with { Assets = AssetPatterns(value, setting, "artifacts/assets/*.zip") },
                     "sbom" => config with { Sbom = SbomSetting(value, setting) },
                     "download" => config with { Download = Downloads(value, setting) },
                     "generated-files" => config with { GeneratedFiles = PackagePatterns(value, setting) },
@@ -502,9 +502,9 @@ public sealed partial record Configuration
         }
 
         CheckBranchUpdates(name);
-        if (Assets.Count == 0 && Sbom?.Path is null && (PackageCommand is not null || ArtifactCheckCommand is not null))
+        if (Assets.Count == 0 && Sbom is not ({ Path: not null } or { Include.Count: > 0 }) && (PackageCommand is not null || ArtifactCheckCommand is not null))
         {
-            throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\" or an \"sbom\" path.");
+            throw new ReleaseException($"{name} sets \"{(PackageCommand is not null ? "package-command" : "artifact-check-command")}\" without \"assets\", an \"sbom\" path, or an \"sbom\" with \"include\".");
         }
 
         if (Assets.Count > 0 && PackageCommand is null && Download.Count == 0)
@@ -664,11 +664,11 @@ public sealed partial record Configuration
             ? [.. value.EnumerateArray().Select(item => item.GetString()!)]
             : throw new ReleaseException($"{setting} must be a non-empty array of branch names, such as [\"master\", \"1-2-stable\"].");
 
-    private static IReadOnlyList<string> AssetPatterns(JsonElement value, string setting)
+    private static IReadOnlyList<string> AssetPatterns(JsonElement value, string setting, string example)
     {
         if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0 || !value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String && item.GetString()!.Length > 0))
         {
-            throw new ReleaseException($"{setting} must be a non-empty array of globs, such as [\"artifacts/assets/*.zip\"].");
+            throw new ReleaseException($"{setting} must be a non-empty array of globs, such as [\"{example}\"].");
         }
 
         var patterns = value.EnumerateArray().Select(item => item.GetString()!).ToList();
@@ -700,25 +700,45 @@ public sealed partial record Configuration
             throw new ReleaseException($"{setting} must be a path, such as \"artifacts/widget.spdx.json\", or {{ \"generate\": \"cyclonedx\" }}.");
         }
 
-        SbomSource? source = null;
+        SbomFormat? format = null;
+        IReadOnlyList<string>? include = null;
         foreach (var property in value.EnumerateObject())
         {
-            if (property.Name != "generate")
+            if (property.Name switch { "generate" => format is not null, "include" => include is not null, _ => false })
             {
-                throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\".");
+                throw new ReleaseException($"{setting} sets \"{property.Name}\" more than once.");
             }
 
-            if (source is not null)
+            switch (property.Name)
             {
-                throw new ReleaseException($"{setting} sets \"generate\" more than once.");
+                case "generate":
+                    format = property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "cyclonedx"
+                        ? SbomFormat.CycloneDx
+                        : throw new ReleaseException($"{setting} must set \"generate\" to \"cyclonedx\", the only format that npr generates.");
+                    break;
+                case "include":
+                    include = IncludePatterns(property.Value, $"{setting} \"include\"");
+                    break;
+                default:
+                    throw new ReleaseException($"{setting} has an unknown setting \"{property.Name}\".");
             }
-
-            source = property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "cyclonedx"
-                ? SbomSource.Generate(SbomFormat.CycloneDx)
-                : throw new ReleaseException($"{setting} must set \"generate\" to \"cyclonedx\", the only format that npr generates.");
         }
 
-        return source!;
+        return SbomSource.Generate(format ?? throw new ReleaseException($"{setting} sets \"include\" without \"generate\": \"cyclonedx\"."), include);
+    }
+
+    private static IReadOnlyList<string> IncludePatterns(JsonElement value, string setting)
+    {
+        var patterns = AssetPatterns(value, setting, "artifacts/portal.cdx.json");
+        if (patterns.GroupBy(pattern => pattern).FirstOrDefault(group => group.Count() > 1) is { } repeated)
+        {
+            throw new ReleaseException($"{setting} lists \"{repeated.Key}\" more than once.");
+        }
+
+        // The names that globs find are checked when the files exist.
+        return patterns.Where(pattern => !Glob.HasWildcards(pattern)).GroupBy(pattern => pattern.Split('/')[^1]).FirstOrDefault(group => group.Count() > 1) is { } same
+            ? throw new ReleaseException($"{setting} lists two files with the name {same.Key}. Rename one.")
+            : patterns;
     }
 
     private static string SbomPath(string path, string setting) => IsInside(path) && !path.Split('/').Contains(".git")

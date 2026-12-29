@@ -475,6 +475,37 @@ public sealed class GeneratedSbomTests : IClassFixture<FakeCycloneDx>, IDisposab
     }
 
     [Fact]
+    public void IncludesFilesThatThePackageCommandBuilds()
+    {
+        fixture.Commit(".gitignore", "bin/\nobj/\nout/\n");
+        fixture.Commit("portal.json", """{"bomFormat": "CycloneDX", "specVersion": "1.5", "metadata": {"component": {"bom-ref": "portal@1.0.0", "type": "application", "name": "portal", "version": "1.0.0"}}, "components": [{"bom-ref": "ms@2.1.3", "type": "library", "name": "ms", "version": "2.1.3"}], "dependencies": [{"ref": "portal@1.0.0", "dependsOn": ["ms@2.1.3"]}]}""");
+        fixture.Commit("linked.cdx.json", """{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{"type": "library", "name": "musl", "version": "1.2.5"}]}""");
+
+        fixture.Run(ReleaseMode.Release, Configuration.Parse("""
+            {"validation": [], "github-repository": "example/widget", "sbom": {"generate": "cyclonedx", "include": ["out/*.cdx.json", "linked.cdx.json"]},
+             "package-command": ["git", "-c", "alias.build=!mkdir -p out && cp portal.json out/portal.cdx.json", "build"]}
+            """));
+
+        var release = fixture.GitHub.Releases["v1.2.3"];
+        Assert.Equal(["Example.Widget.1.2.3.nupkg", "Example.Widget.1.2.3.snupkg", Name], release.Assets.Keys.Order(StringComparer.Ordinal));
+        var sbom = JsonNode.Parse(release.Assets[Name].Bytes)!;
+        Assert.Equal(["Example.Logging 3.0.0", "Example.Text 2.0.0", "ms 2.1.3", "musl 1.2.5", "portal 1.0.0"], Components(sbom).Order(StringComparer.Ordinal));
+        Assert.Equal(["linked.cdx.json#/components/0", "pkg:nuget/Example.Logging@3.0.0", "portal.cdx.json#portal@1.0.0"], DependsOn(sbom, "pkg:nuget/Example.Widget@1.2.3"));
+        Assert.Contains(fixture.Progress, line => line.EndsWith(" with CycloneDX 6.3.2, with the contents of linked.cdx.json, portal.cdx.json.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("none/*.cdx.json", "The include pattern \"none/*.cdx.json\" matches no file.")]
+    [InlineData("npr.json", "Including npr.json in the generated SBOM failed. It must be CycloneDX JSON of a version from 1.4 to 1.6, and its specVersion is null.")]
+    public void StopsForAFileThatItCannotIncludeBeforeAnythingIsPublished(string pattern, string message)
+    {
+        var error = fixture.Fails(ReleaseMode.Release, Config with { Sbom = SbomSource.Generate(SbomFormat.CycloneDx, [pattern]) });
+
+        Assert.Equal(message, error.Message);
+        AssertNothingPublished();
+    }
+
+    [Fact]
     public void StopsForAnAssetWithTheNameOfTheGeneratedSbom()
     {
         fixture.Commit(".gitignore", "bin/\nobj/\nout/\n");
@@ -560,7 +591,7 @@ public sealed class GeneratedSbomTests : IClassFixture<FakeCycloneDx>, IDisposab
 
     private void Asset(string name, byte[] contents) => File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(fixture.Git.Path, "out")).FullName, name), contents);
 
-    private byte[] Generate(IReadOnlyList<PackageFile> packages, bool published = true) => CycloneDxDocument.Merge(new SbomGenerator(fixture.Runner).Describe(fixture.Git.Git.Root, packages, ArtifactDirectory, published), [], ReleaseFixture.Now);
+    private byte[] Generate(IReadOnlyList<PackageFile> packages, bool published = true) => CycloneDxDocument.Merge(new SbomGenerator(fixture.Runner).Describe(fixture.Git.Git.Root, packages, ArtifactDirectory, published), [], [], ReleaseFixture.Now);
 
     // Every file of the checkout, also those that Git ignores, and the packages.
     private List<string> Snapshot() =>

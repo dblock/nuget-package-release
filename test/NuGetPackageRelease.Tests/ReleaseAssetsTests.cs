@@ -62,6 +62,15 @@ public sealed class ReleaseAssetsTests : IDisposable
     public void DetectsWildcards(string text, bool wildcards) => Assert.Equal(wildcards, Glob.HasWildcards(text));
 
     [Fact]
+    public void SelectsAFileByItsExactNameWithGlobCharacters()
+    {
+        repository.Write("out/[id]/widget.zip", "literal");
+        repository.Write("out/i/gadget.zip", "glob");
+
+        Assert.Equal(["gadget.zip", "widget.zip"], Retain(["out/[id]/widget.zip", "out/[id]/gadget.zip"]).Files.Select(file => file.Name));
+    }
+
+    [Fact]
     public void CopiesMatchingFilesUnchangedWithAnInventory()
     {
         repository.Write("out/widget-linux.zip", "linux");

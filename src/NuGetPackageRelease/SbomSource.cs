@@ -18,10 +18,11 @@ public sealed record SbomSource
 {
     private const string GeneratedName = "sbom.cdx.json";
 
-    private SbomSource(string? path, SbomFormat? format)
+    private SbomSource(string? path, SbomFormat? format, IReadOnlyList<string> include)
     {
         Path = path;
         Format = format;
+        Include = include;
     }
 
     /// <summary>
@@ -33,6 +34,11 @@ public sealed record SbomSource
     /// The format of the SBOM that npr generates, or null when the project builds it.
     /// </summary>
     public SbomFormat? Format { get; }
+
+    /// <summary>
+    /// Repository-relative globs of CycloneDX files of the project, whose components the generated SBOM lists too.
+    /// </summary>
+    public IReadOnlyList<string> Include { get; }
 
     /// <summary>
     /// The name of the release asset.
@@ -47,13 +53,14 @@ public sealed record SbomSource
     public static SbomSource FromPath(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        return new SbomSource(path, null);
+        return new SbomSource(path, null, []);
     }
 
     /// <summary>
-    /// An SBOM that npr generates. It describes the released packages, their dependencies, and the container images with their operating system packages. A release whose assets or images hold anything else needs <see cref="FromPath"/>.
+    /// An SBOM that npr generates. It describes the released packages, their dependencies, and the container images with their operating system packages. List anything else that its assets or images hold in <paramref name="include"/>, or use <see cref="FromPath"/>.
     /// </summary>
     /// <param name="format">The format.</param>
+    /// <param name="include">Repository-relative globs of CycloneDX JSON files of the project, or null. Each must match at least one file.</param>
     /// <returns>The source.</returns>
-    public static SbomSource Generate(SbomFormat format) => new(null, format);
+    public static SbomSource Generate(SbomFormat format, IReadOnlyList<string>? include = null) => new(null, format, include ?? []);
 }

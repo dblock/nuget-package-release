@@ -131,8 +131,8 @@ public class ConfigurationTests
     [InlineData("""{"assets": ["out/[a.zip"]}""", "npr.json setting \"assets\" \"out/[a.zip\" has a [ without a matching ].")]
     [InlineData("""{"package-command": "dotnet"}""", "npr.json setting \"package-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"artifact-check-command": []}""", "npr.json setting \"artifact-check-command\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
-    [InlineData("""{"package-command": ["make"]}""", "npr.json sets \"package-command\" without \"assets\" or an \"sbom\" path.")]
-    [InlineData("""{"artifact-check-command": ["make"]}""", "npr.json sets \"artifact-check-command\" without \"assets\" or an \"sbom\" path.")]
+    [InlineData("""{"package-command": ["make"]}""", "npr.json sets \"package-command\" without \"assets\", an \"sbom\" path, or an \"sbom\" with \"include\".")]
+    [InlineData("""{"artifact-check-command": ["make"]}""", "npr.json sets \"artifact-check-command\" without \"assets\", an \"sbom\" path, or an \"sbom\" with \"include\".")]
     [InlineData("""{"assets": ["a.zip"], "artifact-check-command": ["make"]}""", "npr.json sets \"assets\" without \"package-command\" or \"download\", which provide them.")]
     [InlineData("""{"assets": ["a.zip"], "package-command": ["make"]}""", "npr.json sets \"assets\" without \"artifact-check-command\", which checks them.")]
     [InlineData("""{"assets": ["a.zip"], "package-command": ["make"], "artifact-check-command": ["make"], "destinations": ["nuget"]}""", "npr.json sets \"assets\", which needs \"github\" in \"destinations\".")]
@@ -162,6 +162,16 @@ public class ConfigurationTests
         Assert.Equal((SbomFormat.CycloneDx, null, "sbom.cdx.json"), (sbom.Format, sbom.Path, sbom.FileName));
     }
 
+    [Fact]
+    public void ReadsTheFilesThatAGeneratedSbomIncludes()
+    {
+        var config = Configuration.Parse("""{"sbom": {"include": ["out/*.cdx.json", "linked.cdx.json"], "generate": "cyclonedx"}, "package-command": ["make"]}""");
+
+        Assert.Equal(["out/*.cdx.json", "linked.cdx.json"], config.Sbom!.Include);
+        Assert.Equal((SbomFormat.CycloneDx, null), (config.Sbom.Format, config.Sbom.Path));
+        Assert.Empty(SbomSource.FromPath("sbom.json").Include);
+    }
+
     [Theory]
     [InlineData("""{"sbom": true}""", "npr.json setting \"sbom\" must be a path, such as \"artifacts/widget.spdx.json\", or { \"generate\": \"cyclonedx\" }.")]
     [InlineData("""{"sbom": ""}""", "npr.json setting \"sbom\" must be a path, such as \"artifacts/widget.spdx.json\", or { \"generate\": \"cyclonedx\" }.")]
@@ -170,8 +180,16 @@ public class ConfigurationTests
     [InlineData("""{"sbom": {"generate": true}}""", "npr.json setting \"sbom\" must set \"generate\" to \"cyclonedx\", the only format that npr generates.")]
     [InlineData("""{"sbom": {"generate": "cyclonedx", "path": "sbom.json"}}""", "npr.json setting \"sbom\" has an unknown setting \"path\".")]
     [InlineData("""{"sbom": {"generate": "cyclonedx", "generate": "cyclonedx"}}""", "npr.json setting \"sbom\" sets \"generate\" more than once.")]
+    [InlineData("""{"sbom": {"include": ["a.json"]}}""", "npr.json setting \"sbom\" sets \"include\" without \"generate\": \"cyclonedx\".")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx", "include": "a.json"}}""", "npr.json setting \"sbom\" \"include\" must be a non-empty array of globs, such as [\"artifacts/portal.cdx.json\"].")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx", "include": []}}""", "npr.json setting \"sbom\" \"include\" must be a non-empty array of globs, such as [\"artifacts/portal.cdx.json\"].")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx", "include": ["../a.json"]}}""", "npr.json setting \"sbom\" \"include\" must be relative paths inside the repository with forward slashes, without . or .. segments or a colon, not \"../a.json\".")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx", "include": ["{a.json"]}}""", "npr.json setting \"sbom\" \"include\" \"{a.json\" has unbalanced or nested braces.")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx", "include": ["a.json", "a.json"]}}""", "npr.json setting \"sbom\" \"include\" lists \"a.json\" more than once.")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx", "include": ["a/x.json", "b/x.json"]}}""", "npr.json setting \"sbom\" \"include\" lists two files with the name x.json. Rename one.")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx", "include": ["a.json"], "include": ["b.json"]}}""", "npr.json setting \"sbom\" sets \"include\" more than once.")]
     [InlineData("""{"sbom": {"generate": "cyclonedx"}, "destinations": ["nuget"]}""", "npr.json sets \"sbom\", which needs \"github\" in \"destinations\".")]
-    [InlineData("""{"sbom": {"generate": "cyclonedx"}, "package-command": ["make"]}""", "npr.json sets \"package-command\" without \"assets\" or an \"sbom\" path.")]
+    [InlineData("""{"sbom": {"generate": "cyclonedx"}, "package-command": ["make"]}""", "npr.json sets \"package-command\" without \"assets\", an \"sbom\" path, or an \"sbom\" with \"include\".")]
     [InlineData("""{"sbom": "/tmp/sbom.json"}""", "npr.json setting \"sbom\" must be the relative path of a file inside the repository with forward slashes, without . or .. segments or a colon, not \"/tmp/sbom.json\".")]
     [InlineData("""{"sbom": "../sbom.json"}""", "npr.json setting \"sbom\" must be the relative path of a file inside the repository with forward slashes, without . or .. segments or a colon, not \"../sbom.json\".")]
     [InlineData("""{"sbom": "out/"}""", "npr.json setting \"sbom\" must be the relative path of a file inside the repository with forward slashes, without . or .. segments or a colon, not \"out/\".")]

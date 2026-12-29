@@ -12,7 +12,10 @@ namespace NuGetPackageRelease;
 /// </summary>
 internal sealed partial class CycloneDxDocument
 {
-    private static readonly JsonSerializerOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    /// <summary>
+    /// Writes JSON on one line, with text as it is.
+    /// </summary>
+    internal static readonly JsonSerializerOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static readonly JsonSerializerOptions Indented = new(Compact) { WriteIndented = true, NewLine = "\n" };
 
@@ -103,14 +106,21 @@ internal sealed partial class CycloneDxDocument
     }
 
     /// <summary>
-    /// Makes one document of the packages and images of a release. The first package is its main component, and the others are components. It depends on every image.
+    /// Makes one document of the packages and images of a release, and of the files that the project includes. The first package is its main component, and the others are components. It depends on every image and on what the files describe.
     /// </summary>
     /// <param name="documents">The documents of the packages, which are used up.</param>
     /// <param name="images">The images.</param>
+    /// <param name="included">The contents of the included files.</param>
     /// <param name="time">The time of the document.</param>
     /// <returns>The document without credentials and local paths, with a serial number that depends only on the rest of it.</returns>
-    public static byte[] Merge(IReadOnlyList<CycloneDxDocument> documents, IReadOnlyList<ImageComponents> images, DateTimeOffset time)
+    public static byte[] Merge(IReadOnlyList<CycloneDxDocument> documents, IReadOnlyList<ImageComponents> images, IReadOnlyList<IncludedComponents> included, DateTimeOffset time)
     {
+        // Before the references of included files get the name of the file in front, which would change how they read as URLs.
+        foreach (var document in documents)
+        {
+            Clean(document.json);
+        }
+
         var merged = documents[0].json;
         var released = documents.ToDictionary(document => document.id, document => Text(document.Main, "bom-ref")!, StringComparer.OrdinalIgnoreCase);
         var main = released[documents[0].id];
@@ -185,6 +195,22 @@ internal sealed partial class CycloneDxDocument
             }
         }
 
+        foreach (var file in included)
+        {
+            uses[main].UnionWith(file.Roots);
+            foreach (var component in file.Components)
+            {
+                var reference = Text(component, "bom-ref")!;
+                all[reference] = component;
+                uses[reference] = [];
+            }
+
+            foreach (var (reference, targets) in file.Dependencies)
+            {
+                uses[reference] = targets;
+            }
+        }
+
         merged["components"] = new JsonArray([.. all.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value.DeepClone())]);
         merged["dependencies"] = new JsonArray([.. uses.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(use =>
         {
@@ -199,7 +225,6 @@ internal sealed partial class CycloneDxDocument
         })]);
         merged["metadata"]!["timestamp"] = time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         merged.Remove("serialNumber");
-        Clean(merged);
         merged.Insert(merged.IndexOf("specVersion") + 1, "serialNumber", Serial(Encoding.UTF8.GetBytes(merged.ToJsonString(Compact))));
         return Encoding.UTF8.GetBytes(merged.ToJsonString(Indented) + "\n");
     }
@@ -213,8 +238,11 @@ internal sealed partial class CycloneDxDocument
         return $"urn:uuid:{new Guid(bytes, bigEndian: true)}";
     }
 
-    // Package metadata can have links with credentials, or to files of the machine that packed it.
-    private static void Clean(JsonNode node)
+    /// <summary>
+    /// Removes credentials from links, and links to files. Package metadata can have links with credentials, or to files of the machine that packed it.
+    /// </summary>
+    /// <param name="node">The JSON to change.</param>
+    internal static void Clean(JsonNode node)
     {
         if (node is JsonObject fields)
         {
@@ -233,6 +261,12 @@ internal sealed partial class CycloneDxDocument
                 }
                 else if (value is not null)
                 {
+                    // An organization has a list of URLs.
+                    if (name == "url" && value is JsonArray urls)
+                    {
+                        urls.RemoveAll(url => url is JsonValue item && item.TryGetValue<string>(out var address) && LocalPath().IsMatch(address));
+                    }
+
                     Clean(value);
                 }
             }

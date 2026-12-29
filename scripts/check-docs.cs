@@ -88,7 +88,7 @@ IEnumerable<string> CheckCSharp(Block block)
 IEnumerable<string> CheckJson(Block block)
 {
     using var document = JsonDocument.Parse(block.Code);
-    if (document.RootElement.ValueKind == JsonValueKind.Object && !document.RootElement.TryGetProperty("operation", out _))
+    if (document.RootElement.ValueKind == JsonValueKind.Object && !document.RootElement.TryGetProperty("operation", out _) && !document.RootElement.TryGetProperty("bomFormat", out _))
     {
         try
         {

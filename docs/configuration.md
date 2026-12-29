@@ -393,7 +393,7 @@ npr then lists the packages and their dependencies with [CycloneDX for .NET](htt
 - The same commit and restore give the same file in any directory. With container images, this needs image files that are the same too, because the SBOM has their digests. The time is that of the commit the release started from. User names, passwords, and tokens in URLs are left out.
 - Every package needs one project in the checkout with its package ID, which `pack` restores there. A package that is packed from a `.nuspec` file or elsewhere needs a path instead.
 - For [container images](#container-images), it also lists each image and the packages of its operating system. See [Images in a Generated SBOM](#images-in-a-generated-sbom).
-- For [release assets](#release-assets), it lists only the packages of the release and their dependencies. If your files hold anything else, publish an SBOM that your project builds.
+- For [release assets](#release-assets), it lists only the packages of the release and their dependencies. If your files hold anything else, [include files of your own](#include-your-own-files).
 - npr reads the restored packages before `package-command` runs, so that command can restore again for other platforms. No asset can have the name `sbom.cdx.json`.
 - npr installs CycloneDX 6.3.2 in a temporary directory, from the NuGet sources of the repository. It needs nuget.org or another source that has this version. CycloneDX itself reads only the packages that NuGet restored, and contacts no source. When the installation or the tool fails, the release stops before anything is published, also in a dry run.
 
@@ -424,7 +424,55 @@ npr reads the packages from the image files, without Docker or a network connect
 | `FROM scratch` | The image in each repository. |
 | Fedora, Red Hat, and other systems without apk or dpkg | The release stops, because npr cannot read their packages. Publish an SBOM that your project builds. |
 
-npr does not find programs, libraries, or npm packages that a `Dockerfile` copies or downloads into the image. An image without an `os-release` file and a package database, such as `busybox`, counts as `FROM scratch`. A prerelease or channel build lists its images in the same way, although npr does not push them. If your images hold such files, publish an SBOM that your project builds.
+npr does not find programs, libraries, or npm packages that a `Dockerfile` copies or downloads into the image. An image without an `os-release` file and a package database, such as `busybox`, counts as `FROM scratch`. A prerelease or channel build lists its images in the same way, although npr does not push them. If your images hold such files, [include a list of them](#include-your-own-files).
+
+#### Include Your Own Files
+
+npr does not find everything that a release can hold, such as the npm packages of a web application, or a C library that is linked into a program. List them in CycloneDX files, and npr adds them to the SBOM that it generates:
+
+```json
+{
+  "sbom": { "generate": "cyclonedx", "include": ["artifacts/portal.cdx.json", "linked.cdx.json"] }
+}
+```
+
+A tool can write such a file, for example npm, here for the application in `portal/`:
+
+```json
+{
+  "sbom": { "generate": "cyclonedx", "include": ["artifacts/portal.cdx.json"] },
+  "package-command": ["sh", "-c", "mkdir -p artifacts && cd portal && npm sbom --sbom-format cyclonedx --omit dev --package-lock-only > ../artifacts/portal.cdx.json"]
+}
+```
+
+The `package.json` needs a `version`, such as `0.0.0`. Without one, npm fails with `EINVALIDPURLTYPE`.
+
+You can also write one yourself and commit it:
+
+```json
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [{ "type": "library", "name": "musl", "version": "1.2.5" }]
+}
+```
+
+- Each entry is a path or a glob relative to the root, as for [release assets](#release-assets), and must match a file. No two files can have the same name. Build the files with `package-command`, which needs no `assets` here, in a directory that Git ignores.
+- Each file is CycloneDX JSON of a version from 1.4 to 1.6, of at most 16 MiB. Many tools write another version unless you ask for 1.6, for example with `syft scan dir:. -o cyclonedx-json@1.6` or `cdxgen --spec-version 1.6`. A missing or invalid file, or one that takes longer than a minute to read, stops the release before anything is published, also in a dry run.
+- npr takes the components and their dependencies, with the component that the file describes. It leaves out the annotations and the other metadata, such as the serial number, time, and tools, so a tool that changes them with each run still gives the same SBOM. npm names the application after its directory, so keep that name the same.
+- It also leaves out the `evidence` and `signature` of a component, links to local files, and user names, passwords, and tokens in URLs. A URL that can have a password or token that npr cannot remove is an error. One such URL is `https://user:pa/ss@example.com`, because nothing says where the password ends. Another is `https://example.com:8080/a@main`, which can have the password `8080/a`. Percent-encode `/`, `?`, `#`, `&`, `@`, spaces, and quotes in a password, and an `@` after a port. An `@` before an npm scope, a version, a commit, or a digest is allowed, and so is one after `.git`.
+- It does not find every secret. Everything else is published, so check the file. npr does not find:
+  - a password outside a URL, such as in a description or a property.
+  - encoded text, such as a license text in Base64.
+  - a token in the path of a URL, or in a parameter whose name does not say so, such as `?t=`.
+  - a user name or token without a colon that has an unencoded `/`, `?`, or `#`, such as `https://to/ken@example.com`, which reads as the host `to`.
+  - every user name, password, or token with an unencoded space or quote, such as `https://my name:password@example.com`, or the rest of a token after an unencoded `#` or `&`.
+  - every password in a URL that is malformed in another way, such as `https:/token@example.com` or one with several unencoded `@`.
+  - a password after which the `@` reads as one that is allowed, such as `https://user:12/@example.com` or `https://user:12/34@1.2.3`.
+  - paths of your machine in text other than links.
+- A package that npm marks as private, because its `package.json` has `"private": true`, keeps its name and version but not its package URL. That URL would mean the package with the same name in the public npm registry, which can be another one. With `--package-lock-only`, npm does not mark a private package that you install from a tarball. Other tools, such as `cdxgen`, mark none, so remove those package URLs yourself. A file that lists the same name and version both as a private and as a public package is an error. Rename the private one.
+- Each `bom-ref` gets the name of its file in front, such as `portal.cdx.json#ms@2.1.3`, so files cannot conflict. A component that npr also finds itself is then listed twice.
+- A file with anything else, such as `services`, `vulnerabilities`, `compositions`, or cryptographic assets, is an error, because npr would have to leave it out.
 
 ## Container Images
 

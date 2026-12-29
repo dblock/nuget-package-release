@@ -130,51 +130,57 @@ internal sealed partial record ReleaseAssets(string Directory, string? Inventory
     /// </summary>
     /// <param name="root">The repository root.</param>
     /// <param name="patterns">Repository-relative globs, each of which must match at least one regular file.</param>
+    /// <param name="setting">The setting, used in errors.</param>
     /// <returns>The full paths, in order.</returns>
     /// <exception cref="ReleaseException">A glob matches nothing or a symbolic link.</exception>
-    public static IReadOnlyCollection<string> Select(string root, IReadOnlyList<string> patterns)
+    public static IReadOnlyCollection<string> Select(string root, IReadOnlyList<string> patterns, string setting = "assets")
     {
         var selected = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var pattern in patterns)
         {
-            var glob = Glob.Parse(pattern, "assets");
-            var start = glob.Directory.Length == 0 ? Path.GetFullPath(root) : RepositoryPath.Resolve(root, glob.Directory, "assets");
+            var glob = Glob.Parse(pattern, setting);
+            var start = glob.Directory.Length == 0 ? Path.GetFullPath(root) : RepositoryPath.Resolve(root, glob.Directory, setting);
             var found = 0;
             if (System.IO.Directory.Exists(start) && !glob.Directory.Split('/').Contains(".git"))
             {
-                found = Walk(root, new DirectoryInfo(start), glob, selected);
+                found = Walk(root, new DirectoryInfo(start), glob, selected, setting);
             }
 
             if (found == 0)
             {
-                throw new ReleaseException($"The assets pattern \"{pattern}\" matches no file.");
+                throw new ReleaseException($"The {setting} pattern \"{pattern}\" matches no file.");
             }
         }
 
         return selected;
     }
 
-    private static int Walk(string root, DirectoryInfo directory, Glob glob, SortedSet<string> selected)
+    private static int Walk(string root, DirectoryInfo directory, Glob glob, SortedSet<string> selected, string setting)
     {
         var found = 0;
         foreach (var entry in directory.EnumerateFileSystemInfos())
         {
             var relative = Relative(root, entry.FullName);
+
+            // An existing file such as [id].json is also the file with exactly that name.
+            var matches = relative == glob.Pattern || glob.IsMatch(relative);
             if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
             {
-                if (glob.IsMatch(relative))
+                if (matches)
                 {
-                    throw new ReleaseException($"The release asset {relative} is a symbolic link. Assets must be regular files.");
+                    throw new ReleaseException(setting == "assets"
+                        ? $"The release asset {relative} is a symbolic link. Assets must be regular files."
+                        : $"The {setting} pattern \"{glob.Pattern}\" matches the symbolic link {relative}. It must match regular files.");
                 }
             }
             else if (entry is DirectoryInfo child)
             {
                 if (child.Name != ".git")
                 {
-                    found += Walk(root, child, glob, selected);
+                    found += Walk(root, child, glob, selected, setting);
                 }
             }
-            else if (glob.IsMatch(relative))
+            else if (matches)
             {
                 selected.Add(entry.FullName);
                 found++;
@@ -241,5 +247,5 @@ internal sealed partial record ReleaseAssets(string Directory, string? Inventory
 
     // GitHub renames assets with other characters, so a rerun could not find them by name.
     [GeneratedRegex(@"^(?!\.)[A-Za-z0-9._-]+(?<!\.)$")]
-    private static partial Regex AssetName();
+    internal static partial Regex AssetName();
 }

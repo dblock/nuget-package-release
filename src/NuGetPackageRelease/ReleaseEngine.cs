@@ -1377,7 +1377,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         return documents;
     }
 
-    // Adds the images among the assets to the packages. npr does not know what other assets contain.
+    // Adds the images among the assets and the files that the project includes to the packages. npr does not know what other assets contain.
     private ReleaseAssets GenerateSbom(string root, IReadOnlyList<CycloneDxDocument> documents, Func<string, ReleaseAssets> retain)
     {
         var assets = ReleaseAssets.Select(root, Config.Assets);
@@ -1387,7 +1387,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         var time = DateTimeOffset.FromUnixTimeSeconds(long.Parse(sourceDateEpoch!, System.Globalization.CultureInfo.InvariantCulture));
-        var bytes = CycloneDxDocument.Merge(documents, ImageComponents.Of(ReleasesContainers ? Config.Containers : [], assets, version), time);
+        var included = IncludedComponents.Of(root, Config.Sbom!.Include);
+        var bytes = CycloneDxDocument.Merge(documents, ImageComponents.Of(ReleasesContainers ? Config.Containers : [], assets, version), [.. included.Select(file => file.Contents)], time);
         if (bytes.Length > Sbom.MaximumSize)
         {
             throw new ReleaseException("The generated SBOM is larger than 16 MiB, the most that GitHub attests, so nothing is published.");
@@ -1399,7 +1400,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             var file = Path.Combine(temporary, Config.Sbom!.FileName);
             File.WriteAllBytes(file, bytes);
             var retained = retain(file);
-            options.Progress($"Generated the SBOM {Config.Sbom.FileName} of {string.Join(", ", packages!.Packages.Select(package => package.Id))} with {SbomGenerator.Tool} {SbomGenerator.ToolVersion}.");
+            options.Progress($"Generated the SBOM {Config.Sbom.FileName} of {string.Join(", ", packages!.Packages.Select(package => package.Id))} with {SbomGenerator.Tool} {SbomGenerator.ToolVersion}{(included.Count > 0 ? $", with the contents of {string.Join(", ", included.Select(file => file.File))}" : string.Empty)}.");
             return retained;
         }
         finally

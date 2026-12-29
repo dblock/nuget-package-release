@@ -19,6 +19,8 @@
 - [#83](https://github.com/dblock/nuget-package-release/pull/83): Finish the existing channel build of a commit when it runs again after a newer stable release - [@dblock](https://github.com/dblock).
 - [#84](https://github.com/dblock/nuget-package-release/pull/84): Tag the source commit without a release commit with `"tag-updates": "none"`. `pack` gets `NPR_RELEASE_VERSION`, and replaces `{release-version}` in its arguments - [@dblock](https://github.com/dblock).
 - [#85](https://github.com/dblock/nuget-package-release/pull/85): Generate the SBOM of a release with `assets` or `containers` too, with the operating system packages of images that use apk or dpkg. A package that is never sent to nuget.org gets no package URL - [@dblock](https://github.com/dblock).
+- [#86](https://github.com/dblock/nuget-package-release/pull/86): Add your own CycloneDX files to a generated SBOM with `include`, for what npr does not find itself, such as npm packages - [@dblock](https://github.com/dblock).
+- [#86](https://github.com/dblock/nuget-package-release/pull/86): Accept the exact name of a file with glob characters, such as `[id]/widget.zip`, in `assets` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

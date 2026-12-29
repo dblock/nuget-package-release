@@ -12,7 +12,7 @@ public sealed class CycloneDxDocumentTests
         var first = Read("A", ["B", "Inner"], [("B@1.0.0", "B", "1.0.0"), ("pkg:nuget/Inner@1.0.0", "Inner", "1.0.0"), ("pkg:nuget/A@0.9.0", "A", "0.9.0")], ("pkg:nuget/A@1.0.0", ["pkg:nuget/Inner@1.0.0", "B@1.0.0", "pkg:nuget/A@0.9.0", "pkg:nuget/Missing@1.0.0"]));
         var second = Read("B", [], [("pkg:nuget/c@1.0.0", "c", "1.0.0")], ("pkg:nuget/B@1.0.0", ["pkg:nuget/c@1.0.0"]));
 
-        var sbom = JsonNode.Parse(CycloneDxDocument.Merge([first, second], [], DateTimeOffset.UnixEpoch))!;
+        var sbom = JsonNode.Parse(CycloneDxDocument.Merge([first, second], [], [], DateTimeOffset.UnixEpoch))!;
 
         Assert.Equal("A", (string)sbom["metadata"]!["component"]!["name"]!);
         Assert.Equal("1970-01-01T00:00:00Z", (string)sbom["metadata"]!["timestamp"]!);
@@ -32,7 +32,7 @@ public sealed class CycloneDxDocumentTests
         var second = Read("B", [], [("pkg:nuget/c@1.0.0", "c", "1.0.0")], ("pkg:nuget/B@1.0.0", ["pkg:nuget/c@1.0.0"]));
         second.AddRuntimes([("Microsoft.NETCore.App.Runtime.linux-x64", "10.0.1")]);
 
-        var sbom = JsonNode.Parse(CycloneDxDocument.Merge([first, second], [], DateTimeOffset.UnixEpoch))!;
+        var sbom = JsonNode.Parse(CycloneDxDocument.Merge([first, second], [], [], DateTimeOffset.UnixEpoch))!;
 
         const string Reference = "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.1";
         var runtime = sbom["components"]!.AsArray().Single(component => (string)component!["bom-ref"]! == Reference)!;
@@ -48,8 +48,8 @@ public sealed class CycloneDxDocumentTests
         (string, string, string) b = ("pkg:nuget/b@1.0.0", "b", "1.0.0");
         (string, string, string) c = ("pkg:nuget/c@1.0.0", "c", "1.0.0");
 
-        var one = CycloneDxDocument.Merge([Read("A", [], [b, c], ("pkg:nuget/A@1.0.0", [b.Item1, c.Item1]))], [], DateTimeOffset.UnixEpoch);
-        var two = CycloneDxDocument.Merge([Read("A", [], [c, b], ("pkg:nuget/A@1.0.0", [c.Item1, b.Item1]))], [], DateTimeOffset.UnixEpoch);
+        var one = CycloneDxDocument.Merge([Read("A", [], [b, c], ("pkg:nuget/A@1.0.0", [b.Item1, c.Item1]))], [], [], DateTimeOffset.UnixEpoch);
+        var two = CycloneDxDocument.Merge([Read("A", [], [c, b], ("pkg:nuget/A@1.0.0", [c.Item1, b.Item1]))], [], [], DateTimeOffset.UnixEpoch);
 
         Assert.Equal(one, two);
     }

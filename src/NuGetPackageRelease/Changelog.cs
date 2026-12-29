@@ -175,8 +175,15 @@ public sealed partial class IntrideaChangelog(string placeholder) : Changelog
         }
 
         var match = PendingHeading().Match(lines.Lines[pending]);
-        // A prerelease may date the section of its final version, such as 1.2.0 for 1.2.0-rc.1.
         var pendingVersion = ReleaseVersion.Parse(match.Groups["version"].Value);
+
+        // A section that is already dated is released as it is, below the pending section of a later version.
+        if (pendingVersion > version && Released(lines, ReleasedHeading(), version) is >= 0 and var dated)
+        {
+            return new ChangelogRelease(source, RequireNotes(lines, dated, version));
+        }
+
+        // A prerelease may date the section of its final version, such as 1.2.0 for 1.2.0-rc.1.
         if (pendingVersion > version && !(version.IsPrerelease && pendingVersion == new ReleaseVersion(version.Major, version.Minor, version.Patch)))
         {
             throw new ReleaseException($"The changelog's pending version {match.Groups["version"].Value} is higher than the release version {version}.");

@@ -2,7 +2,7 @@
 
 Release with the reusable `release.yml` workflow, from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup. Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
-The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance) and of an [SBOM](#attest-an-sbom) need 0.4.0, which is not released yet.
+The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance), those of an [SBOM](#attest-an-sbom), and [tag-only releases](configuration.md#tag-only-releases) need 0.4.0, which is not released yet.
 
 The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. Releases of a repository queue, also across branches, and each channel queues apart from releases. GitHub keeps only one pending run of a queue, so a third dispatch cancels the one that waits.
 
@@ -11,7 +11,7 @@ The workflow releases the branch it was started on: the default branch, or a lis
 | Input | Default | Description |
 | --- | --- | --- |
 | `tool-ref` | required | The nuget-package-release tag, the same as the tag of the workflow. |
-| `version` | the version file | A version to release, which may be a [prerelease](configuration.md#prereleases), or a channel such as `next`. |
+| `version` | the version file | A version to release, which may be a [prerelease](configuration.md#prereleases), or a channel such as `next`. A [tag-only release](configuration.md#tag-only-releases) needs a version, unless it is semantic. |
 | `config` | `npr.json` | The settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up, or empty to use the SDK of the runner or image. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |

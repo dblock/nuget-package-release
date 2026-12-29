@@ -96,6 +96,11 @@ public class ConfigurationTests
         Assert.Equal(NextVersion.Patch, Configuration.Parse("""{"next-version": "patch"}""").NextVersion);
         Assert.Equal(NextVersion.Disabled, Configuration.Parse("""{"next-version": "disabled"}""").NextVersion);
         Assert.True(Configuration.Parse("""{"destinations": ["github", "nuget"]}""").ReleasesOnGitHub);
+        Assert.Equal(BranchUpdates.Push, Configuration.Parse("{}").BranchUpdates);
+        Assert.Equal(BranchUpdates.Push, Configuration.Parse("""{"branch-updates": "push"}""").BranchUpdates);
+        Assert.Equal(BranchUpdates.None, Configuration.Parse("""{"branch-updates": "none"}""").BranchUpdates);
+        Assert.Equal(NextVersion.Disabled, Configuration.Parse("""{"branch-updates": "none"}""").NextVersion);
+        Assert.Equal(NextVersion.Disabled, Configuration.Parse("""{"branch-updates": "none", "next-version": "disabled"}""").NextVersion);
     }
 
     [Fact]
@@ -184,6 +189,8 @@ public class ConfigurationTests
     [InlineData("""{"timezone": "Mars/Base"}""", "npr.json setting \"timezone\" must be a known time zone such as \"UTC\" or \"America/New_York\", not \"Mars/Base\".")]
     [InlineData("""{"changelog-format": "auto"}""", "npr.json setting \"changelog-format\" must be \"automatic\", \"intridea\", \"keep-a-changelog\", \"disabled\" or \"github-release-notes\".")]
     [InlineData("""{"next-version": "minor"}""", "npr.json setting \"next-version\" must be \"patch\", \"disabled\" or a version such as \"1.2.3\".")]
+    [InlineData("""{"branch-updates": "never"}""", "npr.json setting \"branch-updates\" must be \"push\" or \"none\".")]
+    [InlineData("""{"branch-updates": "none", "next-version": "patch"}""", "npr.json sets \"next-version\" to \"patch\", but a release with \"branch-updates\" set to \"none\" does not change the branch. Remove \"next-version\", or set it to \"disabled\".")]
     [InlineData("""{"validation": "dotnet test"}""", "npr.json setting \"validation\" must be an array of commands, such as [[\"dotnet\", \"test\"]].")]
     [InlineData("""{"validation": [["dotnet"], []]}""", "npr.json setting \"validation\" item 2 must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]
     [InlineData("""{"runner": []}""", "npr.json setting \"runner\" must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]

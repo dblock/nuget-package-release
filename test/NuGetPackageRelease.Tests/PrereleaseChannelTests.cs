@@ -986,7 +986,7 @@ public sealed class PrereleaseChannelTests : IDisposable
 
         var error = Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options()).Preflight());
 
-        Assert.Contains("origin would reject pushing v1.2.3-next.1. A channel prerelease pushes its tag", error.Message, StringComparison.Ordinal);
+        Assert.Contains("origin would reject pushing v1.2.3-next.1. The release pushes its tag", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

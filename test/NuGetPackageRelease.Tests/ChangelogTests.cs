@@ -127,6 +127,17 @@ public class ChangelogTests
         Assert.Equal(message, exception.Message);
     }
 
+    [Theory]
+    [InlineData("1.0.0", "## 1.0.1 (Next)\n\n- Your contribution here.\n\n## 1.0.0 (2026/01/01)\n\n- A.\n")]
+    [InlineData("1.0.0-rc.1", "## 1.0.0 (Next)\n\n- B.\n\n## 1.0.0-rc.1 (2026/01/01)\n\n- A.\n")]
+    public void KeepsADatedIntrideaSectionBelowTheNextOne(string version, string source)
+    {
+        var release = Changelog.For(ChangelogFormat.Intridea).Release(source, ReleaseVersion.Parse(version), Date);
+
+        Assert.Equal(source, release.Source);
+        Assert.Equal("- A.", release.Notes.Trim());
+    }
+
     [Fact]
     public void IgnoresHeadingsInFencedCode()
     {

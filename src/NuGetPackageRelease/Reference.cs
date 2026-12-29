@@ -19,11 +19,12 @@ public sealed record Reference(string File, string Pattern)
     /// <param name="version">The version.</param>
     /// <param name="setting">The setting that holds the reference, for errors.</param>
     /// <param name="progress">Receives the files that a glob sets and skips.</param>
+    /// <param name="workflows">What happens with a file that is a workflow.</param>
     /// <returns>True when a file changed.</returns>
     /// <exception cref="ReleaseException">There is no file, the glob or the pattern is not valid, the pattern matches nothing or a match does not capture, or a file is a workflow.</exception>
-    internal bool Apply(Git git, ReleaseVersion version, string setting, Action<string>? progress = null)
+    internal bool Apply(Git git, ReleaseVersion version, string setting, Action<string>? progress = null, WorkflowFiles workflows = WorkflowFiles.Refuse)
     {
-        var changed = Edits(git, version, setting, progress, refuseWorkflows: true).Where(edit => edit.Updated != edit.Source).ToList();
+        var changed = Edits(git, version, setting, progress, workflows).Where(edit => edit.Updated != edit.Source).ToList();
         foreach (var edit in changed)
         {
             System.IO.File.WriteAllText(edit.Path, edit.Updated, edit.Encoding);
@@ -39,9 +40,9 @@ public sealed record Reference(string File, string Pattern)
     /// <param name="version">The version.</param>
     /// <param name="setting">The setting that holds the reference, for errors.</param>
     /// <param name="progress">Receives the files that a glob would set and skip.</param>
-    /// <param name="refuseWorkflows">False when the release only checks the reference and does not apply it, so it pushes no change to a workflow.</param>
+    /// <param name="workflows">What happens with a file that is a workflow.</param>
     /// <exception cref="ReleaseException">There is no file, the glob or the pattern is not valid, the pattern matches nothing or a match does not capture, or a file is a workflow.</exception>
-    internal void Check(Git git, ReleaseVersion version, string setting, Action<string>? progress = null, bool refuseWorkflows = true) => _ = Edits(git, version, setting, progress, refuseWorkflows);
+    internal void Check(Git git, ReleaseVersion version, string setting, Action<string>? progress = null, WorkflowFiles workflows = WorkflowFiles.Refuse) => _ = Edits(git, version, setting, progress, workflows);
 
     /// <summary>
     /// Parses and checks the pattern.
@@ -109,23 +110,23 @@ public sealed record Reference(string File, string Pattern)
         return reference;
     }
 
-    private List<Edit> Edits(Git git, ReleaseVersion version, string setting, Action<string>? progress, bool refuseWorkflows)
+    private List<Edit> Edits(Git git, ReleaseVersion version, string setting, Action<string>? progress, WorkflowFiles workflows)
     {
         // An existing file with exactly that name, such as [id].md, is not a glob.
         if (Glob.HasWildcards(File) && !Path.Exists(Path.Combine(git.Root, File)))
         {
-            return Matching(git, version.ToString(), setting, progress, refuseWorkflows);
+            return Matching(git, version.ToString(), setting, progress, workflows);
         }
 
         var path = Resolve(git.Root, File, setting);
         var (source, encoding) = Read(path);
         var updated = Replace(File, source, version.ToString(), setting) ?? throw new ReleaseException($"The {setting} pattern {Pattern} matches nothing in {File}.");
-        return refuseWorkflows && IsWorkflow(git.Root, path)
+        return Refused(workflows, updated != source) && IsWorkflow(git.Root, path)
             ? throw new ReleaseException($"The {setting} file {File} is a workflow, which the token of a workflow cannot push. Remove the reference.")
             : [new Edit(File, path, source, updated, encoding)];
     }
 
-    private List<Edit> Matching(Git git, string version, string setting, Action<string>? progress, bool refuseWorkflows)
+    private List<Edit> Matching(Git git, string version, string setting, Action<string>? progress, WorkflowFiles workflows)
     {
         if (File.Contains('\\', StringComparison.Ordinal) || File.Split('/').Any(segment => segment is "" or "." or ".."))
         {
@@ -171,7 +172,7 @@ public sealed record Reference(string File, string Pattern)
                 : $"The {setting} pattern {Pattern} matches nothing in any file of the glob {File}.");
         }
 
-        if (refuseWorkflows && edits.Find(edit => IsWorkflow(git.Root, edit.Path)) is { } workflow)
+        if (edits.Find(edit => Refused(workflows, edit.Updated != edit.Source) && IsWorkflow(git.Root, edit.Path)) is { } workflow)
         {
             throw new ReleaseException($"The {setting} glob {File} sets a version in {workflow.File}, which the token of a workflow cannot push. Use a glob that does not match it.");
         }
@@ -191,6 +192,9 @@ public sealed record Reference(string File, string Pattern)
     }
 
     // GitHub refuses a push that changes a workflow with the token of a workflow. A workflow that already has the version is refused too, because the next version would change it after the publication. Case is ignored, since .GitHub is the same directory on macOS and Windows.
+    // A release that pushes only its tag commits no next version, so it accepts one that already has the version.
+    private static bool Refused(WorkflowFiles workflows, bool changes) => workflows == WorkflowFiles.Refuse || (workflows == WorkflowFiles.RefuseChanges && changes);
+
     private static bool IsWorkflow(string root, string path) =>
         Path.GetRelativePath(root, path).Replace('\\', '/').StartsWith(".github/workflows/", StringComparison.OrdinalIgnoreCase);
 
@@ -255,4 +259,19 @@ public sealed record Reference(string File, string Pattern)
     }
 
     private sealed record Edit(string File, string Path, string Source, string Updated, System.Text.Encoding Encoding);
+}
+
+/// <summary>
+/// What a reference does with a workflow file. A push that changes one needs a permission that the job token cannot have.
+/// </summary>
+internal enum WorkflowFiles
+{
+    // The next version changes every referenced file, even when the released version does not.
+    Refuse,
+
+    // For a release that commits no next version.
+    RefuseChanges,
+
+    // For a check of a reference that the release does not apply.
+    Allow,
 }

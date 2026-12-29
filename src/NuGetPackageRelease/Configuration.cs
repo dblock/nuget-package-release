@@ -68,6 +68,22 @@ public enum NextVersionKind
 }
 
 /// <summary>
+/// How a release updates its branch.
+/// </summary>
+public enum BranchUpdates
+{
+    /// <summary>
+    /// Push the release commit and the next development version to the branch.
+    /// </summary>
+    Push,
+
+    /// <summary>
+    /// Push only the release tag. The branch never gets the release commit.
+    /// </summary>
+    None,
+}
+
+/// <summary>
 /// The settings in the optional <c>npr.json</c>. Every setting has a default.
 /// </summary>
 public sealed partial record Configuration
@@ -110,13 +126,18 @@ public sealed partial record Configuration
     private readonly NextVersion? nextVersion;
 
     /// <summary>
-    /// The next development version. It defaults to a patch, and to none in a semantic workflow, which chooses versions from commits.
+    /// The next development version. It defaults to a patch, and to none in a semantic workflow, which chooses versions from commits, and in a release that pushes only its tag.
     /// </summary>
     public NextVersion NextVersion
     {
-        get => nextVersion ?? (Workflow == ReleaseWorkflow.Semantic ? NextVersion.Disabled : NextVersion.Patch);
+        get => nextVersion ?? (Workflow == ReleaseWorkflow.Semantic || BranchUpdates == BranchUpdates.None ? NextVersion.Disabled : NextVersion.Patch);
         init => nextVersion = value;
     }
+
+    /// <summary>
+    /// How a release updates its branch, written <c>"push"</c> or <c>"none"</c>.
+    /// </summary>
+    public BranchUpdates BranchUpdates { get; init; } = BranchUpdates.Push;
 
     /// <summary>
     /// How a release chooses its version.
@@ -312,6 +333,7 @@ public sealed partial record Configuration
                     "changelog-format" => config with { ChangelogFormat = Format(String(value, setting), setting) },
                     "placeholder" => config with { Placeholder = String(value, setting) },
                     "next-version" => config with { NextVersion = Next(String(value, setting), setting) },
+                    "branch-updates" => config with { BranchUpdates = Updates(String(value, setting), setting) },
                     "workflow" => config with { Workflow = WorkflowName(String(value, setting), setting) },
                     "channels" => config with { Channels = ChannelMap(value, setting) },
                     "version-references" => config with { VersionReferences = References(value, setting) },
@@ -387,6 +409,15 @@ public sealed partial record Configuration
     public DateOnly ReleaseDate(DateTimeOffset now) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(Timezone)).DateTime);
 
+    // A release that pushes only its tag cannot commit a next version.
+    internal void CheckBranchUpdates(string name)
+    {
+        if (BranchUpdates == BranchUpdates.None && NextVersion.Kind != NextVersionKind.Disabled)
+        {
+            throw new ReleaseException($"{name} sets \"next-version\" to \"{NextVersion}\", but a release with \"branch-updates\" set to \"none\" does not change the branch. Remove \"next-version\", or set it to \"disabled\".");
+        }
+    }
+
     private Configuration Validated(string name)
     {
         if (ChangelogFormat is ChangelogFormat.Disabled or ChangelogFormat.KeepAChangelog or ChangelogFormat.GitHubReleaseNotes && Placeholder is not null)
@@ -432,6 +463,7 @@ public sealed partial record Configuration
             throw new ReleaseException($"{name} sets the channel \"{github}\", which releases on GitHub, so it needs \"github\" in \"destinations\", or the channel's \"destinations\" [\"nuget\"].");
         }
 
+        CheckBranchUpdates(name);
         CheckGeneratedSbom(name);
         if (Assets.Count == 0 && Sbom?.Path is null && (PackageCommand is not null || ArtifactCheckCommand is not null))
         {
@@ -763,6 +795,13 @@ public sealed partial record Configuration
         "numeric" => ReleaseWorkflow.Numeric,
         "semantic" => ReleaseWorkflow.Semantic,
         _ => throw new ReleaseException($"{setting} must be \"numeric\" or \"semantic\"."),
+    };
+
+    private static BranchUpdates Updates(string value, string setting) => value switch
+    {
+        "push" => BranchUpdates.Push,
+        "none" => BranchUpdates.None,
+        _ => throw new ReleaseException($"{setting} must be \"push\" or \"none\"."),
     };
 
     private static NextVersion Next(string value, string setting)

@@ -23,7 +23,8 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `timezone` | `UTC` | The IANA time zone of the release date. |
 | `version-references`, `release-references` | none | [Other files](#version-references) that hold a version. |
 | `workflow` | `numeric` | `numeric` releases the version file. [`semantic`](#semantic-releases) chooses the version from commit messages. |
-| `next-version` | `patch`, or `disabled` in a [semantic workflow](#semantic-releases) | `patch`, `disabled`, or a version such as `2.0.0`. |
+| `next-version` | `patch`, or `disabled` in a [semantic workflow](#semantic-releases) or a [tag-only release](#tag-only-releases) | `patch`, `disabled`, or a version such as `2.0.0`. |
+| `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `none` makes a [tag-only release](#tag-only-releases), from 0.4.0. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
 | `destinations` | `["nuget", "github"]` | Where a release goes: `nuget`, `github`, and `container`. `["nuget"]` creates no GitHub Release, and `["github"]` [does not publish to nuget.org](#releases-without-nuget). |
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](#git-identity). |
@@ -83,7 +84,7 @@ Update other files that hold the version, such as a constant or an install comma
 - `release-references` are set to the release version, also a prerelease, and stay there. A channel changes neither them nor the changelog.
 - A pattern is a .NET regular expression with exactly one capture group, which is replaced in every match. Each line is matched on its own.
 - A missing file or a pattern that matches nothing stops the release before any change.
-- A match in a file in `.github/workflows` stops the release too, because the token of a workflow cannot push a change to it. This includes a release from your own machine. Update the version there with a pull request. A channel does not stop for `release-references`, because it does not change them.
+- A match in a file in `.github/workflows` stops the release too, because the token of a workflow cannot push a change to it. This includes a release from your own machine. Update the version there with a pull request. A [tag-only release](#tag-only-releases) accepts a match that already has the released version. A channel does not stop for `release-references`, because it does not change them.
 - Patterns are JSON strings, so write each backslash twice. Capture only the version: `([0-9.]+)` also takes a period that ends a sentence.
 - Each match times out after one second.
 
@@ -117,13 +118,33 @@ Choose the version from [Conventional Commits](https://www.conventionalcommits.o
 | `feat!:`, or a `BREAKING CHANGE:` or `BREAKING-CHANGE:` line | Major, also from `0.x` |
 | Only others, such as `docs:` or `chore:` | None. The release stops. |
 
-- Commits since the highest stable `vX.Y.Z` tag count. Types are lowercase. A commit and its `git revert` cancel each other.
+- Commits since the highest stable `vX.Y.Z` release of the branch count. Types are lowercase. A commit and its `git revert` cancel each other.
 - Without a release tag, the first release is `1.0.0`, whatever the version file says, unless you give a version. Tag the last published version before switching an existing project.
 - `--release-version`, or the `version` input, replaces the choice and must be greater than the last release.
 - `next-version` is `disabled` by default, so the version file keeps the released version and no changelog section is started. Add a `## [Unreleased]` or `## X.Y.Z (Next)` section with your notes before a release. An Intridea heading must not name a higher version than the release, such as `1.0.0` for the first one.
 - With `next-version` set to `patch`, a release starts the next section. With an explicit `next-version`, the chosen version may be lower than the pending heading, which an Intridea changelog rejects. A prerelease `next-version` is an error.
 - The clone needs full history. The reusable workflow fetches it.
 - Prereleases and `branches` are not supported.
+
+## Tag-Only Releases
+
+A release can push only its tag. Use this when the rules of the branch refuse a direct push, for example because they require pull requests. This needs 0.4.0, which is not released yet:
+
+```json
+{ "branch-updates": "none" }
+```
+
+Give the version of every release, with `npr release --release-version 1.2.0` or the `version` input of the [workflow](github-actions.md#inputs). Without one, the release stops before it changes anything. A [semantic release](#semantic-releases) still chooses its version from commits, and a [channel](#prerelease-channels) builds as before.
+
+- npr releases the version that you give, whatever the version file on the branch says. It must be higher than every release of the branch, also those made from later commits.
+- The changelog needs a dated section for the version first, such as `## 1.2.0 (2026/12/07)` or `## [1.2.0] - 2026-12-07`. Date it in a pull request. This is not needed without a changelog, or with [GitHub Release Notes](#github-release-notes).
+- The version file and [references](#version-references) are committed on top of the commit that you release, and only the tag points to that commit. When nothing changes, the tag points to the commit that you release.
+- The branch keeps its version and changelog, and `next-version` is `disabled`. A channel takes its version from the branch, so raise it there after a stable release.
+- The branch may move before or during the release. The commit that you release only has to be in its history.
+- To finish a failed release, release the same version from the same commit again, also after the branch moved or released a higher version. A semantic release without a version finishes the highest stable release of that commit.
+- Several versions can be released from one commit, such as `1.2.0-rc.1` and then `1.2.0`. In a local checkout, run `git reset --keep` with the source commit between them, because a release leaves the checkout at its own commit.
+
+The release commit has a `Branch-Updates: none` trailer. It tells npr which branch the release belongs to, also after you change the setting.
 
 ## Prereleases
 
@@ -271,7 +292,7 @@ List the branches that may release, to patch an older line:
 - Put the setting in `npr.json` on the maintenance branch itself.
 - Start the workflow on that branch, for example `gh workflow run publish.yml --ref 1-2-stable`.
 - Add the branch to the deployment branches of the `release` environment, and let the workflow push to it, as in [Enable Trusted Publishing](../README.md#3-enable-trusted-publishing).
-- The release commit, tag, and next version go to that branch. Its GitHub Release is not marked latest, so mark it on GitHub if it should be.
+- The release commit, tag, and next version go to that branch. A [tag-only release](#tag-only-releases) pushes only the tag. Its GitHub Release is not marked latest, so mark it on GitHub if it should be.
 
 ## Git Identity
 

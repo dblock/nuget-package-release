@@ -8,6 +8,9 @@ namespace NuGetPackageRelease;
 /// </summary>
 public sealed partial class Git
 {
+    // The trailer of a release commit that is not pushed to the branch, with the "branch-updates" setting of the release.
+    internal const string BranchUpdatesTrailer = "Branch-Updates";
+
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly ProcessRunner runner;
@@ -330,22 +333,66 @@ public sealed partial class Git
         return signature.Success ? message[..signature.Index] : message;
     }
 
-    // The local tags that start with "v" and are in the history of a commit.
-    internal IReadOnlyList<string> MergedTags(string commit) =>
-        Run("tag", "--list", "--merged", commit, "--end-of-options", "v*").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    // The commit that places a release in the history of its branch. The release commit of a release that pushed only its tag says so in a trailer, and its parent is the source commit.
+    internal string SourceOf(string commit)
+    {
+        var fields = Run("log", "-1", $"--format=%s%x00%(trailers:key={BranchUpdatesTrailer},valueonly)", "--end-of-options", commit).Split('\0');
+        return fields[1].Trim() == "none"
+            && fields[0].StartsWith("Release ", StringComparison.Ordinal) && fields[0].EndsWith('.') && ReleaseVersion.TryParse(fields[0]["Release ".Length..^1]) is not null
+                ? Commit($"{commit}^") ?? commit
+                : commit;
+    }
+
+    // Whether a release belongs to the history of a commit. A channel prerelease does not, because its commit has no trailer and is on no branch.
+    internal bool Belongs(ReleaseTag release, string history) => IsAncestor(SourceOf(release.Commit), history);
+
+    // The release tags of this checkout and of the remote, highest first. It fetches the commits of the others, but creates no tag.
+    // A tag that is not on a commit is no release. A plain fetch leaves out the tag of a release that pushed only its tag, because no branch has its commit.
+    internal IReadOnlyList<ReleaseTag> ReleaseTags(string? remote, Func<ReleaseVersion, bool> select)
+    {
+        List<ReleaseTag> Select(IEnumerable<(string Name, string Commit)> tags) =>
+            [.. tags.Select(tag => (tag.Name, Version: ReleaseVersion.TryParse(tag.Name[1..]), tag.Commit)).Where(tag => tag.Version is not null && select(tag.Version)).Select(tag => new ReleaseTag(tag.Name, tag.Version!, tag.Commit))];
+
+        // The peeled object of an annotated tag comes last.
+        var releases = Select(Run("for-each-ref", "--format=%(refname:strip=2) %(objecttype) %(objectname) %(*objecttype) %(*objectname)", "refs/tags/v*")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(parts => parts[^2] == "commit")
+            .Select(parts => (parts[0], parts[^1])));
+        if (remote is not null)
+        {
+            var others = Select(RemoteTags(remote, "v*").Select(tag => (tag.Key, tag.Value))).Except(releases).ToList();
+
+            // Batches keep each git command below the argument limit of Windows.
+            foreach (var batch in others.Chunk(50))
+            {
+                try
+                {
+                    FetchTagCommits(remote, batch.Select(tag => tag.Name));
+                }
+                catch (ReleaseException) when (batch.Any(tag => RemoteTag(remote, tag.Name) != tag.Commit))
+                {
+                    // The retention of a channel deleted a tag since they were listed.
+                    return ReleaseTags(remote, select);
+                }
+            }
+
+            releases.AddRange(others.Where(tag => Commit(tag.Commit) is not null));
+        }
+
+        return [.. releases.OrderByDescending(tag => tag.Version)];
+    }
+
+    // The highest stable release that belongs to the history of a commit.
+    internal ReleaseTag? LatestRelease(string? remote, string commit, Func<ReleaseTag, bool>? except = null) =>
+        ReleaseTags(remote, version => !version.IsPrerelease).FirstOrDefault(release => except?.Invoke(release) != true && Belongs(release, commit));
 
     /// <summary>
-    /// The highest stable release tag, such as <c>v1.2.3</c>, that is reachable from a commit.
+    /// The highest stable release tag in this checkout, such as <c>v1.2.3</c>, that belongs to the history of a commit: the history has the tagged commit, or the source commit of a release that pushed only its tag.
     /// </summary>
     /// <param name="commit">The commit.</param>
     /// <returns>The tag, or null when there is none.</returns>
-    public string? LatestReleaseTag(string commit) =>
-        MergedTags(commit)
-            .Select(tag => (Tag: tag, Version: ReleaseVersion.TryParse(tag[1..])))
-            .Where(tag => tag.Version is { IsPrerelease: false })
-            .OrderByDescending(tag => tag.Version)
-            .Select(tag => tag.Tag)
-            .FirstOrDefault();
+    public string? LatestReleaseTag(string commit) => LatestRelease(null, commit)?.Name;
 
     /// <summary>
     /// The full messages of the commits after a base, oldest first, including merges.
@@ -552,7 +599,7 @@ public sealed partial class Git
         var result = runner.Run(command, Root);
         if (!result.Succeeded)
         {
-            throw new ReleaseException($"{remote} would reject pushing {tag}. A channel prerelease pushes its tag, which takes push access, such as the contents: write permission in GitHub Actions.\n{string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0))}");
+            throw new ReleaseException($"{remote} would reject pushing {tag}. The release pushes its tag, which takes push access, such as the contents: write permission in GitHub Actions.\n{string.Join("\n", new[] { result.Error.Trim(), result.Output.Trim() }.Where(text => text.Length > 0))}");
         }
     }
 
@@ -637,3 +684,8 @@ public sealed partial class Git
     [GeneratedRegex("^-----BEGIN (?:PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----$", RegexOptions.Multiline | RegexOptions.RightToLeft | RegexOptions.CultureInvariant)]
     private static partial Regex SignaturePattern();
 }
+
+/// <summary>
+/// A release tag, its version, and the commit it points to.
+/// </summary>
+internal sealed record ReleaseTag(string Name, ReleaseVersion Version, string Commit);

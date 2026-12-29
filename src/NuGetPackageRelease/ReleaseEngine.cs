@@ -2410,7 +2410,13 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private void Step(ReleaseStep step, Action action, bool editable = false)
     {
         RunHooks(step, before: true, editable);
+        var head = git.Head();
         action();
+        if (step is not (ReleaseStep.Commit or ReleaseStep.Next))
+        {
+            RequireHead(head, $"A command of the {Name(step)} step");
+        }
+
         completed.Add(step);
         RunHooks(step, before: false, editable && step != ReleaseStep.Next);
     }
@@ -2420,13 +2426,39 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         foreach (var hook in options.Hooks.For(step, before))
         {
             var snapshot = editable ? null : git.Snapshot();
+            var head = git.Head();
+            var name = $"A hook {(before ? "before" : "after")} the {Name(step)} step";
             hook(new ReleaseHookContext(step, git.Root, version, next, packages, [.. completed]) { SourceDateEpoch = sourceDateEpoch });
+
+            // The branch may move on after the release commit is tagged and published.
+            if (!editable || step != ReleaseStep.Next)
+            {
+                RequireHead(head, name);
+            }
+
             if (snapshot is not null && !Same(snapshot, git.Snapshot()))
             {
-                throw new ReleaseException($"A hook {(before ? "before" : "after")} the {step.ToString().ToLowerInvariant()} step changed files. Only hooks of the prepare step and hooks before the next step may change files.");
+                throw new ReleaseException($"{name} changed files. Only hooks of the prepare step and hooks before the next step may change files.");
             }
         }
     }
+
+    // Git tags HEAD and pushes the branch, so both must stay at the commit that the packages are built from.
+    private void RequireHead((string? Commit, string? Branch) head, string name)
+    {
+        var now = git.Head();
+        if (now.Commit != head.Commit)
+        {
+            throw new ReleaseException($"{name} moved HEAD from {head.Commit} to {now.Commit}. Commands and hooks must not make a commit or check out another one. Undo it with \"git reset --keep {head.Commit}\" before the next release.");
+        }
+
+        if (now.Branch != head.Branch)
+        {
+            throw new ReleaseException($"{name} switched from {head.Branch ?? "a detached HEAD"} to {now.Branch ?? "a detached HEAD"}. Commands and hooks must not switch branches.");
+        }
+    }
+
+    private static string Name(ReleaseStep step) => step.ToString().ToLowerInvariant();
 
     private static bool Same(Dictionary<string, string> first, Dictionary<string, string> second) =>
         first.Count == second.Count && first.All(entry => second.GetValueOrDefault(entry.Key) == entry.Value);

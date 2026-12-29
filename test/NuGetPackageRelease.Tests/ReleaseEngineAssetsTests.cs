@@ -114,6 +114,21 @@ public sealed class ReleaseEngineAssetsTests : IDisposable
         Assert.Empty(fixture.Feed.Requests);
     }
 
+    [Theory]
+    [InlineData("build")]
+    [InlineData("validate")]
+    public void StopsWhenACommandCommits(string step)
+    {
+        string[] commit = ["git", "commit", "--quiet", "--allow-empty", "-m", "A command."];
+
+        var error = fixture.Fails(config: step == "build" ? Config with { ArtifactCheckCommand = commit } : Config with { Validation = [commit] });
+
+        Assert.StartsWith($"A command of the {step} step moved HEAD from ", error.Message, StringComparison.Ordinal);
+        Assert.Null(fixture.Git.Git.LocalTag("v1.2.3"));
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
+        Assert.Empty(fixture.Feed.Requests);
+    }
+
     [Fact]
     public void StopsWhenTheCheckChangesTheRepository()
     {

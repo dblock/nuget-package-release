@@ -21,6 +21,7 @@
 - [#85](https://github.com/dblock/nuget-package-release/pull/85): Generate the SBOM of a release with `assets` or `containers` too, with the operating system packages of images that use apk or dpkg. A package that is never sent to nuget.org gets no package URL - [@dblock](https://github.com/dblock).
 - [#86](https://github.com/dblock/nuget-package-release/pull/86): Add your own CycloneDX files to a generated SBOM with `include`, for what npr does not find itself, such as npm packages - [@dblock](https://github.com/dblock).
 - [#86](https://github.com/dblock/nuget-package-release/pull/86): Accept the exact name of a file with glob characters, such as `[id]/widget.zip`, in `assets` - [@dblock](https://github.com/dblock).
+- [#87](https://github.com/dblock/nuget-package-release/pull/87): Stop a release when a command or hook makes a commit or switches branches. The tag could point to a commit that the packages were not built from - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

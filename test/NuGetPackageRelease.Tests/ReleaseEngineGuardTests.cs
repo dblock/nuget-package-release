@@ -206,6 +206,54 @@ public sealed class ReleaseEngineGuardTests : IDisposable
     }
 
     [Theory]
+    [InlineData(ReleaseStep.Prepare, true, "before the prepare")]
+    [InlineData(ReleaseStep.Prepare, false, "after the prepare")]
+    [InlineData(ReleaseStep.Commit, false, "after the commit")]
+    [InlineData(ReleaseStep.Build, false, "after the build")]
+    [InlineData(ReleaseStep.Tag, false, "after the tag")]
+    public void RefusesHooksThatCommit(ReleaseStep step, bool before, string where)
+    {
+        var hooks = new LifecycleHooks();
+        void Commit(ReleaseHookContext context) => fixture.Commit("HOOK.md", "Hook.\n");
+        _ = before ? hooks.Before(step, Commit) : hooks.After(step, Commit);
+
+        var error = fixture.Fails(hooks: hooks);
+
+        Assert.StartsWith($"A hook {where} step moved HEAD from ", error.Message, StringComparison.Ordinal);
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
+        Assert.Empty(fixture.Feed.Requests);
+    }
+
+    [Theory]
+    [InlineData("switch --quiet -c other", "other")]
+    [InlineData("checkout --quiet --detach", "a detached HEAD")]
+    public void RefusesHooksThatSwitchBranches(string command, string branch)
+    {
+        var hooks = new LifecycleHooks().After(ReleaseStep.Build, _ => fixture.Git.Run(command.Split(' ')));
+
+        var error = fixture.Fails(hooks: hooks);
+
+        Assert.Equal($"A hook after the build step switched from master to {branch}. Commands and hooks must not switch branches.", error.Message);
+        Assert.Null(fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
+    }
+
+    [Fact]
+    public void AllowsAHookBeforeTheNextStepToCommit()
+    {
+        var release = string.Empty;
+        var hooks = new LifecycleHooks().Before(ReleaseStep.Next, _ =>
+        {
+            release = fixture.Git.Git.Commit("HEAD")!;
+            fixture.Commit("HOOK.md", "Hook.\n");
+        });
+
+        fixture.Run(hooks: hooks);
+
+        Assert.Equal(release, fixture.Git.Git.RemoteTag("origin", "v1.2.3"));
+        Assert.Equal("Hook.", fixture.Remote("master", "HOOK.md"));
+    }
+
+    [Theory]
     [InlineData(ReleaseStep.Capture, true, "before the capture")]
     [InlineData(ReleaseStep.Validate, false, "after the validate")]
     [InlineData(ReleaseStep.Commit, false, "after the commit")]

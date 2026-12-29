@@ -25,7 +25,7 @@ A [channel prerelease](configuration.md#prerelease-channels) runs no `Next` step
 
 A hook that builds a file, such as your own [SBOM](configuration.md#sbom), can pass `context.SourceDateEpoch` to its command as `SOURCE_DATE_EPOCH`. It has the same value in a rerun. This needs 0.4.0, which is not released yet.
 
-Only hooks before or after `Prepare`, and before `Next`, may change files. The changes go into the release commit or the next development commit.
+Only hooks before or after `Prepare`, and before `Next`, may change files. The changes go into the release commit or the next development commit. Leave the changes uncommitted, because npr commits them. A hook that makes a commit or switches branches stops the release.
 
 Use [`MarkdownSection`](markdown.md) to replace one section of a Markdown file.
 

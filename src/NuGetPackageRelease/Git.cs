@@ -195,6 +195,11 @@ public sealed partial class Git
         return result.Succeeded ? result.Output.Trim() : null;
     }
 
+    /// <summary>
+    /// The commit and the branch of HEAD. The branch is null when HEAD is detached.
+    /// </summary>
+    internal (string? Commit, string? Branch) Head() => (Commit("HEAD"), CurrentBranch());
+
     internal string Subject(string revision) => Run("log", "-1", "--format=%s", "--end-of-options", revision).Trim();
 
     /// <summary>

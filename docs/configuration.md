@@ -365,7 +365,7 @@ The three settings go together and need `github` in `destinations`. With [`downl
 | `package-command` | on the release commit, after packing and before any publication | `{release-version}`, `{release-commit}` | `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT`, `SOURCE_DATE_EPOCH` |
 | `artifact-check-command` | on the copies of the assets | `{artifact-directory}`, `{release-version}`, `{release-commit}` | `NPR_ASSET_DIRECTORY`, `NPR_RELEASE_VERSION`, `NPR_NEXT_VERSION`, `NPR_RELEASE_COMMIT` |
 
-- Neither command may change the repository, so write to an ignored directory such as `artifacts/`.
+- Neither command may change the repository, make a commit, or switch branches, so write to an ignored directory such as `artifacts/`.
 - Each glob is relative to the root and must match a file. `*` and `?` stay within a directory, `**` spans directories, and `[abc]`, `[!abc]`, and `{a,b}` work. `*` also matches names that start with `.`, so keep `.gitkeep` out of the directory.
 - Files in `.git` and in linked directories are never selected. Symbolic links, duplicate names, and names of packages, the inventory, or `release.bundle` are errors.
 - Names may use only letters, digits, `.`, `_`, and `-`, and may not start or end with `.`, since GitHub renames others.

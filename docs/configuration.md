@@ -54,7 +54,7 @@ Validation commands may build, but must not change the checkout, including the f
 
 ## Changelog
 
-Keep a `CHANGELOG.md` with a `## 1.2.0 (Next)` or `## [Unreleased]` section. A release dates the section, uses it as the GitHub Release notes, and starts the next one. A project without a changelog releases too, unless `changelog-format` or `placeholder` is set. With `disabled` or `github-release-notes`, the file is never read.
+Keep a `CHANGELOG.md` with a `## 1.2.0 (Next)` or `## [Unreleased]` section. A release dates the section, uses it as the GitHub Release notes, and starts the next one. A project without a changelog releases too, unless `changelog-format` or `placeholder` is set. With `disabled` or `github-release-notes`, the file is never read. You can edit the notes on GitHub after the release, and a rerun keeps them.
 
 ## GitHub Release Notes
 

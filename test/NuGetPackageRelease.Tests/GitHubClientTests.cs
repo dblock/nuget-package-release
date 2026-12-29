@@ -277,19 +277,18 @@ public sealed class GitHubClientTests : IDisposable
         var changed = File("changed.nupkg", "new");
         var missing = File("missing.nupkg", "missing");
         var assets = $$"""{"id":1,"name":"same.nupkg","digest":"{{Digest("same")}}"},{"id":2,"name":"changed.nupkg","digest":"{{Digest("old")}}"},{"id":3,"name":"other.zip","digest":null}""";
-        handler.Respond = request => request.Method == HttpMethod.Get || request.Method == HttpMethod.Patch
-            ? FakeHandler.Json(Release(7, request.Method == HttpMethod.Get ? "Old." : "Notes.", assets))
+        handler.Respond = request => request.Method == HttpMethod.Get
+            ? FakeHandler.Json(Release(7, "Edited.", assets))
             : new HttpResponseMessage(HttpStatusCode.Created);
         var result = client.Publish("v1.2.3", "v1.2.3", "Notes.", [same, changed, missing]);
         Assert.False(result.Created);
-        Assert.True(result.Updated);
-        Assert.Equal("Notes.", result.Release.Body);
+        Assert.False(result.Updated);
+        Assert.Equal("Edited.", result.Release.Body);
         Assert.Equal(["same.nupkg"], result.Reused);
         Assert.Equal(["changed.nupkg", "missing.nupkg"], result.Uploaded);
         Assert.Equal(
             [
                 $"GET {Api}/releases/tags/v1.2.3",
-                $"PATCH {Api}/releases/7",
                 $"DELETE {Api}/releases/assets/2",
                 $"POST {Uploads}/releases/7/assets?name=changed.nupkg",
                 $"POST {Uploads}/releases/7/assets?name=missing.nupkg",
@@ -313,9 +312,9 @@ public sealed class GitHubClientTests : IDisposable
     [Fact]
     public void UpdatesAChangedTitle()
     {
-        handler.Respond = request => FakeHandler.Json(Release(7, "Notes.", string.Empty));
+        handler.Respond = request => FakeHandler.Json(Release(7, "Edited.", string.Empty));
         Assert.True(client.Publish("v1.2.3", "Widget 1.2.3", "Notes.", []).Updated);
-        Assert.Equal("""{"name":"Widget 1.2.3","body":"Notes."}""", handler.Requests[1].Body);
+        Assert.Equal("""{"name":"Widget 1.2.3","body":"Edited."}""", handler.Requests[1].Body);
     }
 
     [Fact]

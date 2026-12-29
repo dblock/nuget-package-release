@@ -63,7 +63,7 @@ public sealed record GitHubRelease(long Id, string TagName, string Name, string 
 /// </summary>
 /// <param name="Release">The release.</param>
 /// <param name="Created">Whether npr created the release.</param>
-/// <param name="Updated">Whether npr changed the title or notes of an existing release.</param>
+/// <param name="Updated">Whether npr changed the title of an existing release.</param>
 /// <param name="Uploaded">The files npr uploaded, including replacements.</param>
 /// <param name="Reused">The files that were already attached with the same contents.</param>
 public sealed record GitHubReleaseResult(GitHubRelease Release, bool Created, bool Updated, IReadOnlyList<string> Uploaded, IReadOnlyList<string> Reused);
@@ -336,12 +336,12 @@ public sealed partial class GitHubClient
     }
 
     /// <summary>
-    /// Creates the release for a tag, or brings an existing one up to date: the title, the notes, and the attached files.
+    /// Creates the release for a tag, or brings an existing one up to date: the title and the attached files. An existing release keeps its notes, which a person may have edited.
     /// Files with other names stay, and attached files with the same contents are reused. Nothing is retried.
     /// </summary>
     /// <param name="tag">The tag, which must already be on GitHub.</param>
     /// <param name="title">The title.</param>
-    /// <param name="notes">The notes.</param>
+    /// <param name="notes">The notes of a new release.</param>
     /// <param name="files">The files to attach.</param>
     /// <param name="latest">Whether GitHub may mark a new release as the latest. An existing release keeps its state.</param>
     /// <returns>What changed.</returns>
@@ -349,12 +349,12 @@ public sealed partial class GitHubClient
     public GitHubReleaseResult Publish(string tag, string title, string notes, IReadOnlyList<string> files, bool latest) => Publish(tag, title, notes, files, latest, null);
 
     /// <summary>
-    /// Creates the release for a tag, or brings an existing one up to date: the title, the notes, and the attached files.
+    /// Creates the release for a tag, or brings an existing one up to date: the title and the attached files. An existing release keeps its notes, which a person may have edited.
     /// Files with other names stay, and attached files with the same contents are reused. Nothing is retried.
     /// </summary>
     /// <param name="tag">The tag, which must already be on GitHub.</param>
     /// <param name="title">The title.</param>
-    /// <param name="notes">The notes.</param>
+    /// <param name="notes">The notes of a new release.</param>
     /// <param name="files">The files to attach.</param>
     /// <param name="latest">Whether GitHub may mark a new release as the latest. An existing release keeps its state.</param>
     /// <param name="assets">More files to attach, which are never replaced: an attached file with the same name must have the same contents.</param>
@@ -390,10 +390,10 @@ public sealed partial class GitHubClient
             release = CreateRelease(tag, title, notes, latest, prerelease);
         }
 
-        var updated = !created && (release.Name != title || release.Body != notes);
+        var updated = !created && release.Name != title;
         if (updated)
         {
-            release = UpdateRelease(release.Id, title, notes);
+            release = UpdateRelease(release.Id, title, release.Body);
         }
 
         var uploaded = new List<string>();

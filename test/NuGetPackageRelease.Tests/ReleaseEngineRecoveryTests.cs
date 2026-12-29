@@ -119,6 +119,20 @@ public sealed class ReleaseEngineRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void KeepsEditedNotesOnARerun()
+    {
+        fixture.GitHub.Fail = request => request.RequestUri!.Host == SimulatedReleaseHost.Uploads.Host ? HttpStatusCode.BadGateway : null;
+        fixture.Fails();
+        fixture.GitHub.Releases["v1.2.3"].Body = "- A widget, explained by a person.";
+        fixture.GitHub.Fail = request => null;
+
+        fixture.Run();
+
+        Assert.Equal("- A widget, explained by a person.", fixture.GitHub.Releases["v1.2.3"].Body);
+        Assert.Equal(2, fixture.GitHub.Releases["v1.2.3"].Assets.Count);
+    }
+
+    [Fact]
     public void ReconcilesAGitHubReleaseWithMissingFiles()
     {
         fixture.GitHub.Fail = request => request.RequestUri!.Host == SimulatedReleaseHost.Uploads.Host ? HttpStatusCode.BadGateway : null;

@@ -298,6 +298,8 @@ public static class NprCli
             Publisher = nuget,
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget, Mask(actions, error)),
             Host = publishes ? github : null,
+            PullRequests = PullRequests(config, root, actions, host),
+            RunAttempt = actions && int.TryParse(host.Environment("GITHUB_RUN_ATTEMPT"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var attempt) ? attempt : 1,
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             PreservedArtifact = artifactId is { } artifact ? Preserved(artifact, root, host) : null,
             RequirePreservedArtifact = actions,
@@ -401,6 +403,7 @@ public static class NprCli
             Host = github,
             Containers = new ContainerPublisher(host.Environment, host.RegistryHttp),
             Rulesets = rulesets,
+            PullRequests = PullRequests(config, root, actions, host),
             Attestations = attestations,
             ReleaseNotes = Notes(config, channel, github),
             Hooks = host.Hooks,
@@ -608,6 +611,12 @@ public static class NprCli
         return new GitHubClient(http, repository, token, host.GitHubApi, host.GitHubUploads);
     }
 
+    // The client for the pull requests of a release, which a channel reads too.
+    private static GitHubClient? PullRequests(Configuration config, string root, bool actions, NprHost host) =>
+        config.BranchUpdates == BranchUpdates.PullRequest && Repository(config, root, actions, host) is { } repository
+            ? new GitHubClient(host.Http, repository, GitHubClient.ResolveToken(host.Environment, host.Runner, root, host.GhAuthToken), host.GitHubApi, host.GitHubUploads)
+            : null;
+
     // GitHub clients are created only when a download needs them, so a missing token or run is reported only then.
     private static FileDownloader Downloader(Configuration config, string root, bool actions, NprHost host)
     {
@@ -749,6 +758,11 @@ public static class NprCli
         if (result.FloatingTags.Count > 0)
         {
             json["floating-tags"] = new JsonArray([.. result.FloatingTags.Select(name => JsonValue.Create(name))]);
+        }
+
+        if (result.PullRequest is { } pull)
+        {
+            json["pull-request"] = pull;
         }
 
         var attestations = new JsonArray();

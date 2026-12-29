@@ -36,7 +36,7 @@ public sealed class GitHubReleaseNotes(GitHubClient github, bool requirePullRequ
     public string Generate(ReleaseNotesRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var notes = github.GenerateNotes(request.Tag, request.Commit, request.PreviousTag);
+        var notes = ReleasePullRequests.WithoutReleases(github.GenerateNotes(request.Tag, request.Commit, request.PreviousTag));
 
         // GitHub always adds a comparison link, even when no pull request was merged.
         var content = string.Join('\n', notes.Split('\n').Where(line => !line.TrimStart().StartsWith(FullChangelog, StringComparison.Ordinal)));

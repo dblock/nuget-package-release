@@ -76,6 +76,9 @@ on:
       verification:
         description: verified, not-visible, or pending when the release did not publish, and empty for a dry run
         value: ${{ jobs.release.outputs.verification }}
+      pull-request:
+        description: URL of the pull request that brings the release to its branch, with branch-updates set to pull-request
+        value: ${{ jobs.release.outputs.pull-request }}
       result:
         description: The JSON result of npr
         value: ${{ jobs.release.outputs.result }}
@@ -97,6 +100,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
       verification: ${{ steps.release.outputs.verification }}
+      pull-request: ${{ steps.release.outputs.pull-request }}
       result: ${{ steps.release.outputs.result }}
     steps:
       - name: Keep Container Search Path

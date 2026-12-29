@@ -2,7 +2,7 @@
 
 Release with the reusable `release.yml` workflow, from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup. Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
-The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance), those of an [SBOM](#attest-an-sbom), and [tag-only releases](configuration.md#tag-only-releases) need 0.4.0, which is not released yet.
+The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance), those of an [SBOM](#attest-an-sbom), [releases through a pull request](#release-through-a-pull-request), and [tag-only releases](configuration.md#tag-only-releases) need 0.4.0, which is not released yet.
 
 The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. Releases of a repository queue, also across branches, and each channel queues apart from releases. GitHub keeps only one pending run of a queue, so a third dispatch cancels the one that waits.
 
@@ -35,8 +35,31 @@ The reusable workflow declares no permissions, so grant them in the calling work
 | `id-token: write` | trusted publishing, attestations | Get the OpenID Connect token. |
 | `attestations: write` | `attestations` | Store attestations. |
 | `packages: write` | `containers` with `ghcr.io` | Push images. |
+| `pull-requests: write` | `branch-updates` set to `pull-request` | Open the [release pull request](#release-through-a-pull-request). A workflow that only builds a channel or does a dry run needs `read`. |
 
 Version 0.1.0 of the workflow requested `contents: write` and `id-token: write` itself. Later versions request nothing, so declare all the permissions. Without `actions: read`, a release fails before it publishes.
+
+## Release Through a Pull Request
+
+With [`"branch-updates": "pull-request"`](configuration.md#releases-through-pull-requests), a release opens a pull request instead of pushing to the branch. This needs 0.4.0, which is not released yet.
+
+1. Grant `pull-requests: write` beside the other permissions of the calling workflow.
+2. In **Settings**, **Actions**, **General**, turn on **Allow GitHub Actions to create and approve pull requests**. An organization can forbid it.
+3. Run the workflow as usual, then review and merge the pull request `Release 1.2.0`.
+
+The rules of the repository must still allow the tag and `release/` branches. When a rule requires status checks on `release/` branches, turn on **Do not require status checks on creation**.
+
+**GitHub holds the CI of this pull request** until someone approves its workflow runs, because the token of the job opens it.
+
+If your organization does not allow this, use a [tag-only release](configuration.md#tag-only-releases). It needs neither the permission nor the setting.
+
+### Finish a Release Through a Pull Request
+
+When the pull request cannot be opened, the version is already published. Fix the permission or the setting that the error names, then run the workflow again and set `version` to the released version, also if it was empty before. It finds the tag, publishes nothing twice, and opens the missing pull request.
+
+- An existing pull request is left alone, whether it is open, merged, or closed.
+- A `release/v1.2.0` branch that has only the release commit and the next version is reused. The run stops for any other branch. Look at it, delete it, and run again.
+- Do not merge the pull request into another branch, and do not move the tag.
 
 ## Dry Run
 
@@ -80,6 +103,7 @@ It runs [`npr preflight`](command-line.md#preflight) and then `npr prepare`, so 
 | `version` | The released version. |
 | `tag` | The release tag. |
 | `verification` | `verified`, `not-visible`, or `pending` when the release did not publish, and empty for a dry run. |
+| `pull-request` | The URL of the [release pull request](#release-through-a-pull-request), when the release has one. |
 | `result` | The [JSON result](command-line.md#output-and-exit-codes) of npr. |
 
 The outputs of a release stay empty when it fails.

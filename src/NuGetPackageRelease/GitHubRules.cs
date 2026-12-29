@@ -7,7 +7,8 @@ namespace NuGetPackageRelease;
 /// </summary>
 /// <param name="Type">The rule type, such as <c>pull_request</c>.</param>
 /// <param name="RulesetId">The ruleset that has the rule.</param>
-internal sealed record GitHubRule(string Type, long RulesetId);
+/// <param name="OnCreation">Whether the rule also applies when the branch is created.</param>
+internal sealed record GitHubRule(string Type, long RulesetId, bool OnCreation = true);
 
 /// <summary>
 /// A ruleset of a repository or of its organization.
@@ -28,6 +29,9 @@ internal static class GitHubRules
 {
     // The branch rules that a push of the release commit by the workflow cannot satisfy.
     private static readonly string[] BranchBlockers = ["pull_request", "required_status_checks", "required_signatures", "update", "required_deployments", "merge_queue"];
+
+    // The branch rules that stop creating a branch.
+    private static readonly string[] NewBranchBlockers = ["creation", "required_signatures", "required_status_checks", "required_deployments"];
 
     // The tag rules that stop creating the release tag.
     private static readonly string[] TagBlockers = ["creation", "required_signatures"];
@@ -87,6 +91,13 @@ internal static class GitHubRules
         return (blockers, warnings);
     }
 
+    // The rules that stop creating the branch of a release pull request.
+    public static IReadOnlyList<string> CheckNewBranch(GitHubClient github, string branch) =>
+        [.. github.BranchRules(branch).Where(rule => rule.OnCreation && NewBranchBlockers.Contains(rule.Type)).GroupBy(rule => rule.RulesetId)
+            .Select(group => (Ruleset: github.Ruleset(group.Key), Types: string.Join(", ", group.Select(rule => rule.Type).Distinct())))
+            .Where(blocker => !Bypass.Contains(blocker.Ruleset.CurrentUserCanBypass))
+            .Select(blocker => $"The ruleset \"{blocker.Ruleset.Name}\" stops creating the branch {branch} of the release pull request. It requires {blocker.Types}.")];
+
     // npr reads ref patterns as globs, in which * stays within a segment, and ~ALL matches every ref. A rare pattern may match differently than on GitHub, and the push still decides.
     internal static bool Matches(GitHubRuleset ruleset, string reference) =>
         ruleset.Include.Any(pattern => pattern == "~ALL" || Glob(pattern, reference)) && !ruleset.Exclude.Any(pattern => pattern == "~ALL" || Glob(pattern, reference));
@@ -111,7 +122,10 @@ internal static class GitHubRules
 public sealed partial class GitHubClient
 {
     internal IReadOnlyList<GitHubRule> BranchRules(string branch) =>
-        Pages($"repos/{Repository}/rules/branches/{EscapeRef(branch)}", document => document, rule => new GitHubRule(rule.GetProperty("type").GetString()!, rule.GetProperty("ruleset_id").GetInt64()));
+        Pages($"repos/{Repository}/rules/branches/{EscapeRef(branch)}", document => document, rule => new GitHubRule(
+            rule.GetProperty("type").GetString()!,
+            rule.GetProperty("ruleset_id").GetInt64(),
+            !(rule.TryGetProperty("parameters", out var parameters) && parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("do_not_enforce_on_create", out var skipped) && skipped.ValueKind == JsonValueKind.True)));
 
     internal IReadOnlyList<long> TagRulesets() =>
         Pages($"repos/{Repository}/rulesets?targets=tag&includes_parents=true", document => document, ruleset => ruleset.GetProperty("id").GetInt64());

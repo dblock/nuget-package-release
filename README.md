@@ -74,7 +74,7 @@ jobs:
 
 1. Commit both files and push them to the default branch.
 2. On GitHub, open **Settings**, then **Environments**, and click **New environment**. Name it `release`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the default branch.
-3. If a ruleset or a branch protection rule requires pull requests on the default branch, remove that rule. The workflow pushes the release commit, the tag, and the next version to the default branch. Every writer can then push to it directly. From 0.4.0, a [tag-only release](docs/configuration.md#tag-only-releases) works without removing the rule.
+3. If a ruleset or a branch protection rule requires pull requests on the default branch, remove that rule. The workflow pushes the release commit, the tag, and the next version to the default branch. Every writer can then push to it directly. From 0.4.0, a release [through a pull request](docs/configuration.md#releases-through-pull-requests) or with [only a tag](docs/configuration.md#tag-only-releases) works without removing the rule.
 4. On nuget.org, click your username, choose **Trusted Publishing**, and add a policy. Choose yourself as the package owner and GitHub Actions as the provider, and enter the owner and the name of your GitHub repository, `release.yml` as the workflow file, and `release` as the environment. Select **Push** with **Push new packages and package versions**, and list the IDs of your packages under **Glob Patterns and Packages**, one per line. The policy names `release.yml`, not `publish.yml`, because nuget.org matches the reusable workflow that does the publishing.
 
 ### 4. Make a Release
@@ -99,7 +99,7 @@ The workflow above uses v0.2.0. Some features [need a later version](docs/github
 - [Version and Release References](docs/configuration.md#version-references) keep the version in other files current, and accept globs from 0.4.0.
 - [Markdown Section Editing](docs/markdown.md) replaces one section of a Markdown file in a hook.
 - [Next Development Version](docs/configuration.md#settings) can follow each release, as the next patch or a version that you choose.
-- [Releases Through Tags and Pull Requests](docs/configuration.md#tag-only-releases) do not push to the release branch. From 0.4.0, a release can push only its tag.
+- [Releases Through Tags and Pull Requests](docs/configuration.md#releases-through-pull-requests) do not push to the release branch. From 0.4.0, a release can open a pull request with its version and changelog, or push [only its tag](docs/configuration.md#tag-only-releases).
 - [Git Identity](docs/configuration.md#git-identity) sets who makes the release commits and tags.
 - [Floating Tags](docs/configuration.md#floating-tags), such as `v1` and `v1.2`, follow the latest release.
 - [Semantic Releases](docs/configuration.md#semantic-releases) choose the version from commit messages.

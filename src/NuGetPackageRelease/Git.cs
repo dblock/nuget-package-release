@@ -289,7 +289,7 @@ public sealed partial class Git
         return result.Succeeded ? result.Output : null;
     }
 
-    // Moves the current branch forward to a commit, and refuses to overwrite a changed file.
+    // Moves the current branch to a commit, and refuses to overwrite a changed file.
     internal void Advance(string commit) => Run("reset", "--quiet", "--keep", commit, "--");
 
     /// <summary>
@@ -334,13 +334,23 @@ public sealed partial class Git
     }
 
     // The commit that places a release in the history of its branch. The release commit of a release that pushed only its tag says so in a trailer, and its parent is the source commit.
-    internal string SourceOf(string commit)
+    internal string SourceOf(string commit) => Origin(commit).Source;
+
+    // The source commit of a release, and how the release updates the branch.
+    internal (string Source, BranchUpdates Updates) Origin(string commit)
     {
         var fields = Run("log", "-1", $"--format=%s%x00%(trailers:key={BranchUpdatesTrailer},valueonly)", "--end-of-options", commit).Split('\0');
-        return fields[1].Trim() == "none"
+        BranchUpdates? updates = fields[1].Trim() switch
+        {
+            "pull-request" => BranchUpdates.PullRequest,
+            "none" => BranchUpdates.None,
+            _ => null,
+        };
+        return updates is { } setting
             && fields[0].StartsWith("Release ", StringComparison.Ordinal) && fields[0].EndsWith('.') && ReleaseVersion.TryParse(fields[0]["Release ".Length..^1]) is not null
-                ? Commit($"{commit}^") ?? commit
-                : commit;
+            && Commit($"{commit}^") is { } parent
+                ? (parent, setting)
+                : (commit, BranchUpdates.Push);
     }
 
     // Whether a release belongs to the history of a commit. A channel prerelease does not, because its commit has no trailer and is on no branch.
@@ -492,6 +502,21 @@ public sealed partial class Git
 
         return tags;
     }
+
+    // Creates a branch at a commit. The lease of a missing branch refuses to move one that appeared meanwhile.
+    internal void PushNewBranch(string remote, string branch, string commit) =>
+        Push(remote, $"--force-with-lease=refs/heads/{branch}:", "--end-of-options", remote, $"{commit}:refs/heads/{branch}");
+
+    // Whether two commits make the same change to the same parent with the same message.
+    internal bool SameChange(string first, string second)
+    {
+        string Change(string commit) => Run("log", "-1", "--format=%T %P%n%B", "--end-of-options", commit);
+        return Change(first) == Change(second);
+    }
+
+    // Whether a file differs between two commits.
+    internal bool Differs(string first, string second, string path) =>
+        Run("--literal-pathspecs", "diff", "--name-only", "--no-renames", first, second, "--", path).Length > 0;
 
     // Points lightweight tags at a commit in one atomic push. Each tag moves only while it is still the given object, or still missing.
     internal void PushFloatingTags(string remote, string commit, IReadOnlyList<(string Name, string? Object)> tags) =>

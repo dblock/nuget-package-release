@@ -48,6 +48,9 @@ outputs:
   verification:
     description: verified, not-visible, or pending when the release did not publish, and empty for a preflight or a dry run
     value: ${{ steps.publish.outputs.verification || steps.prepare.outputs.verification }}
+  pull-request:
+    description: URL of the pull request that brings the release to its branch, with branch-updates set to pull-request
+    value: ${{ steps.publish.outputs.pull-request }}
   result:
     description: The JSON result of npr
     value: ${{ steps.publish.outputs.result || steps.prepare.outputs.result }}
@@ -208,5 +211,6 @@ runs:
           echo "version=$(jq -r .version "$result")"
           echo "tag=$(jq -r .tag "$result")"
           echo "verification=$(jq -r '.verification // empty' "$result")"
+          echo "pull-request=$(jq -r '."pull-request" // empty' "$result")"
           echo "result=$(jq -c . "$result")"
         } >> "$GITHUB_OUTPUT"

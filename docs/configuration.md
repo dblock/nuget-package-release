@@ -24,7 +24,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `version-references`, `release-references` | none | [Other files](#version-references) that hold a version. |
 | `workflow` | `numeric` | `numeric` releases the version file. [`semantic`](#semantic-releases) chooses the version from commit messages. |
 | `next-version` | `patch`, or `disabled` in a [semantic workflow](#semantic-releases) or a [tag-only release](#tag-only-releases) | `patch`, `disabled`, or a version such as `2.0.0`. |
-| `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `none` makes a [tag-only release](#tag-only-releases), from 0.4.0. |
+| `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `pull-request` brings them there with a [pull request](#releases-through-pull-requests), and `none` makes a [tag-only release](#tag-only-releases), both from 0.4.0. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
 | `destinations` | `["nuget", "github"]` | Where a release goes: `nuget`, `github`, and `container`. `["nuget"]` creates no GitHub Release, and `["github"]` [does not publish to nuget.org](#releases-without-nuget). |
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](#git-identity). |
@@ -126,6 +126,28 @@ Choose the version from [Conventional Commits](https://www.conventionalcommits.o
 - The clone needs full history. The reusable workflow fetches it.
 - Prereleases and `branches` are not supported.
 
+## Releases Through Pull Requests
+
+A release can reach its branch through a pull request. Use this when the rules of the branch refuse a direct push. This needs 0.4.0, which is not released yet:
+
+```json
+{ "branch-updates": "pull-request" }
+```
+
+npr makes the release commit and the tag as usual, but pushes only the tag, and publishes from the tagged commit. After it has verified the release, it opens one pull request, `Release 1.2.0`, with the release commit and the next development version. Merge it with a merge commit, a squash, or a rebase. The [GitHub Actions guide](github-actions.md#release-through-a-pull-request) has the permission and the repository setting that this needs.
+
+- **The branch has the old version and changelog until you merge the pull request.** The next release stops until then, also when the pull request is missing or was closed. If it was closed, reopen and merge it, or merge the tag.
+- A new [channel](#prerelease-channels) build stops while the pull request is open. A rerun still finishes a build that exists.
+- The pull request comes from the branch `release/v1.2.0`. npr never forces a push to it, and no release runs from it. A branch named exactly `release` blocks it, because Git cannot have both.
+- The branch may move during the release. When its changelog changed, the log and the pull request say so. An entry that was added meanwhile can end up in the released section, so move it before you merge. Resolve conflicts in the pull request.
+- If the pull request cannot be opened, the run fails after publication and names the reason. Release again and give the same version to open it. See [Finish a Release Through a Pull Request](github-actions.md#finish-a-release-through-a-pull-request).
+- After the release, the checkout is back at the commit it started from. A [`success-command`](#callbacks) sees the old version and changelog there, so read the version from its variables.
+- A release that changes no file and has no next version opens no pull request.
+
+The release commit has a `Branch-Updates: pull-request` trailer. A squash or a rebase leaves that commit out of the history of the branch, so the trailer tells npr which branch the release belongs to, also after you change the setting. Cut a [maintenance branch](#maintenance-branches) from the tag of a release, or from the branch after the merge.
+
+[Semantic releases](#semantic-releases) leave out the commits of these pull requests, and [GitHub Release Notes](#github-release-notes) leave out the pull requests. npr knows them by their titles, so keep the title when you squash. A release from your own machine opens the pull request with your GitHub login. `npr prepare` pushes and opens nothing.
+
 ## Tag-Only Releases
 
 A release can push only its tag. Use this when the rules of the branch refuse a direct push, for example because they require pull requests. This needs 0.4.0, which is not released yet:
@@ -141,7 +163,7 @@ Give the version of every release, with `npr release --release-version 1.2.0` or
 - The version file and [references](#version-references) are committed on top of the commit that you release, and only the tag points to that commit. When nothing changes, the tag points to the commit that you release.
 - The branch keeps its version and changelog, and `next-version` is `disabled`. A channel takes its version from the branch, so raise it there after a stable release.
 - The branch may move before or during the release. The commit that you release only has to be in its history.
-- To finish a failed release, release the same version from the same commit again, also after the branch moved or released a higher version. A semantic release without a version finishes the highest stable release of that commit.
+- To finish a failed release, release the same version again, also after the branch moved or released a higher version. A semantic release without a version finishes the highest stable release of that commit.
 - Several versions can be released from one commit, such as `1.2.0-rc.1` and then `1.2.0`. In a local checkout, run `git reset --keep` with the source commit between them, because a release leaves the checkout at its own commit.
 
 The release commit has a `Branch-Updates: none` trailer. It tells npr which branch the release belongs to, also after you change the setting.
@@ -292,7 +314,7 @@ List the branches that may release, to patch an older line:
 - Put the setting in `npr.json` on the maintenance branch itself.
 - Start the workflow on that branch, for example `gh workflow run publish.yml --ref 1-2-stable`.
 - Add the branch to the deployment branches of the `release` environment, and let the workflow push to it, as in [Enable Trusted Publishing](../README.md#3-enable-trusted-publishing).
-- The release commit, tag, and next version go to that branch. A [tag-only release](#tag-only-releases) pushes only the tag. Its GitHub Release is not marked latest, so mark it on GitHub if it should be.
+- The release commit, tag, and next version go to that branch. A [tag-only release](#tag-only-releases) pushes only the tag, and a release [through a pull request](#releases-through-pull-requests) opens a pull request for that branch. Its GitHub Release is not marked latest, so mark it on GitHub if it should be.
 
 ## Git Identity
 

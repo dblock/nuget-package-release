@@ -78,6 +78,11 @@ public enum BranchUpdates
     Push,
 
     /// <summary>
+    /// Push only the release tag, and open a pull request with the release commit and the next development version.
+    /// </summary>
+    PullRequest,
+
+    /// <summary>
     /// Push only the release tag. The branch never gets the release commit.
     /// </summary>
     None,
@@ -135,7 +140,7 @@ public sealed partial record Configuration
     }
 
     /// <summary>
-    /// How a release updates its branch, written <c>"push"</c> or <c>"none"</c>.
+    /// How a release updates its branch, written <c>"push"</c>, <c>"pull-request"</c> or <c>"none"</c>.
     /// </summary>
     public BranchUpdates BranchUpdates { get; init; } = BranchUpdates.Push;
 
@@ -800,8 +805,9 @@ public sealed partial record Configuration
     private static BranchUpdates Updates(string value, string setting) => value switch
     {
         "push" => BranchUpdates.Push,
+        "pull-request" => BranchUpdates.PullRequest,
         "none" => BranchUpdates.None,
-        _ => throw new ReleaseException($"{setting} must be \"push\" or \"none\"."),
+        _ => throw new ReleaseException($"{setting} must be \"push\", \"pull-request\" or \"none\"."),
     };
 
     private static NextVersion Next(string value, string setting)

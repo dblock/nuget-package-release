@@ -5,7 +5,7 @@ Install `npr` as a local .NET tool, as the [README](../README.md#installation) s
 | Command | What it does |
 | --- | --- |
 | `npr prepare` | Tests, packs, and creates the release commit and tag locally, without pushing or publishing. |
-| `npr release` | Also publishes to nuget.org, pushes, creates the GitHub Release, and advances the version. A [tag-only release](configuration.md#tag-only-releases) does not change the branch. |
+| `npr release` | Also publishes to nuget.org, pushes, creates the GitHub Release, and advances the version. A [tag-only release](configuration.md#tag-only-releases) does not change the branch, and one [through a pull request](configuration.md#releases-through-pull-requests) opens a pull request. |
 | `npr preflight` | Checks what a release needs, without changing anything. |
 | `npr verify` | Checks that nuget.org serves a finished release. |
 
@@ -16,7 +16,7 @@ dotnet npr prepare
 dotnet npr release --release-version 1.2.0
 ```
 
-With [GitHub Release Notes](configuration.md#github-release-notes), `prepare` needs a GitHub token.
+With [GitHub Release Notes](configuration.md#github-release-notes) or [releases through pull requests](configuration.md#releases-through-pull-requests), `prepare` needs a GitHub token.
 
 `--release-version` also takes the name of a [channel](configuration.md#prerelease-channels), such as `next`, to release a prerelease of the checked-out commit. A channel uses GitHub for its notes, so it needs a GitHub token when the remote is on GitHub, also to prepare. It leaves the checkout on a detached HEAD at the release commit.
 
@@ -40,6 +40,8 @@ It runs no hooks and never starts the `runner`. It checks:
 - The GitHub [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) of the branch and the tags. A branch rule that requires pull requests, status checks, signed commits, deployments, or a merge queue, or that restricts updates, fails the check. So does a tag rule that restricts creation or requires signatures, or, with [floating tags](configuration.md#floating-tags), that restricts creating or updating them or forbids non-fast-forward pushes. Rules that the token can bypass are fine. Rules on commit messages, authors, or tag names are not checked. Classic branch protection needs admin access to read, so it only warns.
 
 For a channel, the push and ruleset checks cover only the tag. So they do for a [tag-only release](configuration.md#tag-only-releases), which also needs a version and a dated changelog section, and whose commit only has to be in the history of the remote branch.
+
+For a release [through a pull request](configuration.md#releases-through-pull-requests), the push and ruleset checks cover the tag and the `release/` branch. It also checks that the pull request of the last release is merged, and that GitHub Actions may create pull requests. Most tokens cannot read that setting, so it then only warns.
 
 With `--attestations sbom`, it also checks that `npr.json` sets [`sbom`](configuration.md#sbom).
 
@@ -93,6 +95,7 @@ A release writes a result like this.
 | `channel` | A channel prerelease or its preflight. |
 | `assets` | With [release assets](configuration.md#release-assets) or an [SBOM](configuration.md#sbom): the `name`, `size`, and `sha256` of each. With `assets` in `npr.json`, the inventory is the last. |
 | `floating-tags` | With [floating tags](configuration.md#floating-tags): the tags that point at the release, or that `verify` checked. |
+| `pull-request` | For a release [through a pull request](configuration.md#releases-through-pull-requests): its URL. |
 | `attestations` | With attestations, one entry for each kind: the `kind`, `build-provenance` or `sbom`, and `subjects` with the `name` of each file and container image. A publish phase adds the `id`, the `url` when reported, and each `sha256`. |
 
 A package's `outcome` is `skipped` when nothing is published to nuget.org.

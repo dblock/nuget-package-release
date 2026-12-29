@@ -601,6 +601,8 @@ public sealed partial class GitHubClient
         var request = new HttpRequestMessage(method, url) { Content = content };
         request.Headers.UserAgent.ParseAdd(UserAgent);
         request.Headers.Accept.ParseAdd(accept);
+
+        // Later versions do not return the merge_commit_sha of a pull request.
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return request;

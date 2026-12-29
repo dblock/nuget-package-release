@@ -169,6 +169,11 @@ public sealed record ReleaseResult(ReleaseVersion Version, string Tag, string Co
     /// The floating tags that point at the release commit, such as <c>v1</c> and <c>v1.2</c>. It is empty without <see cref="Configuration.FloatingTags"/>.
     /// </summary>
     public IReadOnlyList<string> FloatingTags { get; init; } = [];
+
+    /// <summary>
+    /// The URL of the pull request that brings the release to its branch, or null when the release has none.
+    /// </summary>
+    public string? PullRequest { get; init; }
 }
 
 /// <summary>
@@ -369,6 +374,16 @@ public sealed record ReleaseOptions
     public GitHubClient? Host { get; init; }
 
     /// <summary>
+    /// Opens the release pull requests on GitHub. A release needs it when <see cref="Configuration.BranchUpdates"/> is <see cref="BranchUpdates.PullRequest"/>.
+    /// </summary>
+    public GitHubClient? PullRequests { get; init; }
+
+    /// <summary>
+    /// The attempt of the workflow run. The branch may have moved since the first attempt of a release that opens a pull request.
+    /// </summary>
+    public int RunAttempt { get; init; } = 1;
+
+    /// <summary>
     /// The release artifact that the publish phase downloads again and compares with the kept files before it publishes, or null to skip the check.
     /// </summary>
     public PreservedArtifact? PreservedArtifact { get; init; }
@@ -445,6 +460,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     private List<ReleaseAsset> attested = [];
     private IReadOnlyList<ReleaseImage> images = [];
 
+    // The commits that a release with a pull request leaves checked out when it fails and when it succeeds, so that the local branch matches the remote.
+    private (string Failed, string Succeeded)? checkout;
+
     // A long history lists only the newest commits in the notes of a channel prerelease.
     private const int MaximumNoteCommits = 50;
 
@@ -463,7 +481,15 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         ArgumentNullException.ThrowIfNull(options);
         if (mode == ReleaseMode.Prepare)
         {
-            return Release(mode);
+            try
+            {
+                return Release(mode);
+            }
+            catch
+            {
+                Return(checkout?.Failed);
+                throw;
+            }
         }
 
         ReleaseResult result;
@@ -474,6 +500,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         catch (Exception exception)
         {
             // Any error of a step or a hook runs the failure callbacks, and is then rethrown unchanged.
+            Return(checkout?.Failed);
             Failed(exception);
             throw;
         }
@@ -481,11 +508,29 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         // The prepare phase is only half of a release, so the publish phase runs the success callbacks.
         if (mode != ReleaseMode.PreparePhase)
         {
+            Return(checkout?.Succeeded);
             Succeeded(result);
             Retain(result.Tag);
         }
 
         return result;
+    }
+
+    // Moves the branch of the checkout back, unless that would touch changes that the release did not commit.
+    private void Return(string? commit)
+    {
+        try
+        {
+            if (commit is not null && git.Commit("HEAD") != commit && git.Status().Count == 0)
+            {
+                git.Advance(commit);
+                options.Progress($"Returned the checkout to {commit}.");
+            }
+        }
+        catch (ReleaseException exception)
+        {
+            options.Progress($"Returning the checkout to {commit} failed. {exception.Message}");
+        }
     }
 
     // The success callbacks run once, after the whole release, and a failing one fails the command.
@@ -569,6 +614,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         git = null!;
         version = null!;
         next = null;
+        checkout = null;
         CheckReleaseNotes();
         CheckContainers();
         CheckSbom();
@@ -607,6 +653,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var versionFile = VersionFile.Find(root, Config.VersionFile);
         var guard = Capture(root, versionFile, channel, checkout: true);
         version = guard.Version;
+        Remember(guard);
         CaptureTime(guard, channel);
         next = channel is null ? Config.NextVersion.After(version) : null;
         var tag = $"v{version}";
@@ -707,7 +754,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 git.Tag(tag, generated is null ? $"Release {version}.\n" : $"Release {version}.\n\n{generated}\n");
             }
 
-            if (channel is null && !TagOnly)
+            if (PushesBranch)
             {
                 git.Bundle(Path.Combine(artifacts, ReleaseAssets.Bundle), guard.Branch, tag);
             }
@@ -740,8 +787,9 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var versionFile = VersionFile.Find(root, Config.VersionFile);
 
         // The files do not say which version a release that pushes only its tag has, but the prepared release does.
-        var guard = Capture(root, versionFile, channel, TagOnly ? PreparedRelease.Read(artifacts).Version : null);
+        var guard = Capture(root, versionFile, channel, LeavesBranch ? PreparedRelease.Read(artifacts).Version : null);
         version = guard.Version;
+        Remember(guard);
         CaptureTime(guard, channel);
         next = channel is null ? Config.NextVersion.After(version) : null;
         var tag = $"v{version}";
@@ -837,7 +885,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         {
             Step(ReleaseStep.Push, () =>
             {
-                if (TagOnly)
+                if (LeavesBranch)
                 {
                     PushTag(remote, tag, commit);
                 }
@@ -893,8 +941,24 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             }
         }
 
+        // The branch gets the release from one pull request, unless an earlier run opened it or the branch has the release commit already.
+        var pulls = OpensPullRequest ? Pulls(remote, branch) : null;
+        PullRequest? pull = null;
+        var brought = false;
+        if (pulls is not null)
+        {
+            pull = Opening(() => pulls.Of(version));
+            brought = pull is not null || (git.SourceOf(commit) != commit && HasCommit(remote, branch, commit));
+        }
+
         string? developmentCommit = null;
-        if (next is not null && LaterVersion(versionPath, remote, branch, commit) is { } later)
+        string? proposed = null;
+        if (brought)
+        {
+            options.Progress(pull is null ? $"{remote}/{branch} already has the release commit of {tag}, so no pull request is opened." : $"{tag} already has the pull request {pull.Url}, so no other one is opened.");
+            completed.Add(ReleaseStep.Next);
+        }
+        else if (next is not null && LaterVersion(versionPath, remote, branch, commit) is { } later)
         {
             options.Progress($"{remote}/{branch} already has version {later.Version}, so no next development version is committed.");
             developmentCommit = later.DevelopmentCommit;
@@ -902,7 +966,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
         else if (next is not null)
         {
-            Step(ReleaseStep.Next, () => developmentCommit = Next(root, versionPath, remote, branch), editable: true);
+            Step(ReleaseStep.Next, () => proposed = developmentCommit = Next(root, versionPath, remote, branch), editable: true);
         }
 
         var (status, attempts) = (VerificationStatus.Pending, 0);
@@ -911,7 +975,17 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Step(ReleaseStep.Verify, () => (status, attempts) = Verifier.Verify(packages.Packages, Config.VerificationAttempts, TimeSpan.FromSeconds(Config.VerificationDelaySeconds), Path.Combine(artifacts, "verified")));
         }
 
-        return Result(tag, commit, outcomes, developmentCommit, status, attempts) with { FloatingTags = floating };
+        if (pulls is not null && !brought && (proposed is not null || git.SourceOf(commit) != commit))
+        {
+            pull = Opening(() =>
+            {
+                developmentCommit = proposed is null ? developmentCommit : pulls.Reuse(version, proposed);
+                return pulls.Open(version, proposed is null ? commit : developmentCommit!, Proposal(root, remote, branch, tag, commit, proposed is null ? null : developmentCommit));
+            });
+            options.Progress($"Opened the pull request {pull!.Url}. Merge it into {branch} before the next release.");
+        }
+
+        return Result(tag, commit, outcomes, developmentCommit, status, attempts) with { FloatingTags = floating, PullRequest = pull?.Url };
     }
 
     /// <summary>
@@ -977,14 +1051,14 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             // A preflight runs no hooks, so it checks the download directories and the references without the capture step.
             FileDownloader.CheckDirectories(root, Config.Download, options.Runner);
             CheckReferences(options.Progress);
-            var state = TagOnly ? $"The checkout is clean and on {remote}/{guard.Branch}, and {(guard.ReleaseCommit is null ? $"{tag} is not taken" : $"{(git.RemoteTag(remote, tag) is null ? "this checkout" : remote)} has {tag} from an earlier run of this release")}."
+            var state = LeavesBranch ? $"The checkout is clean and on {remote}/{guard.Branch}, and {(guard.ReleaseCommit is null ? $"{tag} is not taken" : $"{(git.RemoteTag(remote, tag) is null ? "this checkout" : remote)} has {tag} from an earlier run of this release")}."
                 : rerun ? $"{guard.Branch} is clean, and {remote} has {tag} from an earlier run of this release."
                 : channel is null ? $"{guard.Branch} is clean and at the tip of {remote}/{guard.Branch}, and {tag} is not taken."
                 : guard.ReleaseCommit is null ? $"The checkout is clean and on {remote}/{guard.Branch}, and the next prerelease of the {channel} channel is {tag}."
                 : $"The checkout is clean and on {remote}/{guard.Branch}.";
             return state + (Config.Download.Count > 0 ? " The download directories are ignored by Git and empty." : string.Empty);
         });
-        Check(() => TagOnly && guard.ReleaseCommit is not null ? $"{tag} was already released from {guard.Source}, so a release reuses its commit {guard.ReleaseCommit}."
+        Check(() => LeavesBranch && guard.ReleaseCommit is not null ? $"{tag} was already released from {guard.Source}, so a release reuses its commit {guard.ReleaseCommit}."
             : rerun && guard.ReleaseCommit != git.Commit("HEAD") ? $"{tag} was released from HEAD, so a release reuses its commit {guard.ReleaseCommit}."
             : guard.ReleaseCommit is not null ? $"{tag} {(channel is null ? "is already at HEAD" : "was already released from HEAD")}, so a release reuses its commit."
             : channel is not null ? "A channel prerelease leaves the changelog unchanged."
@@ -1020,6 +1094,28 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             git.PushDryRun(remote, guard.Branch, tag);
             return $"{remote} would accept pushing {guard.Branch} and {tag}.";
         });
+        if (OpensPullRequest)
+        {
+            var pulls = Pulls(remote, guard.Branch);
+            PullRequest? existing = null;
+            if (guard.ReleaseCommit is null)
+            {
+                Check(() => "No pull request of an earlier release waits for its merge.");
+            }
+            else
+            {
+                Check(() => (existing = pulls.Of(version)) is null ? null : $"The release already has the pull request {existing.Url}.");
+            }
+
+            if (existing is null)
+            {
+                foreach (var check in pulls.Preflight(version, guard.ReleaseCommit is not null))
+                {
+                    Check(check);
+                }
+            }
+        }
+
         Check(() => channel is not null && !Config.Channels[channel].Destinations.Contains(Destination.NuGet) ? $"The {channel} channel publishes nothing to nuget.org, so it needs no nuget.org credentials."
             : channel is null && !Config.Destinations.Contains(Destination.NuGet)
                 ? options.Host is null ? throw new ReleaseException(GitHubOnlyNeedsGitHub) : "The release publishes nothing to nuget.org, so it needs no nuget.org credentials."
@@ -1074,7 +1170,70 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     // A stable or manual release that pushes only its tag. A channel prerelease always does, with its own rules.
     private bool TagOnly => options.PrereleaseChannel is null && Config.BranchUpdates == BranchUpdates.None;
 
-    private bool PushesBranch => options.PrereleaseChannel is null && !TagOnly;
+    private bool OpensPullRequest => options.PrereleaseChannel is null && Config.BranchUpdates == BranchUpdates.PullRequest;
+
+    private bool PushesBranch => options.PrereleaseChannel is null && Config.BranchUpdates == BranchUpdates.Push;
+
+    // The release pushes its tag, and not its branch.
+    private bool LeavesBranch => TagOnly || OpensPullRequest;
+
+    private ReleasePullRequests Pulls(string remote, string branch) => new(
+        options.PullRequests ?? throw new ReleaseException($"\"branch-updates\" is \"pull-request\", which needs a repository on GitHub, and {remote} is not. Set \"github-repository\" in {Configuration.FileName}."),
+        git,
+        remote,
+        branch);
+
+    // Everything is published when the pull request is opened, so an error says how to finish.
+    private T Opening<T>(Func<T> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (ReleaseException exception)
+        {
+            throw new ReleaseException($"{version} is released, but its pull request could not be opened. Release again with the version {version} to open it.\n{exception.Message}", exception);
+        }
+    }
+
+    private string Proposal(string root, string remote, string branch, string tag, string commit, string? development)
+    {
+        var source = git.SourceOf(commit);
+        var body = new System.Text.StringBuilder($"This pull request brings release {version} to `{branch}`. The release is already published.\n\n");
+        if (commit != source)
+        {
+            body.Append(System.Globalization.CultureInfo.InvariantCulture, $"- {commit} is the release commit, tagged `{tag}`.\n");
+        }
+
+        if (development is not null)
+        {
+            body.Append(System.Globalization.CultureInfo.InvariantCulture, $"- {development} prepares for {next} development.\n");
+        }
+
+        body.Append("\nMerge it before the next release. Any merge method works.\n");
+        if (ChangelogFile(root) is { } changelog && git.RemoteBranch(remote, branch) is { } tip)
+        {
+            git.Fetch(remote, branch);
+            var path = Path.GetRelativePath(root, changelog.Path).Replace('\\', '/');
+            if (git.Differs(source, tip, path))
+            {
+                options.Progress($"{path} changed on {branch} after the source commit of the release. Move any entry that merges into the {version} section before you merge the pull request.");
+                body.Append(System.Globalization.CultureInfo.InvariantCulture, $"\n> [!WARNING]\n> `{path}` changed on `{branch}` after the source commit of this release. An entry that was added since then can merge into the {version} section without a conflict. Move such an entry to the unreleased section before merging.\n");
+            }
+        }
+
+        return body.ToString();
+    }
+
+    private void Remember(GuardResult guard)
+    {
+        if (OpensPullRequest)
+        {
+            var head = git.Commit("HEAD")!;
+            var ahead = head == guard.ReleaseCommit && !(git.RemoteBranch(Config.Remote, guard.Branch) is { } tip && git.IsAncestor(head, tip));
+            checkout = (head, ahead ? guard.Source : head);
+        }
+    }
 
     // A release without a next version changes a workflow file only when the file does not have the version yet.
     private WorkflowFiles Workflows => TagOnly ? WorkflowFiles.RefuseChanges : WorkflowFiles.Refuse;
@@ -1235,13 +1394,13 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
     // Without a change, the tag of a release that pushes only its tag points to the source commit.
     private string CommitRelease() =>
-        !TagOnly ? git.CommitAll($"Release {version}.")
+        !LeavesBranch ? git.CommitAll($"Release {version}.")
         : git.ChangedPaths().Count == 0 ? git.Commit("HEAD")!
-        : git.CommitAll($"Release {version}.\n\n{Git.BranchUpdatesTrailer}: none");
+        : git.CommitAll($"Release {version}.\n\n{Git.BranchUpdatesTrailer}: {(TagOnly ? "none" : "pull-request")}");
 
     private GuardResult Capture(string root, VersionFile versionFile, string? channel, ReleaseVersion? prepared = null, bool checkout = false) =>
         channel is not null ? ChannelGuard(Config.Remote, versionFile, channel, checkout)
-        : TagOnly ? TagGuard(root, Config.Remote, versionFile, prepared)
+        : LeavesBranch ? TagGuard(root, Config.Remote, versionFile, prepared)
         : Guard(Config.Remote, versionFile);
 
     private (string Branch, string Default) ReleaseBranch(string remote)
@@ -1321,11 +1480,11 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         return new(branch, latest, released, head, localTag, null);
     }
 
-    // A release that pushes only its tag starts from any commit of the branch, which may move on meanwhile.
+    // A release that leaves its branch alone, which may move on meanwhile. Without a pull request, it starts from any commit of the branch.
     private GuardResult TagGuard(string root, string remote, VersionFile versionFile, ReleaseVersion? prepared)
     {
         var (branch, defaultBranch) = ReleaseBranch(remote);
-        if (options.Version is null && prepared is null && Config.Workflow != ReleaseWorkflow.Semantic)
+        if (TagOnly && options.Version is null && prepared is null && Config.Workflow != ReleaseWorkflow.Semantic)
         {
             throw new ReleaseException("A release with \"branch-updates\" set to \"none\" needs an exact version, because the branch does not keep the released version. Pass it with --release-version, such as --release-version 1.2.0.");
         }
@@ -1336,14 +1495,22 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var remoteTip = git.RemoteBranch(remote, branch) ?? throw new ReleaseException($"{remote} has no branch {branch}.");
         git.Fetch(remote, branch);
 
-        // The release commit of an earlier run in this checkout is on top of its source commit.
-        var source = git.SourceOf(head);
+        // The release commit of an earlier run in this checkout is on top of its source commit. A rebased one is a commit of the branch.
+        var source = git.IsAncestor(head, remoteTip) ? head : git.SourceOf(head);
         if (!git.IsAncestor(source, remoteTip))
         {
             throw new ReleaseException($"The source commit {source} is not on {remote}/{branch}. A release that pushes only its tag starts from a commit that {branch} already has, so push it first.");
         }
 
-        var released = options.Version ?? prepared ?? TagVersion(versionFile, source, remoteTip);
+        // The branch has the old version and changelog until the last pull request is merged.
+        var pulls = OpensPullRequest ? Pulls(remote, branch) : null;
+        var released = options.Version ?? prepared ?? (Config.Workflow == ReleaseWorkflow.Semantic ? TagVersion(source, remoteTip) : versionFile.Version);
+        if (released is null)
+        {
+            pulls?.RequireMerged(remoteTip);
+            released = FromCommits(source);
+        }
+
         if (Config.Workflow == ReleaseWorkflow.Semantic && released.IsPrerelease)
         {
             throw new ReleaseException($"The semantic workflow releases only stable versions, not {released}. Pass a stable version, or release prereleases with the numeric workflow.");
@@ -1364,8 +1531,17 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         if ((remoteTag ?? localTag) is { } commit)
         {
-            if (!IsReleaseFrom(commit, source, remoteTip, released))
+            var made = IsReleaseFrom(commit, source, remoteTip, released);
+            if (!made && remoteTag is not null && options.Version is not null && head == source && git.SourceOf(commit) is var earlier && git.IsAncestor(earlier, remoteTip) && IsReleaseFrom(commit, earlier, remoteTip, released))
             {
+                // The branch moved on since the release that this version names.
+                options.Progress($"{tag} was already released from {earlier}, so this run finishes it.");
+                (made, source, head) = (true, earlier, earlier);
+            }
+
+            if (!made)
+            {
+                pulls?.RequireMerged(remoteTip);
                 throw new ReleaseException(remoteTag is null
                     ? $"The local tag {tag} points to {commit}, which is not a release of {source}, and {remote} does not have it. Delete it with git tag -d {tag}."
                     : $"{tag} is already released from another commit, {git.SourceOf(commit)}, not from {source}. Release a higher version.");
@@ -1379,12 +1555,18 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             // npr tags the source commit only when a release changes nothing in it, which a tag made by hand does not promise.
             if (commit == source)
             {
-                if (versionFile.Version != released)
+                if (git.FileAt(commit, versionFile.RelativePath) is { } contents && VersionFile.VersionIn(contents) is var found && found != released)
                 {
-                    throw new ReleaseException($"The tag {tag} is at {source}, but {versionFile.RelativePath} has version {versionFile.Version} there.");
+                    throw new ReleaseException($"The tag {tag} is at {source}, but {versionFile.RelativePath} has version {found} there.");
                 }
 
-                RequireDatedNotes(root, released);
+                if (TagOnly)
+                {
+                    RequireDatedNotes(root, released, commit);
+                }
+
+                // The branch has the release commit after its pull request is merged.
+                source = git.SourceOf(commit);
             }
 
             // An older release that is finished late must not replace the latest GitHub Release.
@@ -1397,16 +1579,39 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             throw new ReleaseException($"HEAD {head} is the commit of an earlier release from {source}, without the tag {tag}. {ResetAdvice(source)}");
         }
 
+        if (pulls is not null)
+        {
+            pulls.RequireMerged(remoteTip);
+
+            // Only a later attempt of a workflow run releases a commit that the branch has moved on from.
+            if (head != remoteTip && options.RunAttempt <= 1)
+            {
+                throw new ReleaseException($"{branch} is at {head}, not at the tip of {remote}/{branch}, {remoteTip}. Pull or reset to {remote}/{branch} first.");
+            }
+
+            // The release would date the changelog entries of a release that was made meanwhile a second time.
+            if (head != remoteTip && git.ReleaseTags(remote, _ => true).FirstOrDefault(release => git.IsAncestor(head, release.Commit) && git.Belongs(release, remoteTip)) is { } later)
+            {
+                throw new ReleaseException($"{later.Name} was already released from {head} or a later commit of {branch}, so its changes would be released again. Start a new release from the tip of {branch}.");
+            }
+
+            pulls.RequireBranchFree(released);
+        }
+
         // The branch may have released a higher version from a later commit already.
         RequireNewer(remote, branch, released, remoteTip);
-        RequireDatedNotes(root, released);
+        if (TagOnly)
+        {
+            RequireDatedNotes(root, released, source);
+        }
+
         return new(branch, branch == defaultBranch, released, source, null, null);
     }
 
     private static string ResetAdvice(string source) => $"Run git reset --keep {source} first.";
 
-    // The semantic workflow finishes a release that an earlier run made from the same commit, or else chooses the version from the commits.
-    private ReleaseVersion TagVersion(VersionFile versionFile, string source, string remoteTip)
+    // The version of a release that an earlier run made from the same commit, which the semantic workflow finishes.
+    private ReleaseVersion? TagVersion(string source, string remoteTip)
     {
         foreach (var batch in git.ReleaseTags(Config.Remote, version => !version.IsPrerelease).Chunk(50))
         {
@@ -1418,7 +1623,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             }
         }
 
-        return FromCommits(source);
+        return null;
     }
 
     // Whether a tagged commit is a release of a source commit: the commit itself, or the release commit on top of it.
@@ -1429,15 +1634,16 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         || IsReleaseOf(commit, source, remoteTip, released);
 
     // The branch never gets the date that a release adds, so a pull request adds it before the release.
-    private void RequireDatedNotes(string root, ReleaseVersion released)
+    private void RequireDatedNotes(string root, ReleaseVersion released, string commit)
     {
         if (ChangelogFile(root) is not { } changelog)
         {
             return;
         }
 
-        var advice = $"{Path.GetRelativePath(root, changelog.Path).Replace('\\', '/')} has no dated section for {released}, and a release with \"branch-updates\" set to \"none\" does not date it on the branch. Date the section in a pull request first.";
-        var contents = File.ReadAllText(changelog.Path);
+        var path = Path.GetRelativePath(root, changelog.Path).Replace('\\', '/');
+        var advice = $"{path} has no dated section for {released}, and a release with \"branch-updates\" set to \"none\" does not date it on the branch. Date the section in a pull request first.";
+        var contents = git.FileAt(commit, path) ?? throw new ReleaseException(advice);
         string dated;
         try
         {
@@ -1603,6 +1809,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             return new(branch, false, reused, source, tag.Commit, Previous(channelTags.Select(tag => tag.Tag), reused, source));
         }
 
+        // The branch gets another version from the pull request of the last release.
+        if (Config.BranchUpdates == BranchUpdates.PullRequest && Config.Workflow != ReleaseWorkflow.Semantic)
+        {
+            Pulls(remote, branch).RequireNoneOpen(remoteTip);
+        }
+
         // The highest channel version must be the newest build, so a late run of an older commit does not take a higher one.
         if (newest.Count > 0 && parents.GetValueOrDefault(newest[0].Commit) is { } built && !git.IsAncestor(built, source))
         {
@@ -1677,7 +1889,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         // Commits without a feature or a fix still build, as prereleases of the next patch version.
-        return ConventionalCommits.Next(previous.Version, git.CommitsSince(previous.Commit, source)) ?? previous.Version.NextPatch;
+        return ConventionalCommits.Next(previous.Version, Changes(previous.Commit, source)) ?? previous.Version.NextPatch;
     }
 
     // The previous tag of any kind: the highest channel tag before this version, or the highest stable tag, whichever is higher.
@@ -1713,7 +1925,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         else
         {
             var stable = git.LatestRelease(Config.Remote, source);
-            var commits = git.CommitsSince(stable?.Commit, source);
+            var commits = Changes(stable?.Commit, source);
             var lines = commits.AsEnumerable().Reverse().Take(MaximumNoteCommits)
                 .Select(commit => $"- {commit.Message.Split('\n')[0].Trim()} ({commit.Id[..Math.Min(7, commit.Id.Length)]})")
                 .ToList();
@@ -1880,6 +2092,10 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             : given;
     }
 
+    // The commits of a release pull request say nothing about the next release.
+    private List<CommitMessage> Changes(string? since, string commit) =>
+        [.. git.CommitsSince(since, commit).Where(change => !ReleasePullRequests.IsReleaseCommit(change.Message))];
+
     private ReleaseVersion FromCommits(string head)
     {
         // The first release has no tag to compare with.
@@ -1889,7 +2105,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             return FirstSemanticVersion;
         }
 
-        var commits = git.CommitsSince(previous.Commit, head);
+        var commits = Changes(previous.Commit, head);
         var version = ConventionalCommits.Next(previous.Version, commits)
             ?? throw new ReleaseException($"No commit since {previous.Name} is a feature, a fix, or a breaking change, so there is nothing to release. Use Conventional Commits, such as \"fix: ...\", or pass a version.");
         options.Progress($"Chose {version} from {commits.Count} {(commits.Count == 1 ? "commit" : "commits")} since {previous.Name}.");
@@ -1979,7 +2195,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         // Several versions can be released from one commit without the branch, and the notes of each start at the release before that commit.
-        var previous = git.LatestRelease(Config.Remote, source, except: release => TagOnly && git.SourceOf(release.Commit) == source);
+        var previous = git.LatestRelease(Config.Remote, source, except: release => LeavesBranch && git.SourceOf(release.Commit) == source);
         var notes = provider.Generate(new ReleaseNotesRequest(version, tag, source, previous?.Name));
         if (!Changelog.HasNotes(notes))
         {
@@ -2105,6 +2321,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         var commit = git.CommitAll($"Prepare for {next} development.");
+        if (!PushesBranch)
+        {
+            options.Progress($"Committed the next development version {next}.");
+            return commit;
+        }
+
         try
         {
             git.Push(remote, branch);
@@ -2145,7 +2367,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     // Builds take the time of the commit that the release started from, so a rerun gets the same time as the first run.
     private void CaptureTime(GuardResult guard, string? channel)
     {
-        var captured = channel is null && !TagOnly && guard.ReleaseCommit is { } released && git.Subject(released) == $"Release {version}."
+        var captured = PushesBranch && guard.ReleaseCommit is { } released && git.Subject(released) == $"Release {version}."
             ? git.Commit($"{released}^") ?? released
             : guard.Source;
         sourceDateEpoch = git.CommitTime(captured).ToString(System.Globalization.CultureInfo.InvariantCulture);

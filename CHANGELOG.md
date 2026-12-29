@@ -13,6 +13,7 @@
 - [#76](https://github.com/dblock/nuget-package-release/pull/76): List the features in the README, with links to their documentation - [@dblock](https://github.com/dblock).
 - [#78](https://github.com/dblock/nuget-package-release/pull/78): Run the macOS and Windows tests in four shards each, to shorten the wait for CI - [@dblock](https://github.com/dblock).
 - [#79](https://github.com/dblock/nuget-package-release/pull/79): Release without pushing to the branch with `"branch-updates": "none"`, which pushes only the tag of a version that you give - [@dblock](https://github.com/dblock).
+- [#80](https://github.com/dblock/nuget-package-release/pull/80): Release through a pull request with `"branch-updates": "pull-request"`, for a branch that does not allow direct pushes. The release pushes only its tag, and opens a pull request with the release commit and the next development version - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

@@ -149,6 +149,7 @@ internal sealed class ReleaseFixture : IDisposable
                 return "api-key";
             },
             Host = GitHub.Client(gitHubClient),
+            PullRequests = GitHub.Client(gitHubClient),
             ConsumerSources = ConsumerSources,
             Clock = new FixedClock(Now),
             Sleep = Sleeps.Add,
@@ -196,11 +197,11 @@ internal sealed class ReleaseFixture : IDisposable
     /// <summary>
     /// Commits and pushes a file, so a release starts from a clean tree at the remote tip.
     /// </summary>
-    public void Commit(string relative, string contents)
+    public void Commit(string relative, string contents, string? message = null)
     {
         Write(relative, contents);
         Git.Run("add", relative);
-        Git.Run("commit", "--quiet", "-m", $"Add {relative}.");
+        Git.Run("commit", "--quiet", "-m", message ?? $"Add {relative}.");
         Git.Git.Push("origin", "master");
     }
 

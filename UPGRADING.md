@@ -16,6 +16,8 @@ A release, `npr preflight`, and `npr prepare` now stop when a `version-reference
 
 A `file` with `*`, `?`, `[`, or `{` that is not the name of an existing file is now a glob. It was an error before.
 
+[GitHub Release Notes](docs/configuration.md#github-release-notes) now leave out pull requests titled `Release X.Y.Z`, and [semantic releases](docs/configuration.md#semantic-releases) leave out commits with the subject `Release X.Y.Z` or `Prepare for X.Y.Z development`. They come from [releases through pull requests](docs/configuration.md#releases-through-pull-requests).
+
 ## Upgrading to 0.3.0
 
 0.3.0 renames public names to the ones shared with the [sibling release libraries](https://github.com/dblock/releases-as-code/blob/master/design/names.md). These are breaking changes. The old names are not accepted. A release does the same work as before.

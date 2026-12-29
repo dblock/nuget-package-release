@@ -196,14 +196,30 @@ public sealed class TagOnlyReleaseTests : IDisposable
     }
 
     [Fact]
-    public void NeverTakesATagOfAnotherCommit()
+    public void FinishesTheReleaseOfAnEarlierCommitOfTheBranch()
     {
         var source = fixture.Git.Git.Commit("HEAD")!;
-        Run("1.3.0");
+        var first = Run("1.3.0");
         Reset(source);
-        fixture.Commit("A.md", "A.\n");
+        fixture.Commit("CHANGELOG.md", "# Changelog\n");
 
-        Assert.Equal($"v1.3.0 is already released from another commit, {source}, not from {fixture.Git.Git.Commit("HEAD")}. Release a higher version.", Fails("1.3.0").Message);
+        var again = Run("1.3.0");
+
+        Assert.Equal(first.Commit, again.Commit);
+        Assert.Contains($"v1.3.0 was already released from {source}, so this run finishes it.", fixture.Progress);
+    }
+
+    [Fact]
+    public void NeverTakesATagOfAnotherBranch()
+    {
+        var master = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Git.Run("commit", "--quiet", "--allow-empty", "-m", "Elsewhere.");
+        fixture.Git.Run("tag", "v1.3.0");
+        fixture.Git.Run("push", "--quiet", "origin", "v1.3.0");
+        var other = fixture.Git.Git.Commit("HEAD")!;
+        Reset(master);
+
+        Assert.Equal($"v1.3.0 is already released from another commit, {other}, not from {master}. Release a higher version.", Fails("1.3.0").Message);
     }
 
     [Fact]

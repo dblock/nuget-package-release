@@ -76,6 +76,16 @@ public sealed class SimulatedReleaseHost(string repository = SimulatedReleaseHos
     public HashSet<string> ProtectedBranches { get; } = [];
 
     /// <summary>
+    /// The pull requests, oldest first.
+    /// </summary>
+    public List<PullRequest> PullRequests { get; } = [];
+
+    /// <summary>
+    /// Whether GitHub Actions may create pull requests, or null when the token cannot read the setting. Only false refuses a pull request.
+    /// </summary>
+    public bool? ActionsMayCreatePullRequests { get; set; } = true;
+
+    /// <summary>
     /// Answers a request with a status instead of handling it, when it returns one.
     /// </summary>
     public Func<HttpRequestMessage, HttpStatusCode?> Fail { get; set; } = request => null;
@@ -145,6 +155,22 @@ public sealed class SimulatedReleaseHost(string repository = SimulatedReleaseHos
     }
 
     /// <summary>
+    /// Opens a pull request.
+    /// </summary>
+    /// <param name="head">The branch with the changes.</param>
+    /// <param name="branch">The branch it goes to.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="body">The description.</param>
+    /// <param name="headRepository">The repository of the branch with the changes, or null for this repository.</param>
+    /// <returns>The pull request, whose state can be changed.</returns>
+    public PullRequest AddPullRequest(string head, string branch, string title = "A change", string body = "", string? headRepository = null)
+    {
+        var pull = new PullRequest(PullRequests.Count + 1, Repository, headRepository ?? Repository, head, branch, title, body);
+        PullRequests.Add(pull);
+        return pull;
+    }
+
+    /// <summary>
     /// Attaches a file to a release.
     /// </summary>
     /// <param name="release">The release.</param>
@@ -190,7 +216,21 @@ public sealed class SimulatedReleaseHost(string repository = SimulatedReleaseHos
                 // Like GitHub, the branch rules come from the active branch rulesets that match the branch.
                 var reference = $"refs/heads/{Uri.UnescapeDataString(string.Join('/', segments[2..]))}";
                 return Page(request, Rulesets.Where(ruleset => ruleset.Target == "branch" && ruleset.Enforcement == "active" && ruleset.Matches(reference, DefaultBranch))
-                    .SelectMany(ruleset => ruleset.Rules.Select(rule => (object)new Dictionary<string, object> { ["type"] = rule, ["ruleset_id"] = ruleset.Id })), items => items);
+                    .SelectMany(ruleset => ruleset.Rules.Select(rule => (object)new Dictionary<string, object>(ruleset.Rule(rule)) { ["ruleset_id"] = ruleset.Id })), items => items);
+            case ("GET", ["pulls"]):
+                var filter = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
+                return Page(request, PullRequests.Where(pull => (filter["state"] ?? "open") is var state && (state == "all" || state == "open" == (pull.State == "open")) && filter["head"] is var head && (head is null || head == $"{pull.HeadRepository.Split('/')[0]}:{pull.Head}")).Reverse().Select(pull => (object)pull.Json(request.Headers.TryGetValues("X-GitHub-Api-Version", out var versions) && versions.Single() == "2022-11-28")), items => items);
+            case ("POST", ["pulls"]):
+                if (ActionsMayCreatePullRequests == false)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("{\"message\": \"GitHub Actions is not permitted to create or approve pull requests.\"}", Encoding.UTF8, "application/json") };
+                }
+
+                var proposed = JsonNode.Parse(Body(request))!;
+                var opened = AddPullRequest(proposed["head"]!.GetValue<string>(), proposed["base"]!.GetValue<string>(), proposed["title"]!.GetValue<string>(), proposed["body"]!.GetValue<string>());
+                return new HttpResponseMessage(HttpStatusCode.Created) { Content = new StringContent(JsonSerializer.Serialize(opened.Json(hasMergeCommit: false)), Encoding.UTF8, "application/json") };
+            case ("GET", ["actions", "permissions", "workflow"]):
+                return ActionsMayCreatePullRequests is { } allowed ? JsonBody(new Dictionary<string, object> { ["can_approve_pull_request_reviews"] = allowed }) : new HttpResponseMessage(HttpStatusCode.Forbidden);
             case ("GET", ["rulesets"]):
                 var targets = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["targets"]?.Split(',') ?? ["branch", "tag"];
                 return Page(request, Rulesets.Where(ruleset => targets.Contains(ruleset.Target)).Select(ruleset => (object)new Dictionary<string, object> { ["id"] = ruleset.Id, ["name"] = ruleset.Name }), items => items);
@@ -465,6 +505,11 @@ public sealed class SimulatedReleaseHost(string repository = SimulatedReleaseHos
         public string Enforcement { get; set; } = "active";
 
         /// <summary>
+        /// The parameters of a rule type, such as <c>do_not_enforce_on_create</c> of <c>required_status_checks</c>.
+        /// </summary>
+        public Dictionary<string, object> Parameters { get; } = [];
+
+        /// <summary>
         /// Whether the token can bypass the ruleset: <c>always</c>, <c>pull_requests_only</c>, <c>never</c>, or <c>exempt</c>.
         /// </summary>
         public string CurrentUserCanBypass { get; set; } = "never";
@@ -483,12 +528,86 @@ public sealed class SimulatedReleaseHost(string repository = SimulatedReleaseHos
             ["enforcement"] = Enforcement,
             ["current_user_can_bypass"] = CurrentUserCanBypass,
             ["conditions"] = new Dictionary<string, object> { ["ref_name"] = new Dictionary<string, object> { ["include"] = Include, ["exclude"] = Exclude } },
-            ["rules"] = Rules.Select(rule => new Dictionary<string, object> { ["type"] = rule }),
+            ["rules"] = Rules.Select(Rule),
         };
+
+        internal Dictionary<string, object> Rule(string type) =>
+            Parameters.TryGetValue(type, out var parameters) ? new() { ["type"] = type, ["parameters"] = parameters } : new() { ["type"] = type };
 
         // Like fnmatch in GitHub rulesets, * stays within a path segment and ** crosses segments.
         private static bool Glob(string pattern, string reference) =>
             System.Text.RegularExpressions.Regex.IsMatch(reference, "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*\*", ".*", StringComparison.Ordinal).Replace(@"\*", "[^/]*", StringComparison.Ordinal).Replace(@"\?", "[^/]", StringComparison.Ordinal) + "$");
+    }
+
+    /// <summary>
+    /// A pull request.
+    /// </summary>
+    /// <param name="number">The number.</param>
+    /// <param name="repository">The repository, as <c>owner/name</c>.</param>
+    /// <param name="headRepository">The repository of the branch with the changes.</param>
+    /// <param name="head">The branch with the changes.</param>
+    /// <param name="branch">The branch it goes to.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="body">The description.</param>
+    public sealed class PullRequest(int number, string repository, string headRepository, string head, string branch, string title, string body)
+    {
+        /// <summary>
+        /// The number.
+        /// </summary>
+        public int Number { get; } = number;
+
+        /// <summary>
+        /// The web address.
+        /// </summary>
+        public string Url { get; } = $"https://github.com/{repository}/pull/{number}";
+
+        /// <summary>
+        /// The repository of the branch with the changes.
+        /// </summary>
+        public string HeadRepository { get; } = headRepository;
+
+        /// <summary>
+        /// The branch with the changes.
+        /// </summary>
+        public string Head { get; } = head;
+
+        /// <summary>
+        /// The branch it goes to.
+        /// </summary>
+        public string Base { get; set; } = branch;
+
+        /// <summary>
+        /// The title.
+        /// </summary>
+        public string Title { get; } = title;
+
+        /// <summary>
+        /// The description.
+        /// </summary>
+        public string Body { get; } = body;
+
+        /// <summary>
+        /// <c>open</c>, <c>merged</c>, or <c>closed</c>.
+        /// </summary>
+        public string State { get; set; } = "open";
+
+        /// <summary>
+        /// The last commit that the merge added to the branch. As on GitHub, only version 2022-11-28 of the API returns it.
+        /// </summary>
+        public string? MergeCommit { get; set; }
+
+        internal Dictionary<string, object?> Json(bool hasMergeCommit) => new()
+        {
+            ["number"] = Number,
+            ["html_url"] = Url,
+            ["state"] = State == "open" ? "open" : "closed",
+            ["merged_at"] = State == "merged" ? "2026-12-08T00:00:00Z" : null,
+            ["merge_commit_sha"] = hasMergeCommit ? MergeCommit : null,
+            ["title"] = Title,
+            ["body"] = Body,
+            ["head"] = new Dictionary<string, object> { ["ref"] = Head, ["repo"] = new Dictionary<string, object> { ["full_name"] = HeadRepository } },
+            ["base"] = new Dictionary<string, object> { ["ref"] = Base },
+        };
     }
 
     /// <summary>

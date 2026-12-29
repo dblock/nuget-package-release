@@ -30,6 +30,14 @@ internal static class GitHubRules
     // The branch rules that a push of the release commit by the workflow cannot satisfy.
     private static readonly string[] BranchBlockers = ["pull_request", "required_status_checks", "required_signatures", "update", "required_deployments", "merge_queue"];
 
+    // The branch rules that ask only for a pull request, or for what one goes through before it merges.
+    private static readonly string[] PullRequestSatisfies = ["pull_request", "required_status_checks", "required_deployments", "merge_queue"];
+
+    // Everything that a release through a pull request needs.
+    private const string PullRequestSetup = "set \"branch-updates\" to \"pull-request\", grant pull-requests: write to the release job, and turn on \"Allow GitHub Actions to create and approve pull requests\" in Settings > Actions > General";
+
+    private const string TagOnlyAdvice = "A release with \"branch-updates\" set to \"none\" pushes only its tag, so the rules of the branch do not apply to it.";
+
     // The branch rules that stop creating a branch.
     private static readonly string[] NewBranchBlockers = ["creation", "required_signatures", "required_status_checks", "required_deployments"];
 
@@ -57,13 +65,22 @@ internal static class GitHubRules
         GitHubRuleset Ruleset(long id) => rulesets.TryGetValue(id, out var found) ? found : rulesets[id] = github.Ruleset(id);
 
         var blockers = new List<string>();
+        var refusing = new List<string>();
         foreach (var group in (branch is null ? [] : github.BranchRules(branch)).Where(rule => BranchBlockers.Contains(rule.Type)).GroupBy(rule => rule.RulesetId))
         {
             var ruleset = Ruleset(group.Key);
             if (!Bypass.Contains(ruleset.CurrentUserCanBypass))
             {
-                blockers.Add($"The ruleset \"{ruleset.Name}\" of the branch {branch} requires {string.Join(", ", group.Select(rule => rule.Type).Distinct())}.");
+                var types = group.Select(rule => rule.Type).Distinct().ToList();
+                refusing.AddRange(types);
+                blockers.Add($"The ruleset \"{ruleset.Name}\" of the branch {branch} requires {string.Join(", ", types)}.");
             }
+        }
+
+        // One advice covers all rulesets of the branch.
+        if (blockers.Count > 0)
+        {
+            blockers[^1] += $" {PullRequestAdvice(github, refusing, branch!, tag)} {TagOnlyAdvice}";
         }
 
         foreach (var id in github.TagRulesets())
@@ -86,17 +103,41 @@ internal static class GitHubRules
         }
 
         IReadOnlyList<string> warnings = branch is not null && github.IsProtected(branch)
-            ? [$"The branch {branch} has branch protection. Reading its push restrictions needs admin access, so make sure that the workflow may push to it."]
+            ? [$"The branch {branch} has branch protection. Reading it needs admin access, so make sure that the workflow may push to it. A dry run cannot confirm it, and a refused push fails after publication. If the protection requires pull requests or status checks, {PullRequestSetup}. {TagOnlyAdvice}"]
             : [];
         return (blockers, warnings);
+    }
+
+    // Whether a release through a pull request gets past the rules that refuse a push to its branch.
+    private static string PullRequestAdvice(GitHubClient github, IReadOnlyList<string> refusing, string branch, string tag)
+    {
+        var refused = refusing.Except(PullRequestSatisfies).ToList();
+        if (refused.Count > 0)
+        {
+            return $"A release pull request does not satisfy {string.Join(", ", refused)} either.";
+        }
+
+        var setup = $"A pull request satisfies the rules of {branch}: {PullRequestSetup}.";
+        try
+        {
+            var blockers = CheckNewBranch(github, $"release/{tag}");
+            return blockers.Count > 0
+                ? $"A release pull request does not help until the rules allow its branch. {string.Join(" ", blockers)}"
+                : setup;
+        }
+        catch (ReleaseException)
+        {
+            // This only words the advice, so a failed lookup must not hide the refusal.
+            return $"{setup} The rules of the branch release/{tag} could not be read, so make sure that they allow it.";
+        }
     }
 
     // The rules that stop creating the branch of a release pull request.
     public static IReadOnlyList<string> CheckNewBranch(GitHubClient github, string branch) =>
         [.. github.BranchRules(branch).Where(rule => rule.OnCreation && NewBranchBlockers.Contains(rule.Type)).GroupBy(rule => rule.RulesetId)
-            .Select(group => (Ruleset: github.Ruleset(group.Key), Types: string.Join(", ", group.Select(rule => rule.Type).Distinct())))
+            .Select(group => (Ruleset: github.Ruleset(group.Key), Types: group.Select(rule => rule.Type).Distinct().ToList()))
             .Where(blocker => !Bypass.Contains(blocker.Ruleset.CurrentUserCanBypass))
-            .Select(blocker => $"The ruleset \"{blocker.Ruleset.Name}\" stops creating the branch {branch} of the release pull request. It requires {blocker.Types}.")];
+            .Select(blocker => $"The ruleset \"{blocker.Ruleset.Name}\" stops creating the branch {branch} of the release pull request. It requires {string.Join(", ", blocker.Types)}.{(blocker.Types.Contains("required_status_checks") ? " Turn on \"Do not require status checks on creation\" in it." : "")}")];
 
     // npr reads ref patterns as globs, in which * stays within a segment, and ~ALL matches every ref. A rare pattern may match differently than on GitHub, and the push still decides.
     internal static bool Matches(GitHubRuleset ruleset, string reference) =>

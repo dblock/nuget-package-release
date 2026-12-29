@@ -134,7 +134,7 @@ A release can reach its branch through a pull request. Use this when the rules o
 { "branch-updates": "pull-request" }
 ```
 
-npr makes the release commit and the tag as usual, but pushes only the tag, and publishes from the tagged commit. After it has verified the release, it opens one pull request, `Release 1.2.0`, with the release commit and the next development version. Merge it with a merge commit, a squash, or a rebase. The [GitHub Actions guide](github-actions.md#release-through-a-pull-request) has the permission and the repository setting that this needs.
+npr makes the release commit and the tag as usual, but pushes only the tag, and publishes from the tagged commit. After it has verified the release, it opens one pull request, `Release 1.2.0`, with the release commit and the next development version. Merge it with a merge commit, a squash, or a rebase. [Preflight](command-line.md#preflight) says when your rules need this, but npr never changes the setting by itself. It does not help with rules that refuse the pull request too, such as signed commits. Use a [tag-only release](#tag-only-releases) for those. The [GitHub Actions guide](github-actions.md#release-through-a-pull-request) has the permission and the repository setting that this needs.
 
 - **The branch has the old version and changelog until you merge the pull request.** The next release stops until then, also when the pull request is missing or was closed. If it was closed, reopen and merge it, or merge the tag.
 - A new [channel](#prerelease-channels) build stops while the pull request is open. A rerun still finishes a build that exists.

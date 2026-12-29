@@ -54,7 +54,7 @@ public sealed class PreflightTests : IDisposable
         Assert.Contains("The changelog has no \"## 1.2.3 (Next)\" section.", lines);
         Assert.Contains("origin would reject pushing master and v1.2.3. The release needs to push both, which takes push access, such as the contents: write permission in GitHub Actions.", lines);
         Assert.Contains("No credentials.", lines);
-        Assert.Contains("The ruleset \"Protect master\" of the branch master requires pull_request, required_status_checks.", lines);
+        Assert.Contains("The ruleset \"Protect master\" of the branch master requires pull_request, required_status_checks. A pull request satisfies the rules of master: set \"branch-updates\" to \"pull-request\", grant pull-requests: write to the release job, and turn on \"Allow GitHub Actions to create and approve pull requests\" in Settings > Actions > General. A release with \"branch-updates\" set to \"none\" pushes only its tag, so the rules of the branch do not apply to it.", lines);
         Assert.Contains("master is clean and at the tip of origin/master, and v1.2.3 is not taken.", fixture.Progress);
     }
 
@@ -91,7 +91,69 @@ public sealed class PreflightTests : IDisposable
 
         var error = Assert.Throws<ReleaseException>(() => Preflight());
 
-        Assert.Equal("The preflight found a problem:\nThe ruleset \"Default branch\" of the branch master requires pull_request, update.", error.Message);
+        Assert.Equal("The preflight found a problem:\nThe ruleset \"Default branch\" of the branch master requires pull_request, update. A release pull request does not satisfy update either. A release with \"branch-updates\" set to \"none\" pushes only its tag, so the rules of the branch do not apply to it.", error.Message);
+    }
+
+    [Fact]
+    public void AdvisesOnceForAllRulesetsOfTheBranch()
+    {
+        fixture.GitHub.AddRuleset("Reviews", "branch", ["~DEFAULT_BRANCH"], "pull_request");
+        fixture.GitHub.AddRuleset("Signatures", "branch", ["~DEFAULT_BRANCH"], "required_signatures");
+
+        var error = Assert.Throws<ReleaseException>(() => Preflight());
+
+        Assert.Equal("The preflight found 2 problems:\nThe ruleset \"Reviews\" of the branch master requires pull_request.\nThe ruleset \"Signatures\" of the branch master requires required_signatures. A release pull request does not satisfy required_signatures either. A release with \"branch-updates\" set to \"none\" pushes only its tag, so the rules of the branch do not apply to it.", error.Message);
+    }
+
+    [Fact]
+    public void NamesTheRuleThatRefusesTheBranchOfAPullRequest()
+    {
+        fixture.GitHub.AddRuleset("Reviews", "branch", ["~DEFAULT_BRANCH"], "pull_request");
+        fixture.GitHub.AddRuleset("Branches", "branch", ["refs/heads/release/*"], "creation");
+
+        var error = Assert.Throws<ReleaseException>(() => Preflight());
+
+        Assert.EndsWith("requires pull_request. A release pull request does not help until the rules allow its branch. The ruleset \"Branches\" stops creating the branch release/v1.2.3 of the release pull request. It requires creation. A release with \"branch-updates\" set to \"none\" pushes only its tag, so the rules of the branch do not apply to it.", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RecommendsAPullRequestThatSatisfiesAllRulesets()
+    {
+        fixture.GitHub.AddRuleset("Reviews", "branch", ["~DEFAULT_BRANCH"], "pull_request");
+        fixture.GitHub.AddRuleset("Checks", "branch", ["~DEFAULT_BRANCH"], "required_status_checks");
+
+        var lines = Assert.Throws<ReleaseException>(() => Preflight()).Message.Split('\n');
+
+        Assert.Equal("The ruleset \"Reviews\" of the branch master requires pull_request.", lines[1]);
+        Assert.StartsWith("The ruleset \"Checks\" of the branch master requires required_status_checks. A pull request satisfies the rules of master: set \"branch-updates\" to \"pull-request\"", lines[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SaysHowToAllowTheBranchOfAPullRequestWithStatusChecks()
+    {
+        fixture.GitHub.AddRuleset("Everything", "branch", ["~ALL"], "pull_request", "required_status_checks");
+
+        Assert.Contains("does not help until the rules allow its branch. The ruleset \"Everything\" stops creating the branch release/v1.2.3 of the release pull request. It requires required_status_checks. Turn on \"Do not require status checks on creation\" in it.", Assert.Throws<ReleaseException>(() => Preflight()).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KeepsTheRefusalWhenTheRulesOfThePullRequestCannotBeRead()
+    {
+        fixture.GitHub.AddRuleset("Reviews", "branch", ["~DEFAULT_BRANCH"], "pull_request");
+        fixture.GitHub.Fail = request => request.RequestUri!.AbsolutePath.Contains("/rules/branches/release", StringComparison.Ordinal) ? System.Net.HttpStatusCode.NotFound : null;
+
+        var message = Assert.Throws<ReleaseException>(() => Preflight()).Message;
+
+        Assert.StartsWith("The ruleset \"Reviews\" of the branch master requires pull_request. A pull request satisfies the rules of master:", message[(message.IndexOf("The ruleset", StringComparison.Ordinal))..], StringComparison.Ordinal);
+        Assert.Contains("The rules of the branch release/v1.2.3 could not be read, so make sure that they allow it.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AdvisesNothingForATagRule()
+    {
+        fixture.GitHub.AddRuleset("Tags", "tag", ["refs/tags/v*"], "creation");
+
+        Assert.DoesNotContain("branch-updates", Assert.Throws<ReleaseException>(() => Preflight()).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -140,7 +202,7 @@ public sealed class PreflightTests : IDisposable
 
         var result = Preflight();
 
-        Assert.Contains("The branch master has branch protection. Reading its push restrictions needs admin access, so make sure that the workflow may push to it.", result.Checks);
+        Assert.Contains("The branch master has branch protection. Reading it needs admin access, so make sure that the workflow may push to it. A dry run cannot confirm it, and a refused push fails after publication. If the protection requires pull requests or status checks, set \"branch-updates\" to \"pull-request\", grant pull-requests: write to the release job, and turn on \"Allow GitHub Actions to create and approve pull requests\" in Settings > Actions > General. A release with \"branch-updates\" set to \"none\" pushes only its tag, so the rules of the branch do not apply to it.", result.Checks);
     }
 
     [Fact]

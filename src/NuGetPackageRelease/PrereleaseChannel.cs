@@ -69,6 +69,10 @@ public static partial class PrereleaseChannel
         return (new ReleaseVersion(major, minor, patch), number);
     }
 
+    // The declared channel that an exact version is a build of, or null for an ordinary release or prerelease.
+    internal static string? Of(ReleaseVersion? version, Configuration config) =>
+        version is null ? null : config.Channels.Keys.FirstOrDefault(channel => Parse($"v{version}", channel) is not null);
+
     [GeneratedRegex(@"\A[a-z][a-z0-9-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex NamePattern();
 

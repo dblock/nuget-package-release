@@ -671,7 +671,7 @@ public sealed class PrereleaseChannelTests : IDisposable
     {
         Assert.Equal("npr.json declares no channels, so npr releases no next prereleases. Add \"channels\": {\"next\": {}} to opt in.", Fails(new Configuration { Validation = [] }).Message);
         Assert.Equal("npr.json declares no channel next. The declared channels are beta, nightly.", Fails(Channel with { Channels = new Dictionary<string, Channel> { ["nightly"] = new(), ["beta"] = new() } }).Message);
-        Assert.Equal("A next prerelease chooses its own version, so it takes no release version.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Version = ReleaseVersion.Parse("1.2.3") }).Run(ReleaseMode.Release)).Message);
+        Assert.Equal("The version 1.2.3 is not a build of the next channel, such as 1.2.3-next.1. Give only the name of the channel.", Assert.Throws<ReleaseException>(() => new ReleaseEngine(Options() with { Version = ReleaseVersion.Parse("1.2.3") }).Run(ReleaseMode.Release)).Message);
     }
 
     [Fact]
@@ -1095,6 +1095,100 @@ public sealed class PrereleaseChannelTests : IDisposable
     }
 
     [Fact]
+    public void BuildsAnExactVersionOfAChannelThroughTheCommandLine()
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+        fixture.Environment["GITHUB_ACTIONS"] = "true";
+        fixture.Environment["GITHUB_REPOSITORY"] = "example/widget";
+        var tip = fixture.Git.Git.RemoteBranch("origin", "master");
+        fixture.Git.Run("checkout", "--quiet", "--detach");
+
+        var (checkedCode, checks, checkedError) = fixture.Cli("preflight", "--release-version", "1.2.3-next.1");
+        var (code, output, error) = fixture.Cli("release", "--release-version", "1.2.3-next.1", "--artifact-directory", Path.Combine(fixture.Git.Temporary, "cli"));
+
+        Assert.True(checkedCode == 0, checkedError);
+        using var preflight = JsonDocument.Parse(checks);
+        Assert.Equal("next", preflight.RootElement.GetProperty("channel").GetString());
+        Assert.True(code == 0, error);
+        using var json = JsonDocument.Parse(output);
+        Assert.Equal("next", json.RootElement.GetProperty("channel").GetString());
+        Assert.Equal("v1.2.3-next.1", json.RootElement.GetProperty("tag").GetString());
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+        Assert.Empty(fixture.Feed.Packages);
+        Assert.Equal(tip, fixture.Git.Git.RemoteBranch("origin", "master"));
+    }
+
+    [Theory]
+    [InlineData("1.2.3-next.1", "1.2.3-next.1")]
+    [InlineData("1.2.3-next.1", "next")]
+    [InlineData("next", "1.2.3-next.1")]
+    public void PublishesAnExactVersionOfAChannelInTwoPhases(string prepared, string published)
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+        var artifacts = Path.Combine(fixture.Git.Temporary, "cli");
+        var (prepareCode, _, prepareError) = fixture.Cli("release", "--phase", "prepare", "--release-version", prepared, "--artifact-directory", artifacts);
+        Assert.True(prepareCode == 0, prepareError);
+
+        var (other, _, refused) = fixture.Cli("release", "--phase", "publish", "--release-version", "1.2.3-next.2", "--artifact-directory", artifacts);
+        var (code, output, error) = fixture.Cli("release", "--phase", "publish", "--release-version", published, "--artifact-directory", artifacts);
+
+        Assert.Equal(1, other);
+        Assert.Contains("The version 1.2.3-next.2 is not the build of the next channel to release, which is 1.2.3-next.1.", refused, StringComparison.Ordinal);
+        Assert.True(code == 0, error);
+        using var json = JsonDocument.Parse(output);
+        Assert.Equal("next", json.RootElement.GetProperty("channel").GetString());
+        Assert.Empty(fixture.Feed.Packages);
+    }
+
+    [Fact]
+    public void PublishesNoOrdinaryPrereleaseByItsVersion()
+    {
+        fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
+
+        var (code, _, error) = fixture.Cli("release", "--phase", "publish", "--release-version", "1.2.3-rc.1", "--artifact-directory", "a");
+
+        Assert.Equal(NprCli.UsageError, code);
+        Assert.StartsWith("release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel or a build of one.", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("1.2.3-rc.1")]
+    [InlineData("1.2.3-next")]
+    [InlineData("1.2.3-next.1.2")]
+    public void ReleasesAPrereleaseOfNoChannelAsAnOrdinaryOne(string version)
+    {
+        var tip = fixture.Git.Git.RemoteBranch("origin", "master");
+
+        var result = Exact(version);
+
+        Assert.Null(result.PrereleaseChannel);
+        Assert.Contains(("example.widget", version), fixture.Feed.Packages.Keys);
+        Assert.NotEqual(tip, fixture.Git.Git.RemoteBranch("origin", "master"));
+    }
+
+    [Fact]
+    public void FinishesTheBuildOfAnExactVersion()
+    {
+        Run();
+        fixture.Git.Run("checkout", "--quiet", "master");
+
+        Assert.Equal("1.2.3-next.1", Exact("1.2.3-next.1").Version.ToString());
+
+        fixture.Git.Run("checkout", "--quiet", "master");
+        Assert.Equal("The version 1.2.3-next.2 is not the build of the next channel to release, which is 1.2.3-next.1. Release 1.2.3-next.1, or give only the name of the channel.", Assert.Throws<ReleaseException>(() => Exact("1.2.3-next.2")).Message);
+    }
+
+    [Theory]
+    [InlineData("1.2.3-next.2")]
+    [InlineData("1.2.4-next.1")]
+    public void RefusesAnExactVersionThatIsNotTheNextBuild(string version)
+    {
+        Assert.Equal($"The version {version} is not the build of the next channel to release, which is 1.2.3-next.1. Release 1.2.3-next.1, or give only the name of the channel.", Assert.Throws<ReleaseException>(() => Exact(version)).Message);
+        Assert.Empty(fixture.Git.Git.RemoteTags("origin", "v*"));
+        Assert.Empty(fixture.Feed.Packages);
+    }
+
+    [Fact]
     public void ChecksThroughTheCommandLine()
     {
         fixture.Commit("npr.json", """{ "validation": [], "channels": { "next": {} } }""");
@@ -1146,6 +1240,9 @@ public sealed class PrereleaseChannelTests : IDisposable
     }
 
     public void Dispose() => fixture.Dispose();
+
+    // An exact version, as an earlier job passes it on, without the name of the channel.
+    private ReleaseResult Exact(string version) => new ReleaseEngine(fixture.Options(Channel) with { Version = ReleaseVersion.Parse(version) }).Run(ReleaseMode.Release);
 
     [Fact]
     public void RestoresTheFilesWhenValidationOfAChannelFails()

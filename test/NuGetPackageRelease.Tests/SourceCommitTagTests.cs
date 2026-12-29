@@ -296,12 +296,13 @@ public sealed class SourceCommitTagTests : IDisposable
     [Fact]
     public void ComparesAManualPrereleaseThatChangedNothing()
     {
-        var config = Undated with { TagUpdates = TagUpdates.Commit, Channels = Next.Channels };
+        // The channel is declared after the first prerelease, which is therefore an ordinary one.
+        var config = Undated with { TagUpdates = TagUpdates.Commit };
         fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("0.0.0", "1.3.0-next.4", StringComparison.Ordinal));
         Assert.Equal(Head, Run("1.3.0-next.4", config).Commit);
         fixture.Commit("later.txt", "Later.\n");
 
-        Assert.StartsWith("The version 1.3.0-next.3 must be higher than 1.3.0-next.4,", Fails("1.3.0-next.3", config).Message, StringComparison.Ordinal);
+        Assert.StartsWith("The version 1.3.0-beta.1 must be higher than 1.3.0-next.4,", Fails("1.3.0-beta.1", config with { Channels = Next.Channels }).Message, StringComparison.Ordinal);
     }
 
     [Fact]

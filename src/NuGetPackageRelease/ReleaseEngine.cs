@@ -322,6 +322,7 @@ public sealed record ReleaseOptions
 
     /// <summary>
     /// The release version, instead of the version in the version file.
+    /// A version such as <c>1.2.0-next.4</c> is a build of the channel <c>next</c> when the configuration declares that channel. It must be the next build of the channel, or the build that the commit already has.
     /// </summary>
     public ReleaseVersion? Version { get; init; }
 
@@ -450,6 +451,11 @@ public sealed record ReleaseOptions
 /// <param name="options">The services and settings.</param>
 public sealed class ReleaseEngine(ReleaseOptions options)
 {
+    // An exact version of a declared channel is a build of that channel.
+    private readonly ReleaseOptions options = options is { PrereleaseChannel: null } && PrereleaseChannel.Of(options.Version, options.Config) is { } named
+        ? options with { PrereleaseChannel = named }
+        : options;
+
     private readonly List<ReleaseStep> completed = [];
     private Git git = null!;
     private ReleaseVersion version = null!;
@@ -1740,7 +1746,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         return git.IsAncestor(commit, tip);
     }
 
-    // A channel release needs the configured channel, and its version comes from the channel, never from an option.
+    // A channel release needs the configured channel, and an exact version must be a build of it.
     private string? CheckChannel()
     {
         if (options.PrereleaseChannel is not { } channel)
@@ -1755,9 +1761,18 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 : $"{Configuration.FileName} declares no channel {channel}. The declared channels are {string.Join(", ", Config.Channels.Keys.Order(StringComparer.Ordinal))}.");
         }
 
-        return options.Version is null
+        return options.Version is not { } given || PrereleaseChannel.Parse($"v{given}", channel) is not null
             ? channel
-            : throw new ReleaseException($"A {channel} prerelease chooses its own version, so it takes no release version.");
+            : throw new ReleaseException($"The version {given} is not a build of the {channel} channel, such as {given.Major}.{given.Minor}.{given.Patch}-{channel}.1. Give only the name of the channel.");
+    }
+
+    // An exact version never replaces the version that the channel chooses. It only checks it.
+    private void RequireRequested(string channel, ReleaseVersion build)
+    {
+        if (options.Version is { } given && given != build)
+        {
+            throw new ReleaseException($"The version {given} is not the build of the {channel} channel to release, which is {build}. Release {build}, or give only the name of the channel.");
+        }
     }
 
     // A channel prerelease builds a commit of the release branch, and never pushes to a branch.
@@ -1829,6 +1844,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 throw new ReleaseException(Taken(prepared, remote, taken));
             }
 
+            RequireRequested(channel, preparedVersion);
             return new(branch, false, preparedVersion, source, head, Previous(channelTags.Select(tag => tag.Tag), preparedVersion, source));
         }
 
@@ -1838,6 +1854,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         foreach (var tag in channelTags.Where(tag => sources.GetValueOrDefault(tag.Tag) == (source, commits)))
         {
             var reused = PrereleaseChannel.Version(tag.Stable, channel, tag.Number);
+            RequireRequested(channel, reused);
             if (checkout)
             {
                 if (git.LocalTag(tag.Tag) is null)
@@ -1863,28 +1880,83 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             Pulls(remote, branch).RequireNoneOpen(remoteTip);
         }
 
+        // A stable release since an earlier job chose the version changes the next version, but the chosen build still comes before that release.
+        var chosen = options.Version is { } given && BaseBeforeRelease(versionFile, PrereleaseChannel.Parse($"v{given}", channel)!.Value.Stable, source, remoteTip, tags) is { } earlier && given == NextBuild(earlier) ? earlier : null;
+
         // The highest channel version must be the newest build, so a late run of an older commit does not take a higher one.
-        if (Newest(channelTags.Select(tag => (tag.Tag, tag.Commit)), sources, remote, branch, remoteTip, branches) is { } newest && sources.GetValueOrDefault(newest.Tag).Source is { } built && !git.IsAncestor(built, source))
+        if (Newest(channelTags.Where(tag => chosen is null || tag.Stable <= chosen).Select(tag => (tag.Tag, tag.Commit)), sources, remote, branch, remoteTip, branches) is { } newest && sources.GetValueOrDefault(newest.Tag).Source is { } built && !git.IsAncestor(built, source))
         {
             throw new ReleaseException($"{newest.Tag} was built from {built}, which {source} does not contain, so a prerelease of {source} would be numbered after newer code. Release a newer commit.");
         }
 
-        var stable = ChannelBase(versionFile, source, remoteTip);
-        if (Config.BranchUpdates == BranchUpdates.None && Config.Workflow != ReleaseWorkflow.Semantic && tags.ContainsKey($"v{stable}"))
+        var stable = chosen ?? ChannelBase(versionFile, source, remoteTip);
+        if (chosen is null && Config.BranchUpdates == BranchUpdates.None && Config.Workflow != ReleaseWorkflow.Semantic && tags.ContainsKey($"v{stable}"))
         {
             throw new ReleaseException($"{stable} is already released from another branch, so a {channel} prerelease of {branch} cannot come before it. Set {versionFile.RelativePath} to a higher version.");
         }
 
-        var created = PrereleaseChannel.Version(stable, channel, channelTags.Where(tag => tag.Stable == stable).Select(tag => tag.Number).FirstOrDefault() + 1);
+        var created = NextBuild(stable);
 
         // The source may be an older commit than the tip, so the build is compared with everything released on the branch.
-        RequireNewer(remote, branch, created, remoteTip, versionFile.RelativePath);
+        if (chosen is null)
+        {
+            RequireNewer(remote, branch, created, remoteTip, versionFile.RelativePath);
+        }
+
+        RequireRequested(channel, created);
         if (git.LocalTag($"v{created}") is not null)
         {
             throw new ReleaseException($"The local tag v{created} is not on {remote}. Delete it with git tag -d v{created}.");
         }
 
         return new(branch, false, created, source, null, Previous(channelTags.Select(tag => tag.Tag), created, source));
+
+        ReleaseVersion NextBuild(ReleaseVersion stable) =>
+            PrereleaseChannel.Version(stable, channel, channelTags.Where(tag => tag.Stable == stable).Select(tag => tag.Number).FirstOrDefault() + 1);
+    }
+
+    // The base of a chosen build, when tag-only builds had it before the last stable releases of the branch, or null.
+    private ReleaseVersion? BaseBeforeRelease(VersionFile versionFile, ReleaseVersion chosen, string source, string tip, IReadOnlyDictionary<string, string> tags)
+    {
+        if (Config.BranchUpdates != BranchUpdates.None || Config.Workflow == ReleaseWorkflow.Semantic)
+        {
+            return null;
+        }
+
+        git.RequireFullHistory();
+        if (git.LatestRelease(Config.Remote, tip) is not { } latest || latest.Version < chosen)
+        {
+            return null;
+        }
+
+        // Another branch may have released it.
+        if (tags.ContainsKey($"v{chosen}") && git.LatestRelease(Config.Remote, tip, except: release => release.Version > chosen)?.Version != chosen)
+        {
+            return null;
+        }
+
+        var before = git.LatestRelease(Config.Remote, tip, except: release => release.Version >= chosen);
+        if (versionFile.Version != chosen && (before is null || versionFile.Version > before.Version || before.Version.NextPatch != chosen))
+        {
+            return null;
+        }
+
+        if (before is not null)
+        {
+            RequireCode(before, source);
+        }
+
+        return chosen;
+    }
+
+    // The version of a build does not depend on its commit, so a late run of an older one would get a higher version than newer code.
+    private void RequireCode(ReleaseTag released, string source)
+    {
+        var built = git.SourceOf(released.Commit, released.Version);
+        if (!git.IsAncestor(built, source))
+        {
+            throw new ReleaseException($"{released.Name} was released from {built}, which {source} does not contain, so a prerelease of {source} would be numbered after newer code. Release a newer commit.");
+        }
     }
 
     // The newest build of the channel that this branch has to number after. A build of another release branch belongs to another line.
@@ -1934,13 +2006,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
                 return current;
             }
 
-            // The version does not depend on the commit, so a late run of an older one would get a higher version than newer code.
-            var built = git.SourceOf(released.Commit, released.Version);
-            if (!git.IsAncestor(built, source))
-            {
-                throw new ReleaseException($"{released.Name} was released from {built}, which {source} does not contain, so a prerelease of {source} would be numbered after newer code. Release a newer commit.");
-            }
-
+            RequireCode(released, source);
             return released.Version >= current ? released.Version.NextPatch : current;
         }
 

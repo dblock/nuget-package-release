@@ -24,6 +24,8 @@ With [GitHub Release Notes](configuration.md#github-release-notes) or [releases 
 dotnet npr release --release-version next
 ```
 
+An exact version of a declared channel, such as `1.2.0-next.4`, is a [build of that channel](configuration.md#choose-the-version-of-a-build-first) too.
+
 ## Preflight
 
 ```sh
@@ -75,7 +77,7 @@ dotnet npr release --phase prepare --artifact-directory ../npr-release
 dotnet npr release --phase publish --artifact-directory ../npr-release
 ```
 
-`prepare` stops after the local tag and writes `release.json`, with the SHA-256 of each file. Unlike `npr prepare`, it runs the [failure callbacks](configuration.md#callbacks) when it fails. `publish` must run in the same checkout. It checks every file against `release.json` and publishes without packing again. A channel takes the same `--release-version` in both phases.
+`prepare` stops after the local tag and writes `release.json`, with the SHA-256 of each file. Unlike `npr prepare`, it runs the [failure callbacks](configuration.md#callbacks) when it fails. `publish` must run in the same checkout. It checks every file against `release.json` and publishes without packing again. For a channel, give `publish` the name of the channel or the exact version of the build with `--release-version`.
 
 In GitHub Actions, `publish` also needs `--artifact-id ID` of the uploaded `npr-release-<run>-<attempt>` artifact of the current run and attempt, and the `actions: read` permission. It publishes nothing unless the download matches the prepared files. With `--attestations build-provenance`, it also needs `--attestation-id`, and accepts `--attestation-url`. With `--attestations sbom`, it needs `--sbom-attestation-id`, and accepts `--sbom-attestation-url`. Give `prepare` the same `--attestations`, so that a release without an SBOM stops before it changes anything.
 

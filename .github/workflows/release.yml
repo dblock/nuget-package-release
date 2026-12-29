@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       version:
-        description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1, or a channel of npr.json such as next; a tag-only release needs one, unless it is semantic
+        description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1, or a channel of npr.json such as next, or a build of one such as 1.2.0-next.4; a tag-only release needs one, unless it is semantic
         required: false
         default: ''
         type: string
@@ -87,7 +87,8 @@ on:
 # attestations needs attestations: write. GitHub checks a declared block against every caller.
 concurrency:
   # Each channel queues apart from releases, since GitHub keeps one pending run per group. A version has a dot, and a channel name does not.
-  group: npr-${{ github.repository }}-${{ (inputs.version == '' || contains(inputs.version, '.')) && 'release' || inputs.version }}
+  # An expression cannot read the channel of an exact version, so prereleases started by workflow_run share a group.
+  group: npr-${{ github.repository }}-${{ github.event_name == 'workflow_run' && contains(inputs.version, '.') && contains(inputs.version, '-') && 'workflow-run' || (inputs.version == '' || contains(inputs.version, '.')) && 'release' || inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -137,7 +138,8 @@ jobs:
           fetch-depth: 0
           path: repository
           # A channel prerelease started by workflow_run builds the commit that CI tested, not the newest commit.
-          ref: ${{ inputs.version != '' && !contains(inputs.version, '.') && github.event.workflow_run.head_sha || '' }}
+          # So does an exact version of a channel, which has a hyphen, as every prerelease.
+          ref: ${{ inputs.version != '' && (!contains(inputs.version, '.') || contains(inputs.version, '-')) && github.event.workflow_run.head_sha || '' }}
       - name: Check Out Release Tool
         uses: actions/checkout@v7.0.1
         with:

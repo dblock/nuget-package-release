@@ -23,6 +23,7 @@
 - [#86](https://github.com/dblock/nuget-package-release/pull/86): Accept the exact name of a file with glob characters, such as `[id]/widget.zip`, in `assets` - [@dblock](https://github.com/dblock).
 - [#87](https://github.com/dblock/nuget-package-release/pull/87): Stop a release when a command or hook makes a commit or switches branches. The tag could point to a commit that the packages were not built from - [@dblock](https://github.com/dblock).
 - [#88](https://github.com/dblock/nuget-package-release/pull/88): Keep the notes of an existing GitHub Release when a release runs again, so notes that you edited stay - [@dblock](https://github.com/dblock).
+- [#89](https://github.com/dblock/nuget-package-release/pull/89): Release an exact version of a declared channel, such as `1.2.0-next.4`, as a build of that channel. It was an ordinary prerelease, which pushed to the branch and published to nuget.org - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

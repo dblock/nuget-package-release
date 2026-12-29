@@ -597,10 +597,73 @@ public sealed class TagOnlyReleaseTests : IDisposable
         Assert.Equal("The configuration sets \"next-version\" to \"patch\", but a release with \"branch-updates\" set to \"none\" does not change the branch. Remove \"next-version\", or set it to \"disabled\".", error.Message);
     }
 
+    // The first version is that of the version file, and the second is released before the job chose the build.
+    [Theory]
+    [InlineData("1.3.0", null, "1.3.0-next.1", "1.3.0", "1.3.1-next.1")]
+    [InlineData("0.0.0", "1.3.0", "1.3.1-next.1", "1.4.0", "1.4.1-next.1")]
+    public void BuildsAnExactVersionThatAnEarlierJobChoseBeforeAStableRelease(string file, string? before, string chosen, string released, string later)
+    {
+        SetVersion(file);
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        if (before is not null)
+        {
+            Run(before);
+            Reset(source);
+        }
+
+        fixture.Commit("feature.txt", "New.\n");
+        var newer = fixture.Git.Git.Commit("HEAD")!;
+        Run(released);
+        Reset(newer);
+        Assert.Equal(later, Build().Version.ToString());
+        fixture.Git.Run("checkout", "--quiet", source);
+
+        // Neither would have been the next build before the release.
+        Assert.Throws<ReleaseException>(() => Run(chosen.Replace("next.1", "next.2", StringComparison.Ordinal), Next));
+        Assert.Throws<ReleaseException>(() => Run("1.2.9-next.1", Next));
+        var result = Run(chosen, Next);
+
+        Assert.Equal("next", result.PrereleaseChannel);
+        Assert.Equal(chosen, result.Version.ToString());
+        Assert.Equal(result.Commit, fixture.Git.Git.RemoteTag("origin", $"v{chosen}"));
+        Assert.True(fixture.GitHub.Releases[$"v{chosen}"].Prerelease);
+        Assert.DoesNotContain(("example.widget", chosen), fixture.Feed.Packages.Keys);
+        Assert.Equal(newer, RemoteMaster);
+    }
+
+    [Fact]
+    public void RefusesAnExactBuildBeforeAReleaseOfAnotherBranch()
+    {
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        Run("1.4.0");
+        Reset(source);
+        fixture.Git.Run("checkout", "--quiet", "--orphan", "other");
+        fixture.Git.Run("commit", "--quiet", "-m", "Another line.");
+        fixture.Git.Run("push", "--quiet", "origin", "HEAD:refs/tags/v1.2.3");
+        fixture.Git.Run("checkout", "--quiet", "master");
+
+        Assert.Equal("The version 1.2.3-next.1 is not the build of the next channel to release, which is 1.4.1-next.1. Release 1.4.1-next.1, or give only the name of the channel.", Assert.Throws<ReleaseException>(() => Run("1.2.3-next.1", Next)).Message);
+    }
+
+    [Fact]
+    public void RefusesAnExactBuildOfACommitWithoutTheReleaseBeforeIt()
+    {
+        SetVersion("0.0.0");
+        var late = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Commit("feature.txt", "New.\n");
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        Run("1.3.0");
+        Reset(source);
+        Run("1.4.0");
+        fixture.Git.Run("checkout", "--quiet", late);
+
+        Assert.Equal($"v1.3.0 was released from {source}, which {late} does not contain, so a prerelease of {late} would be numbered after newer code. Release a newer commit.", Assert.Throws<ReleaseException>(() => Run("1.3.1-next.1", Next)).Message);
+    }
+
     [Fact]
     public void ReleasesAndVerifiesFromTheCommandLine()
     {
-        fixture.Commit("npr.json", "{\"branch-updates\": \"none\", \"validation\": [], \"channels\": {\"rc\": {\"destinations\": [\"github\"]}}}\n");
+        fixture.Commit("npr.json", "{\"branch-updates\": \"none\", \"validation\": []}\n");
         fixture.Commit("CHANGELOG.md", Dated.Replace("1.3.0", "1.3.0-rc.1", StringComparison.Ordinal));
 
         var (missing, _, needs) = fixture.Cli("release", "--artifact-directory", Path.Combine(fixture.Git.Temporary, "cli"));
@@ -611,7 +674,8 @@ public sealed class TagOnlyReleaseTests : IDisposable
         Assert.True(code == 0, error);
         Assert.Contains("1.3.0-rc.1", output, StringComparison.Ordinal);
 
-        // The version looks like a build of the rc channel, which publishes nothing to nuget.org, but the release did.
+        // With a channel declared since, the version looks like a build of it, which publishes nothing to nuget.org, but the release did.
+        fixture.Write("npr.json", "{\"branch-updates\": \"none\", \"validation\": [], \"channels\": {\"rc\": {\"destinations\": [\"github\"]}}}\n");
         var (verified, _, problem) = fixture.Cli("verify", "--release-version", "1.3.0-rc.1", "--artifact-directory", Path.Combine(fixture.Git.Temporary, "cli"));
         Assert.True(verified == 0, problem);
     }

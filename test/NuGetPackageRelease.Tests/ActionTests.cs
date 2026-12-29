@@ -54,7 +54,23 @@ public sealed class ActionTests : IDisposable
 
         var arguments = PublishArguments(kinds);
 
-        Assert.Equal(["release", "--phase", "publish", "--root", ".", "--artifact-directory", "npr-release", "--artifact-id", "7", "--attestations", kinds], arguments);
+        Assert.Equal(["release", "--phase", "publish", "--root", ".", "--artifact-directory", directory.Path, "--artifact-id", "7", "--attestations", kinds], arguments);
+    }
+
+    // npr takes no other version in the publish phase, which reads it from the prepared release.
+    [Theory]
+    [InlineData("", null, false)]
+    [InlineData("1.2.3", null, false)]
+    [InlineData("1.2.3-rc.1", null, false)]
+    [InlineData("next", "next", true)]
+    [InlineData("1.2.3-next.4", "next", true)]
+    public void PublishesABuildOfAChannelWithItsVersion(string version, string? channel, bool passed)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+
+        var arguments = PublishArguments(string.Empty, version, channel);
+
+        Assert.Equal(["release", "--phase", "publish", "--root", ".", "--artifact-directory", directory.Path, "--artifact-id", "7", .. passed ? new[] { "--release-version", version } : []], arguments);
     }
 
     [Theory]
@@ -125,8 +141,9 @@ public sealed class ActionTests : IDisposable
     public void Dispose() => directory.Dispose();
 
     // The arguments that the publish step gives to npr, with attestation steps that reported nothing.
-    private string[] PublishArguments(string kinds)
+    private string[] PublishArguments(string kinds, string version = "", string? channel = null)
     {
+        directory.Write("release.json", $$"""{"channel": {{(channel is null ? "null" : $"\"{channel}\"")}}}""");
         var log = Path.Combine(directory.Path, "arguments.txt");
         const string Stub = """
             dotnet() {
@@ -140,7 +157,8 @@ public sealed class ActionTests : IDisposable
         var script = string.Join('\n', step[(step.IndexOf("      run: |\n", StringComparison.Ordinal) + 13)..].Split('\n').Select(line => line.Trim()));
         var environment = Regex.Matches(step, "^ {8}([A-Z_]+): ", RegexOptions.Multiline).ToDictionary(match => match.Groups[1].Value, _ => string.Empty);
         environment["NPR_ROOT"] = ".";
-        environment["NPR_ARTIFACTS"] = "npr-release";
+        environment["NPR_ARTIFACTS"] = directory.Path;
+        environment["NPR_VERSION"] = version;
         environment["NPR_ARTIFACT_ID"] = "7";
         environment["NPR_ATTESTATIONS"] = kinds;
         environment["NPR_TEST_LOG"] = log;

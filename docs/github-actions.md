@@ -11,7 +11,7 @@ The workflow releases the branch it was started on: the default branch, or a lis
 | Input | Default | Description |
 | --- | --- | --- |
 | `tool-ref` | required | The nuget-package-release tag, the same as the tag of the workflow. |
-| `version` | the version file | A version to release, which may be a [prerelease](configuration.md#prereleases), or a channel such as `next`. A [tag-only release](configuration.md#tag-only-releases) needs a version, unless it is semantic. |
+| `version` | the version file | A version to release, which may be a [prerelease](configuration.md#prereleases), a channel such as `next`, or [a build of one](configuration.md#choose-the-version-of-a-build-first) such as `1.2.0-next.4`. A [tag-only release](configuration.md#tag-only-releases) needs a version, unless it is semantic. |
 | `config` | `npr.json` | The settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up, or empty to use the SDK of the runner or image. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |

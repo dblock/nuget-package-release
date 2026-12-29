@@ -117,7 +117,10 @@ public sealed class GitHubOnlyReleaseTests : IDisposable
     public void VerifiesAReleaseNamedLikeAChannelAgainstItsOwnDestinations()
     {
         fixture.Commit("npr.json", """{ "channels": { "next": {} }, "github-repository": "example/widget" }""");
-        var released = fixture.Cli("release", "--release-version", "1.2.3-next.1", "--artifact-directory", ArtifactDirectory);
+        fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("1.2.3", "1.2.3-next.1", StringComparison.Ordinal));
+
+        // The version of the version file is an ordinary prerelease, whatever channels exist.
+        var released = fixture.Cli("release", "--artifact-directory", ArtifactDirectory);
         Assert.True(released.Code == 0, released.Error);
 
         var (code, output, error) = fixture.Cli("verify", "--release-version", "1.2.3-next.1", "--artifact-directory", ArtifactDirectory);

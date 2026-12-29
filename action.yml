@@ -15,7 +15,7 @@ inputs:
     description: Optional npr.json path relative to the root
     default: ''
   version:
-    description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1, or a channel of npr.json such as next; a tag-only release needs one, unless it is semantic
+    description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1, or a channel of npr.json such as next, or a build of one such as 1.2.0-next.4; a tag-only release needs one, unless it is semantic
     default: ''
   dotnet-version:
     description: .NET SDK versions to set up, or empty to use the SDK on the runner
@@ -202,8 +202,8 @@ runs:
         if [[ -n "$NPR_ATTESTATION_URL" ]]; then arguments+=(--attestation-url "$NPR_ATTESTATION_URL"); fi
         if [[ -n "$NPR_SBOM_ATTESTATION_ID" ]]; then arguments+=(--sbom-attestation-id "$NPR_SBOM_ATTESTATION_ID"); fi
         if [[ -n "$NPR_SBOM_ATTESTATION_URL" ]]; then arguments+=(--sbom-attestation-url "$NPR_SBOM_ATTESTATION_URL"); fi
-        # A channel names the release again, and npr checks it against the prepared release.
-        if [[ -n "$NPR_VERSION" && "$NPR_VERSION" != *.* ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
+        # A channel or a build of one names the release again, and npr checks it against the prepared release.
+        if [[ -n "$NPR_VERSION" && ( "$NPR_VERSION" != *.* || -n "$(jq -r '.channel // empty' "$NPR_ARTIFACTS/release.json")" ) ]]; then arguments+=(--release-version "$NPR_VERSION"); fi
         if [[ -n "$NPR_CONFIG" ]]; then arguments+=(--config "$NPR_CONFIG"); fi
         result="$RUNNER_TEMP/npr-result.json"
         dotnet "$RUNNER_TEMP/npr-tool/npr.dll" "${arguments[@]}" > "$result"

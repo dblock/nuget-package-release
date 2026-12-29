@@ -157,9 +157,11 @@ public static class NprCli
             }
         }
 
-        if (mode == ReleaseMode.PublishPhase && (version is not null || !values.ContainsKey("--artifact-directory")))
+        // Only the configuration tells a build of a channel from an ordinary prerelease.
+        const string PublishArguments = "release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel or a build of one.";
+        if (mode == ReleaseMode.PublishPhase && (version is { IsPrerelease: false } || !values.ContainsKey("--artifact-directory")))
         {
-            return Fail(error, "release --phase publish needs the --artifact-directory of the prepare phase, and takes no --release-version other than a channel.");
+            return Fail(error, PublishArguments);
         }
 
         long? artifactId = null;
@@ -226,6 +228,14 @@ public static class NprCli
         {
             var root = Path.GetFullPath(Path.Combine(host.WorkingDirectory, values.GetValueOrDefault("--root", ".")));
             var config = Configuration.Load(root, values.GetValueOrDefault("--config"));
+
+            // An earlier job may choose the version of a build, which is then still a build of its channel.
+            channel ??= PrereleaseChannel.Of(version, config);
+            if (mode == ReleaseMode.PublishPhase && version is not null && channel is null)
+            {
+                return Fail(error, PublishArguments);
+            }
+
             if (args[0] == "preflight")
             {
                 return Preflight(root, config, version, channel, attestations, false, output, error, host);

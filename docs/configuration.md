@@ -188,7 +188,7 @@ A tag-only release can also make no commit. Its tag then points to the commit th
 
 ## Prereleases
 
-Set a version such as `1.2.0-rc.1` in the version file, or pass it with `--release-version` or the `version` input. Use lowercase, since nuget.org ignores case.
+Set a version such as `1.2.0-rc.1` in the version file, or pass it with `--release-version` or the `version` input. Use lowercase, since nuget.org ignores case. A version passed this way that fits a declared [channel](#prerelease-channels), such as `1.2.0-next.4` for `next`, is a build of that channel instead.
 
 - nuget.org lists it as a prerelease, and the GitHub Release is a prerelease.
 - The changelog gets its own `## 1.2.0-rc.1 (2026/12/07)` or `## [1.2.0-rc.1] - 2026-12-07` section. A pending `## 1.2.0 (Next)` section becomes it.
@@ -251,6 +251,15 @@ jobs:
 - A channel with `nuget` also needs `id-token: write` and `nuget-user`, or the `nuget-api-key` secret.
 - The deployment branches of the `release` environment must include the default branch. Required reviewers would hold every build.
 - GitHub keeps only the newest pending run of a concurrency group, so a burst of pushes may skip builds. The next build of the same branch includes their commits. With maintenance branches, a push to one branch can cancel the pending build of another.
+
+### Choose the Version of a Build First
+
+An earlier job can choose the version, for example to put it into something it builds. Pass it on as an exact version, with `--release-version 1.2.0-next.4` or `version: 1.2.0-next.4`. It is still a build of `next`, with the destinations and settings of that channel.
+
+- `npr preflight --release-version next` prints the next version of the checked-out commit as `version`.
+- The release stops when the version is not the next build of the channel, or the build that the commit already has.
+- With [`"branch-updates": "none"`](#tag-only-releases), the version stays valid when a stable release is published in between. In a [semantic workflow](#semantic-releases), it does not.
+- A prerelease that fits no declared channel, such as `1.2.0-rc.1`, is an ordinary [prerelease](#prereleases).
 
 ### How a Channel Numbers Builds
 

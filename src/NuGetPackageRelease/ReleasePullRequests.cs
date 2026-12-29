@@ -16,7 +16,7 @@ internal sealed record PullRequest(string Url, PullRequestState State, string Ba
 /// <summary>
 /// The pull requests that bring releases to one branch of a repository.
 /// </summary>
-internal sealed partial class ReleasePullRequests(GitHubClient github, Git git, string remote, string branch)
+internal sealed partial class ReleasePullRequests(GitHubClient github, Git git, string remote, string branch, Func<ReleaseTag, bool> isBuild)
 {
     // The branch cannot take the release, so the way out needs neither the permission nor the repository setting.
     internal const string TagOnlyAdvice = "A release with \"branch-updates\" set to \"none\" pushes only its tag, and needs neither this setting nor pull-requests: write.";
@@ -189,7 +189,7 @@ internal sealed partial class ReleasePullRequests(GitHubClient github, Git git, 
     private ReleaseTag? LastOutside(string tip)
     {
         var pushed = git.RemoteTags(remote, "v*");
-        foreach (var release in git.ReleaseTags(remote, _ => true).Where(release => pushed.GetValueOrDefault(release.Name) == release.Commit))
+        foreach (var release in git.ReleaseTags(remote, _ => true).Where(release => pushed.GetValueOrDefault(release.Name) == release.Commit && !isBuild(release)))
         {
             if (git.IsAncestor(release.Commit, tip))
             {

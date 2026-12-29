@@ -99,6 +99,11 @@ public class ConfigurationTests
         Assert.Equal(BranchUpdates.Push, Configuration.Parse("{}").BranchUpdates);
         Assert.Equal(BranchUpdates.Push, Configuration.Parse("""{"branch-updates": "push"}""").BranchUpdates);
         Assert.Equal(BranchUpdates.None, Configuration.Parse("""{"branch-updates": "none"}""").BranchUpdates);
+        Assert.Equal(TagUpdates.Commit, Configuration.Parse("{}").TagUpdates);
+        Assert.Equal(TagUpdates.Commit, Configuration.Parse("""{"tag-updates": "commit"}""").TagUpdates);
+        var source = Configuration.Parse("""{"tag-updates": "none", "branch-updates": "none"}""");
+        Assert.Equal(TagUpdates.None, source.TagUpdates);
+        Assert.Equal("-p:Version={release-version}", source.Pack[^1]);
         Assert.Equal(NextVersion.Disabled, Configuration.Parse("""{"branch-updates": "none"}""").NextVersion);
         Assert.Equal(NextVersion.Disabled, Configuration.Parse("""{"branch-updates": "none", "next-version": "disabled"}""").NextVersion);
     }
@@ -190,6 +195,8 @@ public class ConfigurationTests
     [InlineData("""{"changelog-format": "auto"}""", "npr.json setting \"changelog-format\" must be \"automatic\", \"intridea\", \"keep-a-changelog\", \"disabled\" or \"github-release-notes\".")]
     [InlineData("""{"next-version": "minor"}""", "npr.json setting \"next-version\" must be \"patch\", \"disabled\" or a version such as \"1.2.3\".")]
     [InlineData("""{"branch-updates": "never"}""", "npr.json setting \"branch-updates\" must be \"push\", \"pull-request\" or \"none\".")]
+    [InlineData("""{"tag-updates": "source"}""", "npr.json setting \"tag-updates\" must be \"commit\" or \"none\".")]
+    [InlineData("""{"tag-updates": "none"}""", "npr.json sets \"tag-updates\" to \"none\", which releases the source commit as it is, so \"branch-updates\" must be \"none\".")]
     [InlineData("""{"branch-updates": "none", "next-version": "patch"}""", "npr.json sets \"next-version\" to \"patch\", but a release with \"branch-updates\" set to \"none\" does not change the branch. Remove \"next-version\", or set it to \"disabled\".")]
     [InlineData("""{"validation": "dotnet test"}""", "npr.json setting \"validation\" must be an array of commands, such as [[\"dotnet\", \"test\"]].")]
     [InlineData("""{"validation": [["dotnet"], []]}""", "npr.json setting \"validation\" item 2 must be a non-empty array of non-empty strings, such as [\"dotnet\", \"test\"].")]

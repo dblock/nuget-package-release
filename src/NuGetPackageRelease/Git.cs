@@ -336,6 +336,9 @@ public sealed partial class Git
     // The commit that places a release in the history of its branch. The release commit of a release that pushed only its tag says so in a trailer, and its parent is the source commit.
     internal string SourceOf(string commit) => Origin(commit).Source;
 
+    // A tag without a release commit can be on the release commit of another version, which its branch has.
+    internal string SourceOf(string commit, ReleaseVersion released) => Subject(commit) == $"Release {released}." ? SourceOf(commit) : commit;
+
     // The source commit of a release, and how the release updates the branch.
     internal (string Source, BranchUpdates Updates) Origin(string commit)
     {
@@ -354,7 +357,7 @@ public sealed partial class Git
     }
 
     // Whether a release belongs to the history of a commit. A channel prerelease does not, because its commit has no trailer and is on no branch.
-    internal bool Belongs(ReleaseTag release, string history) => IsAncestor(SourceOf(release.Commit), history);
+    internal bool Belongs(ReleaseTag release, string history) => IsAncestor(SourceOf(release.Commit, release.Version), history);
 
     // The release tags of this checkout and of the remote, highest first. It fetches the commits of the others, but creates no tag.
     // A tag that is not on a commit is no release. A plain fetch leaves out the tag of a release that pushed only its tag, because no branch has its commit.
@@ -562,17 +565,18 @@ public sealed partial class Git
     /// </summary>
     /// <param name="commits">The commits, which must exist locally.</param>
     /// <returns>The first parent of each commit.</returns>
-    public IReadOnlyDictionary<string, string> Parents(IEnumerable<string> commits) => Parents(commits, []);
+    public IReadOnlyDictionary<string, string> Parents(IEnumerable<string> commits) =>
+        Describe(commits, []).Where(commit => commit.Value.Parent is not null).ToDictionary(commit => commit.Key, commit => commit.Value.Parent!, StringComparer.Ordinal);
 
-    // The first parent of the commit of each remote tag. It fetches only the commits that the checkout does not have, but creates no tag.
-    internal IReadOnlyDictionary<string, string> TagParents(string remote, IEnumerable<(string Tag, string Commit)> tags)
+    // The source commit of each remote tag of a channel build, and whether the build has a release commit, whose parent is the source. It fetches only the commits that the checkout does not have, but creates no tag.
+    internal IReadOnlyDictionary<string, (string Source, bool Committed)> TagSources(string remote, IEnumerable<(string Tag, string Commit)> tags)
     {
-        var parents = new Dictionary<string, string>(StringComparer.Ordinal);
+        var sources = new Dictionary<string, (string Source, bool Committed)>(StringComparer.Ordinal);
 
         // Batches keep each git command below the argument limit of Windows, since tags accumulate with every build.
         foreach (var batch in tags.Chunk(50))
         {
-            var found = Parents(batch.Select(tag => tag.Commit), ["--ignore-missing"]);
+            var found = Describe(batch.Select(tag => tag.Commit), ["--ignore-missing"]);
             var missing = batch.Where(tag => !found.ContainsKey(tag.Commit)).ToList();
             try
             {
@@ -586,26 +590,40 @@ public sealed partial class Git
                 FetchTagCommits(remote, missing.Select(tag => tag.Tag));
             }
 
-            foreach (var (commit, parent) in found.Concat(Parents(missing.Select(tag => tag.Commit))))
+            var commits = found.Concat(Describe(missing.Select(tag => tag.Commit), [])).ToDictionary(StringComparer.Ordinal);
+            foreach (var (tag, commit) in batch)
             {
-                parents[commit] = parent;
+                if (!commits.TryGetValue(commit, out var described))
+                {
+                    continue;
+                }
+
+                if (described.Subject != $"Release {tag[1..]}.")
+                {
+                    sources[tag] = (commit, false);
+                }
+                else if (described.Parent is { } parent)
+                {
+                    sources[tag] = (parent, true);
+                }
             }
         }
 
-        return parents;
+        return sources;
     }
 
-    private IReadOnlyDictionary<string, string> Parents(IEnumerable<string> commits, IReadOnlyList<string> arguments)
+    private Dictionary<string, (string? Parent, string Subject)> Describe(IEnumerable<string> commits, IReadOnlyList<string> arguments)
     {
         var list = commits.Distinct(StringComparer.Ordinal).ToList();
         return list.Count == 0
-            ? new Dictionary<string, string>()
+            ? []
             // A partial clone would otherwise fetch each missing commit on its own.
-            : runner.Check(Command(["rev-list", "--no-walk=unsorted", "--parents", .. arguments, .. list, "--"]), Root, arguments.Count == 0 ? null : new Dictionary<string, string?> { ["GIT_NO_LAZY_FETCH"] = "1" })
+            : runner.Check(Command(["rev-list", "--no-walk=unsorted", "--format=%H%x00%P%x00%s", .. arguments, .. list, "--"]), Root, arguments.Count == 0 ? null : new Dictionary<string, string?> { ["GIT_NO_LAZY_FETCH"] = "1" })
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(line => line.Split(' '))
-                .Where(fields => fields.Length > 1)
-                .ToDictionary(fields => fields[0], fields => fields[1], StringComparer.Ordinal);
+                .Select(line => line.Split('\0', 3))
+                // Git writes a line with the ID before each formatted one.
+                .Where(fields => fields.Length == 3)
+                .ToDictionary(fields => fields[0], fields => (fields[1].Length == 0 ? null : fields[1].Split(' ')[0], fields[2]), StringComparer.Ordinal);
     }
 
     /// <summary>

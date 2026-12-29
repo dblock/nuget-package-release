@@ -15,7 +15,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `validation` | `[["dotnet", "test", "--configuration", "Release"]]` | Commands that run on the files of the release, before the release commit. See [Validation](#validation). |
-| `pack` | `["dotnet", "pack", "--configuration", "Release"]` | The pack command. npr adds `--output`. |
+| `pack` | `["dotnet", "pack", "--configuration", "Release"]` | The pack command. npr adds `--output`, and from 0.4.0 replaces `{release-version}` in its arguments. |
 | `version-file` | discovered | The MSBuild file that sets `<Version>`. |
 | `changelog` | `CHANGELOG.md` | The [changelog](#changelog). |
 | `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, `disabled`, or [`github-release-notes`](#github-release-notes). |
@@ -25,6 +25,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 | `workflow` | `numeric` | `numeric` releases the version file. [`semantic`](#semantic-releases) chooses the version from commit messages. |
 | `next-version` | `patch`, or `disabled` in a [semantic workflow](#semantic-releases) or a [tag-only release](#tag-only-releases) | `patch`, `disabled`, or a version such as `2.0.0`. |
 | `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `pull-request` brings them there with a [pull request](#releases-through-pull-requests), and `none` makes a [tag-only release](#tag-only-releases), both from 0.4.0. |
+| `tag-updates` | `commit` | `commit` tags a release commit. `none` commits nothing and [tags the source commit](#tag-the-source-commit), from 0.4.0. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
 | `destinations` | `["nuget", "github"]` | Where a release goes: `nuget`, `github`, and `container`. `["nuget"]` creates no GitHub Release, and `["github"]` [does not publish to nuget.org](#releases-without-nuget). |
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](#git-identity). |
@@ -47,7 +48,7 @@ Commands are lists of a program and its arguments, run without a shell. Unknown 
 
 Validation runs after `npr` sets the version, references, and changelog, and before it commits or publishes anything, so it tests what gets released. When the release fails before its commit, `npr` puts back the files that it and its `Prepare` hooks changed. A new file, or a change that validation made to another file, stays in the checkout and is listed.
 
-Validation, `pack`, and `package-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the commit that the release started from, also in a rerun.
+Validation, `pack`, and `package-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the commit that the release started from, also in a rerun. They get the version of the release as `NPR_RELEASE_VERSION`, `pack` from 0.4.0.
 
 Validation commands may build, but must not change the checkout, including the files that `npr` changed, because the release commits include every file. If they write files that Git does not ignore, such as `TestResults/`, the release stops and names the lines to add to `.gitignore`. Fix `.gitignore` before the first release, since a rerun checks the checkout too.
 
@@ -169,6 +170,22 @@ Give the version of every release, with `npr release --release-version 1.2.0` or
 
 The release commit has a `Branch-Updates: none` trailer. It tells npr which branch the release belongs to, also after you change the setting.
 
+### Tag the Source Commit
+
+A tag-only release can also make no commit. Its tag then points to the commit that you release, as it is. This needs 0.4.0, which is not released yet:
+
+```json
+{ "branch-updates": "none", "tag-updates": "none" }
+```
+
+- The version file keeps its version, which can be a placeholder, such as `0.0.0`. The packages, the SBOM and the GitHub Release have the released version.
+- The default `pack` command adds `-p:Version={release-version}`. Pass the version in your own `pack` command too. A package with another version stops the release before it creates the tag.
+- Validation and `package-command` find the version in `NPR_RELEASE_VERSION`. A build from the tag without npr has the version in the version file.
+- The release stops before it builds when a [reference](#version-references), the changelog or a [hook](hooks.md) would change a file that Git tracks, or add one that Git does not ignore. Remove `version-references` and `release-references`, unless the files have the version already.
+- The changelog still needs a dated section for the version.
+- The tag of a [channel build](#prerelease-channels) points to the commit that CI tested. Such a build does not count as a release of the branch while `channels` declares the channel. After you remove the channel, its builds count as ordinary prereleases.
+- When you change `tag-updates`, the next build of a commit gets a new number, also when the commit has a build with the other setting. Finish a release with the setting that started it.
+
 ## Prereleases
 
 Set a version such as `1.2.0-rc.1` in the version file, or pass it with `--release-version` or the `version` input. Use lowercase, since nuget.org ignores case.
@@ -241,7 +258,7 @@ jobs:
 - The number is one more than the highest tag of this channel and base on the remote. When another run pushes the same tag first, the release fails, and you run it again.
 - The commit must be on the default branch, or on a listed [maintenance branch](#maintenance-branches). A commit older than the newest build of its branch is refused. With `"branch-updates": "none"`, so is a commit older than the last stable release. A build of another release branch does not count.
 - To build maintenance branches after CI, add them to `branches` of `workflow_run` and run CI on their pushes. Keep the `if`, which skips failed runs, pull requests, and forks. Outside GitHub Actions, check out a maintenance branch by name, because a detached commit builds the default branch.
-- Only the tag is pushed. No branch, changelog, or release reference changes.
+- Only the tag is pushed. No branch, changelog, or release reference changes. The tag is on a commit with the version of the build, or on the tested commit with [`"tag-updates": "none"`](#tag-the-source-commit).
 - GitHub generates the notes, also without merged pull requests. Without GitHub, the notes list the commits since the last stable tag.
 
 The tag is pushed before publishing to nuget.org. If publishing fails, rerun the failed build to finish its version, or let the next build take the next number. A version that nuget.org rejects for good keeps its tag without packages.

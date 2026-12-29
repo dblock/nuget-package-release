@@ -68,6 +68,22 @@ public enum NextVersionKind
 }
 
 /// <summary>
+/// Which commit a release tags.
+/// </summary>
+public enum TagUpdates
+{
+    /// <summary>
+    /// The release commit, which has the released version and changelog.
+    /// </summary>
+    Commit,
+
+    /// <summary>
+    /// The source commit as it is. The release makes no commit.
+    /// </summary>
+    None,
+}
+
+/// <summary>
 /// How a release updates its branch.
 /// </summary>
 public enum BranchUpdates
@@ -145,6 +161,11 @@ public sealed partial record Configuration
     public BranchUpdates BranchUpdates { get; init; } = BranchUpdates.Push;
 
     /// <summary>
+    /// Which commit a release tags, written <c>"commit"</c> or <c>"none"</c>. With <c>"none"</c> the release makes no commit, so its tag is on the source commit.
+    /// </summary>
+    public TagUpdates TagUpdates { get; init; } = TagUpdates.Commit;
+
+    /// <summary>
     /// How a release chooses its version.
     /// </summary>
     public ReleaseWorkflow Workflow { get; init; } = ReleaseWorkflow.Numeric;
@@ -169,10 +190,16 @@ public sealed partial record Configuration
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> Validation { get; init; } = [["dotnet", "test", "--configuration", "Release"]];
 
+    private readonly IReadOnlyList<string>? pack;
+
     /// <summary>
-    /// The pack command. npr adds its output directory.
+    /// The pack command. npr adds its output directory, and replaces <c>{release-version}</c> in its arguments. The default passes the version when the version file does not have it, because the tag is on the source commit.
     /// </summary>
-    public IReadOnlyList<string> Pack { get; init; } = ["dotnet", "pack", "--configuration", "Release"];
+    public IReadOnlyList<string> Pack
+    {
+        get => pack ?? (TagUpdates == TagUpdates.None ? ["dotnet", "pack", "--configuration", "Release", "-p:Version={release-version}"] : ["dotnet", "pack", "--configuration", "Release"]);
+        init => pack = value;
+    }
 
     /// <summary>
     /// The command that builds the release assets after packing, or null. It runs from the repository root on the release commit.
@@ -339,6 +366,7 @@ public sealed partial record Configuration
                     "placeholder" => config with { Placeholder = String(value, setting) },
                     "next-version" => config with { NextVersion = Next(String(value, setting), setting) },
                     "branch-updates" => config with { BranchUpdates = Updates(String(value, setting), setting) },
+                    "tag-updates" => config with { TagUpdates = Tagging(String(value, setting), setting) },
                     "workflow" => config with { Workflow = WorkflowName(String(value, setting), setting) },
                     "channels" => config with { Channels = ChannelMap(value, setting) },
                     "version-references" => config with { VersionReferences = References(value, setting) },
@@ -414,9 +442,14 @@ public sealed partial record Configuration
     public DateOnly ReleaseDate(DateTimeOffset now) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(Timezone)).DateTime);
 
-    // A release that pushes only its tag cannot commit a next version.
+    // A release that pushes only its tag cannot commit a next version, and one that commits nothing has nothing for the branch.
     internal void CheckBranchUpdates(string name)
     {
+        if (TagUpdates == TagUpdates.None && BranchUpdates != BranchUpdates.None)
+        {
+            throw new ReleaseException($"{name} sets \"tag-updates\" to \"none\", which releases the source commit as it is, so \"branch-updates\" must be \"none\".");
+        }
+
         if (BranchUpdates == BranchUpdates.None && NextVersion.Kind != NextVersionKind.Disabled)
         {
             throw new ReleaseException($"{name} sets \"next-version\" to \"{NextVersion}\", but a release with \"branch-updates\" set to \"none\" does not change the branch. Remove \"next-version\", or set it to \"disabled\".");
@@ -808,6 +841,13 @@ public sealed partial record Configuration
         "pull-request" => BranchUpdates.PullRequest,
         "none" => BranchUpdates.None,
         _ => throw new ReleaseException($"{setting} must be \"push\", \"pull-request\" or \"none\"."),
+    };
+
+    private static TagUpdates Tagging(string value, string setting) => value switch
+    {
+        "commit" => TagUpdates.Commit,
+        "none" => TagUpdates.None,
+        _ => throw new ReleaseException($"{setting} must be \"commit\" or \"none\"."),
     };
 
     private static NextVersion Next(string value, string setting)

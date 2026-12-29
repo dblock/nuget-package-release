@@ -17,6 +17,7 @@
 - [#82](https://github.com/dblock/nuget-package-release/pull/82): Recommend `"branch-updates": "pull-request"` or `"none"` in the preflight when the rules of the release branch refuse a direct push - [@dblock](https://github.com/dblock).
 - [#83](https://github.com/dblock/nuget-package-release/pull/83): With `"branch-updates": "none"`, take the version of a channel build from the last stable release when the version file has no higher one - [@dblock](https://github.com/dblock).
 - [#83](https://github.com/dblock/nuget-package-release/pull/83): Finish the existing channel build of a commit when it runs again after a newer stable release - [@dblock](https://github.com/dblock).
+- [#84](https://github.com/dblock/nuget-package-release/pull/84): Tag the source commit without a release commit with `"tag-updates": "none"`. `pack` gets `NPR_RELEASE_VERSION`, and replaces `{release-version}` in its arguments - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

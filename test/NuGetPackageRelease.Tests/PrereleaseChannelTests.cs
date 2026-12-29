@@ -742,11 +742,11 @@ public sealed class PrereleaseChannelTests : IDisposable
     }
 
     [Fact]
-    public void RefusesAChannelTagAtHeadOfAnotherVersion()
+    public void RefusesALocalChannelTagWithoutAReleaseCommit()
     {
         fixture.Git.Run("tag", "v1.2.3-next.1");
 
-        Assert.Equal("The tag v1.2.3-next.1 is at HEAD, but Directory.Build.props has version 1.2.3.", Fails().Message);
+        Assert.Equal("The local tag v1.2.3-next.1 is not on origin. Delete it with git tag -d v1.2.3-next.1.", Fails().Message);
     }
 
     [Fact]

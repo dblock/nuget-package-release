@@ -689,8 +689,10 @@ public static class NprCli
 
         // A channel names the prerelease it releases, such as 1.2.0-next.14. Its commit is on no branch,
         // unlike the commit of a release whose version only looks like one, or of a release that pushed only its tag, which says so.
+        // Without a release commit, the tag of a prerelease is on the source commit, which says nothing, so its version decides.
         var channel = released.Channels.FirstOrDefault(channel => version.Prerelease?.StartsWith($"{channel.Key}.", StringComparison.Ordinal) == true).Value;
-        return channel is not null && !git.IsOnBranch(commit) && git.SourceOf(commit) == commit ? released with { Destinations = channel.Destinations } : released;
+        var built = released.TagUpdates == TagUpdates.None && git.Subject(commit) != $"Release {version}." || !git.IsOnBranch(commit) && git.SourceOf(commit) == commit;
+        return channel is not null && built ? released with { Destinations = channel.Destinations } : released;
     }
 
     // The release commit records which floating tags the release moves, so a release from before the setting has none to check.

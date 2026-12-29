@@ -41,8 +41,10 @@ public sealed record Reference(string File, string Pattern)
     /// <param name="setting">The setting that holds the reference, for errors.</param>
     /// <param name="progress">Receives the files that a glob would set and skip.</param>
     /// <param name="workflows">What happens with a file that is a workflow.</param>
+    /// <returns>The files that <see cref="Apply"/> would change.</returns>
     /// <exception cref="ReleaseException">There is no file, the glob or the pattern is not valid, the pattern matches nothing or a match does not capture, or a file is a workflow.</exception>
-    internal void Check(Git git, ReleaseVersion version, string setting, Action<string>? progress = null, WorkflowFiles workflows = WorkflowFiles.Refuse) => _ = Edits(git, version, setting, progress, workflows);
+    internal IReadOnlyList<string> Check(Git git, ReleaseVersion version, string setting, Action<string>? progress = null, WorkflowFiles workflows = WorkflowFiles.Refuse) =>
+        [.. Edits(git, version, setting, progress, workflows).Where(edit => edit.Updated != edit.Source).Select(edit => edit.File)];
 
     /// <summary>
     /// Parses and checks the pattern.

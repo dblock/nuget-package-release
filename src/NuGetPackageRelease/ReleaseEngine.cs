@@ -1763,6 +1763,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         var channelTags = tags.Select(tag => (tag.Key, Commit: tag.Value, Parsed: PrereleaseChannel.Parse(tag.Key, channel)))
             .Where(tag => tag.Parsed is not null)
             .Select(tag => (Tag: tag.Key, tag.Commit, tag.Parsed!.Value.Stable, tag.Parsed!.Value.Number))
+            .OrderByDescending(tag => tag.Stable).ThenByDescending(tag => tag.Number)
             .ToList();
         if (prepared is not null)
         {
@@ -1780,16 +1781,12 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             return new(branch, false, preparedVersion, source, head, Previous(channelTags.Select(tag => tag.Tag), preparedVersion, source));
         }
 
-        var stable = ChannelBase(versionFile, source);
-        var line = channelTags.Where(tag => tag.Stable == stable).OrderByDescending(tag => tag.Number).ToList();
-        var newest = Newest([.. channelTags.OrderByDescending(tag => tag.Stable).ThenByDescending(tag => tag.Number).Select(tag => (tag.Tag, tag.Commit))], remote, branch, remoteTip, branches);
-
         // A rerun after the tag was pushed finds the tag of a release commit that was built from the same commit, and reconciles that release.
-        git.FetchTagCommits(remote, line.Select(tag => (tag.Tag, tag.Commit)).Concat(newest).Select(tag => tag.Tag).Distinct(StringComparer.Ordinal));
-        var parents = git.Parents(line.Select(tag => (tag.Tag, tag.Commit)).Concat(newest).Select(tag => tag.Commit));
-        foreach (var tag in line.Where(tag => parents.GetValueOrDefault(tag.Commit) == source))
+        // It keeps the version of the build, also when a stable release or a change of the version file would give a new build another one.
+        var parents = git.TagParents(remote, channelTags.Select(tag => (tag.Tag, tag.Commit)));
+        foreach (var tag in channelTags.Where(tag => parents.GetValueOrDefault(tag.Commit) == source))
         {
-            var reused = PrereleaseChannel.Version(stable, channel, tag.Number);
+            var reused = PrereleaseChannel.Version(tag.Stable, channel, tag.Number);
             if (checkout)
             {
                 if (git.LocalTag(tag.Tag) is null)
@@ -1816,12 +1813,18 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         }
 
         // The highest channel version must be the newest build, so a late run of an older commit does not take a higher one.
-        if (newest.Count > 0 && parents.GetValueOrDefault(newest[0].Commit) is { } built && !git.IsAncestor(built, source))
+        if (Newest(channelTags.Select(tag => (tag.Tag, tag.Commit)), parents, remote, branch, remoteTip, branches) is { } newest && parents.GetValueOrDefault(newest.Commit) is { } built && !git.IsAncestor(built, source))
         {
-            throw new ReleaseException($"{newest[0].Tag} was built from {built}, which {source} does not contain, so a prerelease of {source} would be numbered after newer code. Release a newer commit.");
+            throw new ReleaseException($"{newest.Tag} was built from {built}, which {source} does not contain, so a prerelease of {source} would be numbered after newer code. Release a newer commit.");
         }
 
-        var created = PrereleaseChannel.Version(stable, channel, line.Count == 0 ? 1 : line[0].Number + 1);
+        var stable = ChannelBase(versionFile, source, remoteTip);
+        if (Config.BranchUpdates == BranchUpdates.None && Config.Workflow != ReleaseWorkflow.Semantic && tags.ContainsKey($"v{stable}"))
+        {
+            throw new ReleaseException($"{stable} is already released from another branch, so a {channel} prerelease of {branch} cannot come before it. Set {versionFile.RelativePath} to a higher version.");
+        }
+
+        var created = PrereleaseChannel.Version(stable, channel, channelTags.Where(tag => tag.Stable == stable).Select(tag => tag.Number).FirstOrDefault() + 1);
 
         // The source may be an older commit than the tip, so the build is compared with everything released on the branch.
         RequireNewer(remote, branch, created, remoteTip, versionFile.RelativePath);
@@ -1834,13 +1837,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     }
 
     // The newest build of the channel that this branch has to number after. A build of another release branch belongs to another line.
-    private List<(string Tag, string Commit)> Newest(IReadOnlyList<(string Tag, string Commit)> builds, string remote, string branch, string tip, IReadOnlyList<string> branches)
+    private (string Tag, string Commit)? Newest(IEnumerable<(string Tag, string Commit)> builds, IReadOnlyDictionary<string, string> parents, string remote, string branch, string tip, IReadOnlyList<string> branches)
     {
-        if (branches.Count == 1 || builds.Count == 0)
-        {
-            return [.. builds.Take(1)];
-        }
-
         var others = new List<string>();
         foreach (var name in branches.Where(name => name != branch))
         {
@@ -1851,25 +1849,20 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             }
         }
 
-        // Batches keep each git command below the argument limit of Windows, since tags accumulate with every build.
-        foreach (var batch in builds.Chunk(50))
+        foreach (var build in builds)
         {
-            git.FetchTagCommits(remote, batch.Select(build => build.Tag));
-            var parents = git.Parents(batch.Select(build => build.Commit));
-            foreach (var build in batch)
+            if (parents.GetValueOrDefault(build.Commit) is not { } built || git.IsAncestor(built, tip) || !others.Any(other => git.IsAncestor(built, other)))
             {
-                if (parents.GetValueOrDefault(build.Commit) is not { } built || git.IsAncestor(built, tip) || !others.Any(other => git.IsAncestor(built, other)))
-                {
-                    return [build];
-                }
+                return build;
             }
         }
 
-        return [];
+        return null;
     }
 
     // The next stable version: the version file, or the version that the commits choose in the semantic workflow.
-    private ReleaseVersion ChannelBase(VersionFile versionFile, string source)
+    // Tag-only releases leave the version file as it is, so it counts only while it is higher than the last stable release of the branch, and can be a placeholder.
+    private ReleaseVersion ChannelBase(VersionFile versionFile, string source, string tip)
     {
         var current = versionFile.Version;
         if (current.IsPrerelease)
@@ -1879,7 +1872,25 @@ public sealed class ReleaseEngine(ReleaseOptions options)
 
         if (Config.Workflow != ReleaseWorkflow.Semantic)
         {
-            return current;
+            if (Config.BranchUpdates != BranchUpdates.None)
+            {
+                return current;
+            }
+
+            git.RequireFullHistory();
+            if (git.LatestRelease(Config.Remote, tip) is not { } released)
+            {
+                return current;
+            }
+
+            // The version does not depend on the commit, so a late run of an older one would get a higher version than newer code.
+            var built = git.SourceOf(released.Commit);
+            if (!git.IsAncestor(built, source))
+            {
+                throw new ReleaseException($"{released.Name} was released from {built}, which {source} does not contain, so a prerelease of {source} would be numbered after newer code. Release a newer commit.");
+            }
+
+            return released.Version >= current ? released.Version.NextPatch : current;
         }
 
         git.RequireFullHistory();

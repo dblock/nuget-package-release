@@ -156,12 +156,13 @@ A release can push only its tag. Use this when the rules of the branch refuse a 
 { "branch-updates": "none" }
 ```
 
-Give the version of every release, with `npr release --release-version 1.2.0` or the `version` input of the [workflow](github-actions.md#inputs). Without one, the release stops before it changes anything. A [semantic release](#semantic-releases) still chooses its version from commits, and a [channel](#prerelease-channels) builds as before.
+Give the version of every release, with `npr release --release-version 1.2.0` or the `version` input of the [workflow](github-actions.md#inputs). Without one, the release stops before it changes anything. A [semantic release](#semantic-releases) still chooses its version from commits, and a [channel build](#prerelease-channels) needs none either.
 
 - npr releases the version that you give, whatever the version file on the branch says. It must be higher than every release of the branch, also those made from later commits.
 - The changelog needs a dated section for the version first, such as `## 1.2.0 (2026/12/07)` or `## [1.2.0] - 2026-12-07`. Date it in a pull request. This is not needed without a changelog, or with [GitHub Release Notes](#github-release-notes).
 - The version file and [references](#version-references) are committed on top of the commit that you release, and only the tag points to that commit. When nothing changes, the tag points to the commit that you release.
-- The branch keeps its version and changelog, and `next-version` is `disabled`. A channel takes its version from the branch, so raise it there after a stable release.
+- The branch keeps its version and changelog, and `next-version` is `disabled`. The version there can be a placeholder, such as `0.0.0`.
+- A [channel build](#prerelease-channels) uses the version in the version file when it is higher than the highest stable release of the branch. Otherwise it uses the next patch after that release. Before the first stable release, it uses the version in the version file.
 - The branch may move before or during the release. The commit that you release only has to be in its history.
 - To finish a failed release, release the same version again, also after the branch moved or released a higher version. A semantic release without a version finishes the highest stable release of that commit.
 - Several versions can be released from one commit, such as `1.2.0-rc.1` and then `1.2.0`. In a local checkout, run `git reset --keep` with the source commit between them, because a release leaves the checkout at its own commit.
@@ -196,9 +197,11 @@ Then release with the channel name as the version: `--release-version next`, or 
 { "channels": { "next": { "destinations": ["github", "nuget"], "keep": 10 } } }
 ```
 
-A build must be higher than every stable release tagged in the history of the branch, so after `1.2.0` is released there, a numeric workflow needs a higher version in the version file. A build of an older commit is compared with the releases up to the tip of the branch. Stable tags of other branches do not count. A detached commit builds the branch that started the run, such as the branch that CI tested before a `workflow_run`, when it is a release branch, and the default branch otherwise. When `branches` leaves out the default branch, the first listed branch takes its place.
+A build must be higher than every stable release tagged in the history of the branch, so after `1.2.0` is released there, a numeric workflow needs a higher version in the version file. With [`"branch-updates": "none"`](#tag-only-releases), the build takes its version from the last stable release instead. A build of an older commit is compared with the releases up to the tip of the branch. Stable tags of other branches do not count. A detached commit builds the branch that started the run, such as the branch that CI tested before a `workflow_run`, when it is a release branch, and the default branch otherwise. When `branches` leaves out the default branch, the first listed branch takes its place.
 
 A channel with `github` needs `github` in the top-level `destinations`. Without `github`, release assets are built and checked but attached nowhere.
+
+Running again on a commit that already has a build of the channel finishes that build. It keeps its version, also after a newer stable release.
 
 ### Release a Build After CI
 
@@ -234,9 +237,9 @@ jobs:
 
 ### How a Channel Numbers Builds
 
-- The base is the version in the version file, which must be stable and not released yet. In a [semantic workflow](#semantic-releases), it is `1.0.0` before the first release, then the version chosen from commits, or the next patch.
+- The base is the version in the version file, which must be stable and not released yet. With [`"branch-updates": "none"`](#tag-only-releases), it is the next patch of the last stable release of the branch, unless the file has a higher version. When another branch already released that version, the build stops until you raise the version in the file. In a [semantic workflow](#semantic-releases), it is `1.0.0` before the first release, then the version chosen from commits, or the next patch.
 - The number is one more than the highest tag of this channel and base on the remote. When another run pushes the same tag first, the release fails, and you run it again.
-- The commit must be on the default branch, or on a listed [maintenance branch](#maintenance-branches). A commit older than the newest build of its branch is refused. A build of another release branch does not count.
+- The commit must be on the default branch, or on a listed [maintenance branch](#maintenance-branches). A commit older than the newest build of its branch is refused. With `"branch-updates": "none"`, so is a commit older than the last stable release. A build of another release branch does not count.
 - To build maintenance branches after CI, add them to `branches` of `workflow_run` and run CI on their pushes. Keep the `if`, which skips failed runs, pull requests, and forks. Outside GitHub Actions, check out a maintenance branch by name, because a detached commit builds the default branch.
 - Only the tag is pushed. No branch, changelog, or release reference changes.
 - GitHub generates the notes, also without merged pull requests. Without GitHub, the notes list the commits since the last stable tag.

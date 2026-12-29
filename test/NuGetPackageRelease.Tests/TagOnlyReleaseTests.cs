@@ -11,6 +11,8 @@ public sealed class TagOnlyReleaseTests : IDisposable
 
     private static readonly Configuration Semantic = None with { Workflow = ReleaseWorkflow.Semantic };
 
+    private static readonly Configuration Next = None with { Channels = new Dictionary<string, Channel> { ["next"] = new() } };
+
     private readonly ReleaseFixture fixture = new(Dated);
 
     [Fact]
@@ -436,14 +438,155 @@ public sealed class TagOnlyReleaseTests : IDisposable
     }
 
     [Fact]
-    public void BuildsAChannelAsBefore()
+    public void BuildsTheVersionOfTheFileBeforeTheFirstRelease()
     {
-        var config = None with { Channels = new Dictionary<string, Channel> { ["next"] = new() } };
-
-        var result = new ReleaseEngine(fixture.Options(config) with { PrereleaseChannel = "next" }).Run(ReleaseMode.Release);
+        var result = Build();
 
         Assert.Equal("1.2.3-next.1", result.Version.ToString());
         Assert.Equal("Release 1.2.3-next.1.", fixture.Git.Run("log", "-1", "--format=%B", result.Commit).Trim());
+    }
+
+    [Fact]
+    public void BuildsTheNextPatchOfTheLastReleaseWithAPlaceholder()
+    {
+        SetVersion("0.0.0");
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        Run("1.4.0");
+        Reset(source);
+
+        Assert.Equal("1.4.1-next.1", Build().Version.ToString());
+
+        // A build of a later commit has the next number.
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Commit("later.txt", "Later.\n");
+        Assert.Equal("1.4.1-next.2", Build().Version.ToString());
+    }
+
+    [Theory]
+    [InlineData("0.0.0")]
+    [InlineData("1.5.0")]
+    public void RefusesToBuildACommitOlderThanTheLastRelease(string version)
+    {
+        SetVersion(version);
+        var late = fixture.Git.Git.Commit("HEAD")!;
+        fixture.Commit("feature.txt", "New.\n");
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        Run("1.4.0");
+        fixture.Git.Run("checkout", "--quiet", late);
+
+        Assert.Equal($"v1.4.0 was released from {source}, which {late} does not contain, so a prerelease of {late} would be numbered after newer code. Release a newer commit.", Assert.Throws<ReleaseException>(() => Build()).Message);
+        Assert.Equal(["v1.4.0"], fixture.GitHub.Releases.Keys);
+    }
+
+    [Fact]
+    public void FinishesABuildOfACommitOlderThanTheLastRelease()
+    {
+        SetVersion("0.0.0");
+        Run("1.3.0");
+        var late = fixture.Git.Git.Commit("v1.3.0^")!;
+        Reset(late);
+        Build();
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Commit("feature.txt", "New.\n");
+        Run("1.4.0");
+        fixture.Git.Run("checkout", "--quiet", late);
+
+        Assert.Equal("1.3.1-next.1", Build().Version.ToString());
+    }
+
+    [Theory]
+    [InlineData("1.3.0", "1.3.1-next.1")]
+    [InlineData("1.4.0", "1.4.0-next.1")]
+    public void BuildsTheVersionOfTheFileOnlyWhenItIsHigherThanTheLastRelease(string version, string built)
+    {
+        SetVersion(version);
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        Run("1.3.0");
+        Reset(source);
+
+        Assert.Equal(built, Build().Version.ToString());
+    }
+
+    [Fact]
+    public void FinishesABuildWithItsVersionAfterANewerRelease()
+    {
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        fixture.GitHub.Fail = request => request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/releases", StringComparison.Ordinal) ? System.Net.HttpStatusCode.UnprocessableEntity : null;
+        Assert.Throws<ReleaseException>(() => Build());
+        fixture.GitHub.Fail = request => null;
+        fixture.Git.Run("checkout", "--quiet", "master");
+        Run("1.4.0");
+        Reset(source);
+
+        var result = Build();
+
+        Assert.Equal("1.2.3-next.1", result.Version.ToString());
+        Assert.True(fixture.GitHub.Releases["v1.2.3-next.1"].Prerelease);
+        Assert.DoesNotContain("v1.4.1-next.1", fixture.Git.Git.RemoteTags("origin", "v*").Keys);
+    }
+
+    [Fact]
+    public void BuildsAMaintenanceBranchAfterItsOwnReleases()
+    {
+        var config = Next with { Branches = ["master", "1-3-stable"] };
+        SetVersion("0.0.0");
+        var source = fixture.Git.Git.Commit("HEAD")!;
+        Run("1.3.0", config);
+        Reset(source);
+        fixture.Git.Run("push", "--quiet", "origin", "HEAD:refs/heads/1-3-stable");
+        fixture.Commit("master.txt", "New work.\n");
+        var master = fixture.Git.Git.Commit("HEAD")!;
+        Run("1.4.0", config);
+        Reset(master);
+        fixture.Git.Run("fetch", "--quiet", "origin");
+        fixture.Git.Run("switch", "--quiet", "-c", "1-3-stable", source);
+
+        Assert.Equal("1.3.1-next.1", Build(config).Version.ToString());
+        fixture.Git.Run("checkout", "--quiet", "master");
+        Assert.Equal("1.4.1-next.1", Build(config).Version.ToString());
+    }
+
+    [Fact]
+    public void NumbersABuildInACloneThatHasOnlySomeTags()
+    {
+        Build();
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Commit("one.txt", "one");
+        fixture.Git.Run("push", "--quiet", "origin", "master");
+        Build();
+        fixture.Git.Run("checkout", "--quiet", "master");
+        fixture.Git.Run("tag", "--delete", "v1.2.3-next.1");
+        fixture.Git.Run("reflog", "expire", "--expire=now", "--all");
+        fixture.Git.Run("gc", "--quiet", "--prune=now");
+        fixture.Commit("two.txt", "two");
+        fixture.Git.Run("push", "--quiet", "origin", "master");
+
+        Assert.Equal("1.2.3-next.3", Build().Version.ToString());
+    }
+
+    [Fact]
+    public void LeavesTheVersionOfASemanticBuildToTheCommits()
+    {
+        var config = Next with { Workflow = ReleaseWorkflow.Semantic, ChangelogFormat = ChangelogFormat.Disabled };
+        fixture.Commit("feature.txt", "feature", "feat: Add a feature.");
+        fixture.Git.Run("push", "--quiet", "origin", "master");
+        fixture.Git.Run("checkout", "--quiet", "--orphan", "other");
+        fixture.Git.Run("commit", "--quiet", "-m", "Another line.");
+        fixture.Git.Run("push", "--quiet", "origin", "HEAD:refs/tags/v1.0.0");
+        fixture.Git.Run("checkout", "--quiet", "master");
+
+        Assert.Equal("1.0.0-next.1", Build(config).Version.ToString());
+    }
+
+    [Fact]
+    public void RefusesABuildOfAVersionThatAnotherBranchReleased()
+    {
+        fixture.Git.Run("checkout", "--quiet", "--orphan", "other");
+        fixture.Git.Run("commit", "--quiet", "-m", "Another line.");
+        fixture.Git.Run("push", "--quiet", "origin", "HEAD:refs/tags/v1.2.3");
+        fixture.Git.Run("checkout", "--quiet", "master");
+
+        Assert.Equal("1.2.3 is already released from another branch, so a next prerelease of master cannot come before it. Set Directory.Build.props to a higher version.", Assert.Throws<ReleaseException>(() => Build()).Message);
     }
 
     [Fact]
@@ -480,6 +623,10 @@ public sealed class TagOnlyReleaseTests : IDisposable
     private void Reset(string commit) => fixture.Git.Run("reset", "--quiet", "--keep", commit);
 
     private ReleaseResult Run(string version, Configuration? config = null) => new ReleaseEngine(fixture.Options(config ?? None) with { Version = ReleaseVersion.Parse(version) }).Run(ReleaseMode.Release);
+
+    private ReleaseResult Build(Configuration? config = null) => new ReleaseEngine(fixture.Options(config ?? Next) with { PrereleaseChannel = "next" }).Run(ReleaseMode.Release);
+
+    private void SetVersion(string version) => fixture.Commit("Directory.Build.props", fixture.Read("Directory.Build.props").Replace("1.2.3", version, StringComparison.Ordinal));
 
     private ReleaseException Fails(string version) => Assert.Throws<ReleaseException>(() => Run(version));
 

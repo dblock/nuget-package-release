@@ -562,12 +562,46 @@ public sealed partial class Git
     /// </summary>
     /// <param name="commits">The commits, which must exist locally.</param>
     /// <returns>The first parent of each commit.</returns>
-    public IReadOnlyDictionary<string, string> Parents(IEnumerable<string> commits)
+    public IReadOnlyDictionary<string, string> Parents(IEnumerable<string> commits) => Parents(commits, []);
+
+    // The first parent of the commit of each remote tag. It fetches only the commits that the checkout does not have, but creates no tag.
+    internal IReadOnlyDictionary<string, string> TagParents(string remote, IEnumerable<(string Tag, string Commit)> tags)
+    {
+        var parents = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        // Batches keep each git command below the argument limit of Windows, since tags accumulate with every build.
+        foreach (var batch in tags.Chunk(50))
+        {
+            var found = Parents(batch.Select(tag => tag.Commit), ["--ignore-missing"]);
+            var missing = batch.Where(tag => !found.ContainsKey(tag.Commit)).ToList();
+            try
+            {
+                FetchTagCommits(remote, missing.Select(tag => tag.Tag));
+            }
+            catch (ReleaseException) when (missing.Any(tag => RemoteTag(remote, tag.Tag) != tag.Commit))
+            {
+                // The retention of a channel deleted a tag since they were listed.
+                var current = RemoteTags(remote, "v*");
+                missing = [.. missing.Where(tag => current.GetValueOrDefault(tag.Tag) == tag.Commit)];
+                FetchTagCommits(remote, missing.Select(tag => tag.Tag));
+            }
+
+            foreach (var (commit, parent) in found.Concat(Parents(missing.Select(tag => tag.Commit))))
+            {
+                parents[commit] = parent;
+            }
+        }
+
+        return parents;
+    }
+
+    private IReadOnlyDictionary<string, string> Parents(IEnumerable<string> commits, IReadOnlyList<string> arguments)
     {
         var list = commits.Distinct(StringComparer.Ordinal).ToList();
         return list.Count == 0
             ? new Dictionary<string, string>()
-            : Run(["rev-list", "--no-walk=unsorted", "--parents", .. list, "--"])
+            // A partial clone would otherwise fetch each missing commit on its own.
+            : runner.Check(Command(["rev-list", "--no-walk=unsorted", "--parents", .. arguments, .. list, "--"]), Root, arguments.Count == 0 ? null : new Dictionary<string, string?> { ["GIT_NO_LAZY_FETCH"] = "1" })
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(line => line.Split(' '))
                 .Where(fields => fields.Length > 1)

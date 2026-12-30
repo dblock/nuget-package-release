@@ -18,6 +18,11 @@ on:
         required: false
         default: ''
         type: string
+      environment:
+        description: GitHub environment that the release job runs in, such as one that requires reviewers; empty is release
+        required: false
+        default: release
+        type: string
       dry-run:
         description: Check what a release needs and build its packages, without pushing or publishing
         required: false
@@ -97,7 +102,8 @@ jobs:
     name: Release Packages
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
-    environment: release
+    # An empty name must not skip the environment and its rules.
+    environment: ${{ inputs.environment || 'release' }}
     outputs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}

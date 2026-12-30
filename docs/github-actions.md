@@ -2,7 +2,7 @@
 
 Release with the reusable `release.yml` workflow, from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup. Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
-The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance), those of an [SBOM](#attest-an-sbom), [releases through a pull request](#release-through-a-pull-request), and [tag-only releases](configuration.md#tag-only-releases) need 0.4.0, which is not released yet.
+The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance), those of an [SBOM](#attest-an-sbom), [releases through a pull request](#release-through-a-pull-request), [tag-only releases](configuration.md#tag-only-releases), and the [`environment`](#require-approval-for-a-release) input need 0.4.0, which is not released yet.
 
 The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. A `workflow_run` cannot start any other release. Releases of a repository queue, also across branches, and each channel queues apart from releases. GitHub keeps only one pending run of a queue, so a third dispatch cancels the one that waits.
 
@@ -19,6 +19,7 @@ The workflow releases the branch it was started on: the default branch, or a lis
 | `runs-on` | `ubuntu-latest` | The runner label of the release job. |
 | `container` | none | A container image for the release job. |
 | `system-setup-command` | none | A command that runs first in the job. See [Run on a Pinned Runner or Container](#run-on-a-pinned-runner-or-container). |
+| `environment` | `release` | The GitHub environment of the release job. Empty is `release` too. See [Require Approval for a Release](#require-approval-for-a-release). |
 | `git-user-name`, `git-user-email` | the GitHub Actions bot | The [Git identity](configuration.md#git-identity) of release commits and tags, instead of the one in `npr.json`. |
 | `attestations` | none | `build-provenance`, `sbom`, or both, separated by a space or a comma. Each attests every published file and container image. See [Attest Build Provenance](#attest-build-provenance) and [Attest an SBOM](#attest-an-sbom). |
 
@@ -94,7 +95,60 @@ Then run `gh workflow run publish.yml -f dry-run=true`.
 
 A release runs [`npr preflight`](command-line.md#preflight) as its own step first, so it stops before any change when something is missing.
 
-It runs [`npr preflight`](command-line.md#preflight) and then `npr prepare`, so your validation and hooks run, but no `success-command` or `failure-command`. It keeps the packages and release assets as the release artifact. The job uses the `release` environment, so required reviewers approve dry runs too. The `verification` output is empty. In 0.2.0, a dry run only runs the preflight.
+It runs [`npr preflight`](command-line.md#preflight) and then `npr prepare`, so your validation and hooks run, but no `success-command` or `failure-command`. It keeps the packages and release assets as the release artifact. The job uses the `release` environment, so required reviewers approve dry runs too, unless releases [use another environment](#require-approval-for-a-release). The `verification` output is empty. In 0.2.0, a dry run only runs the preflight.
+
+## Require Approval for a Release
+
+Required reviewers on `release` hold every run, including dry runs and [channel builds](configuration.md#prerelease-channels). The `environment` input chooses another environment. This needs 0.4.0, which is not released yet. In this calling workflow, every run waits except a dry run. The example leaves out `permissions`, so keep the ones that your workflow already grants.
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Check and build the release without publishing it
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.4.0
+    with:
+      tool-ref: v0.4.0
+      nuget-user: example
+      dry-run: ${{ inputs.dry-run }}
+      environment: ${{ inputs.dry-run && 'release' || 'versioned-release' }}
+```
+
+**Create the environment before you name it.** GitHub creates a missing environment without any protection, and npr does not check it, so a release would run without approval. On the Free, Pro and Team plans, GitHub offers required reviewers only for public repositories.
+
+1. In **Settings > Environments**, which needs admin access, create `versioned-release`.
+2. Add the required reviewers, and turn on **Prevent self-review**.
+3. Turn off **Allow administrators to bypass configured protection rules**.
+4. Allow deployments from your release branches only, here and in `release`.
+5. Leave `release` without required reviewers.
+6. If you use trusted publishing, add a [policy](../README.md#3-enable-trusted-publishing) on nuget.org with the environment `versioned-release`.
+7. Decide whether to keep the policy for `release`. While it exists, a run in `release` can publish without approval. Without it, dry runs and nuget.org channel builds in `release` fail, because they check or use it.
+
+Check the settings, and check them again before a release if others can change them:
+
+```sh
+gh api repos/acme/widget/environments/versioned-release \
+  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+```
+
+`can_admins_bypass` must be `false`, and `protection_rules` must have a `required_reviewers` rule with your reviewers and `prevent_self_review` set to `true`.
+
+A policy that names no environment accepts every environment, so it does not enforce the approval. Neither does the `nuget-api-key` secret.
+
+The job waits before its first step, so nothing is built or checked before the approval. Do a [dry run](#dry-run) first. It does not check the policy for `versioned-release`.
+
+While a release waits:
+
+- Do not merge to its branch. A release that pushes to the branch stops after the approval if the branch has moved, and you must start it again.
+- Other releases and dry runs of the repository wait too, but not channel builds that `workflow_run` starts or that you start by channel name.
+
+GitHub compares accounts, not people. The approval also guards only this job. Someone with write access can still push a tag, or run an edited workflow that names another environment. Only nuget.org checks the environment, through its policy.
 
 ## Outputs
 
@@ -279,7 +333,7 @@ With this `npr.json`, the release job downloads both artifacts into `artifacts/n
 
 ## Action
 
-To run the release inside your own job, check out with `fetch-depth: 0`, then use `dblock/nuget-package-release@v0.2.0` with the same [inputs](#inputs), except `tool-ref`, `runs-on`, `container`, `system-setup-command`, and `dry-run`. Grant the job the [permissions](#permissions). The action also has:
+To run the release inside your own job, check out with `fetch-depth: 0`, then use `dblock/nuget-package-release@v0.2.0` with the same [inputs](#inputs), except `tool-ref`, `runs-on`, `container`, `system-setup-command`, `environment`, and `dry-run`. Your job sets its own `environment`. Grant the job the [permissions](#permissions). The action also has:
 
 - `command`: `release` (default), `prepare`, `preflight`, `release-preflight`, or `dry-run` (from 0.3.0). `release-preflight` is the preflight as a step before `release`, so a problem runs the failure callbacks.
 - `root`: the checkout path, `.` by default.

@@ -250,7 +250,7 @@ jobs:
 
 - A `workflow_run` can only release a channel, by its name or [by the exact version of a build](#choose-the-version-of-a-build-first). npr stops without a version, with a stable one, or with an ordinary prerelease. Start those releases by hand.
 - A channel with `nuget` also needs `id-token: write` and `nuget-user`, or the `nuget-api-key` secret.
-- The deployment branches of the `release` environment must include the default branch. Required reviewers would hold every build.
+- The deployment branches of the `release` environment must include the default branch. Required reviewers would hold every build. To hold only releases, [use another environment](github-actions.md#require-approval-for-a-release) for them.
 - GitHub keeps only the newest pending run of a concurrency group, so a burst of pushes may skip builds. The next build of the same branch includes their commits. With maintenance branches, a push to one branch can cancel the pending build of another.
 
 ### Choose the Version of a Build First
@@ -343,7 +343,7 @@ List the branches that may release, to patch an older line:
 - Names are exact. The list replaces the default, so include the default branch.
 - Put the setting in `npr.json` on the maintenance branch itself.
 - Start the workflow on that branch, for example `gh workflow run publish.yml --ref 1-2-stable`.
-- Add the branch to the deployment branches of the `release` environment, and let the workflow push to it, as in [Enable Trusted Publishing](../README.md#3-enable-trusted-publishing).
+- Add the branch to the deployment branches of the `release` environment, and of [any other](github-actions.md#require-approval-for-a-release) that you release in, and let the workflow push to it, as in [Enable Trusted Publishing](../README.md#3-enable-trusted-publishing).
 - The release commit, tag, and next version go to that branch. A [tag-only release](#tag-only-releases) pushes only the tag, and a release [through a pull request](#releases-through-pull-requests) opens a pull request for that branch. Its GitHub Release is not marked latest, so mark it on GitHub if it should be.
 
 ## Git Identity

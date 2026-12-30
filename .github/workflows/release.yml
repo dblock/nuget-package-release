@@ -37,6 +37,11 @@ on:
         required: false
         default: ''
         type: string
+      commit:
+        description: Optional full SHA of an earlier commit of the dispatched branch to release, such as the one that a dry run checked; needs a channel or branch-updates none
+        required: false
+        default: ''
+        type: string
       config:
         description: Optional npr.json path relative to the repository root
         required: false
@@ -152,7 +157,7 @@ jobs:
           fetch-depth: 0
           path: repository
           # A workflow_run releases only a channel, and builds the commit that CI tested, not the newest commit.
-          ref: ${{ github.event.workflow_run.head_sha || '' }}
+          ref: ${{ inputs.commit || github.event.workflow_run.head_sha || '' }}
       - name: Check Out Release Tool
         uses: actions/checkout@v7.0.1
         with:
@@ -169,6 +174,7 @@ jobs:
           root: repository
           config: ${{ inputs.config }}
           version: ${{ inputs.version }}
+          commit: ${{ inputs.commit }}
           dotnet-version: ${{ inputs.dotnet-version }}
           nuget-user: ${{ inputs.nuget-user }}
           nuget-api-key: ${{ secrets.nuget-api-key }}
@@ -183,6 +189,7 @@ jobs:
           root: repository
           config: ${{ inputs.config }}
           version: ${{ inputs.version }}
+          commit: ${{ inputs.commit }}
           dotnet-version: ${{ inputs.dotnet-version }}
           nuget-user: ${{ inputs.nuget-user }}
           nuget-api-key: ${{ secrets.nuget-api-key }}

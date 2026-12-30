@@ -2,9 +2,9 @@
 
 Release with the reusable `release.yml` workflow, from a workflow that you start by hand. The [README](../README.md#usage) has a complete calling workflow and the one-time setup. Call the workflow at a release tag, and pass the same tag as `tool-ref`.
 
-The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance), those of an [SBOM](#attest-an-sbom), [releases through a pull request](#release-through-a-pull-request), [tag-only releases](configuration.md#tag-only-releases), and the [`environment`](#require-approval-for-a-release) input need 0.4.0, which is not released yet.
+The examples use v0.2.0. These need 0.3.0: [container images](#publish-container-images), [floating tags](configuration.md#floating-tags), the [Git identity](configuration.md#git-identity) inputs and settings, stable [releases without nuget.org](configuration.md#releases-without-nuget), [`MarkdownSection`](markdown.md), dry runs that build packages, the preflight before a release, one queue per repository, 30-day artifacts, and channel builds of maintenance branches after CI. The names in [Upgrading](../UPGRADING.md), such as `package-command` and the `nuget-api-key` secret, also need 0.3.0. With v0.2.0, use the old names. [Attestations of container images](#attest-build-provenance), those of an [SBOM](#attest-an-sbom), [releases through a pull request](#release-through-a-pull-request), [tag-only releases](configuration.md#tag-only-releases), and the [`environment`](#require-approval-for-a-release) and [`commit`](#release-an-earlier-commit) inputs need 0.4.0, which is not released yet.
 
-The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. A `workflow_run` cannot start any other release. Releases of a repository queue, also across branches, and each channel queues apart from releases. GitHub keeps only one pending run of a queue, so a third dispatch cancels the one that waits.
+The workflow releases the branch it was started on: the default branch, or a listed [maintenance branch](configuration.md#maintenance-branches). A [channel](configuration.md#prerelease-channels) started by `workflow_run` builds the commit that the triggering run tested. A `workflow_run` cannot start any other release. A dispatched tag-only release or channel build can also release [an earlier commit](#release-an-earlier-commit) of its branch. Releases of a repository queue, also across branches, and each channel queues apart from releases. GitHub keeps only one pending run of a queue, so a third dispatch cancels the one that waits.
 
 ## Inputs
 
@@ -12,6 +12,7 @@ The workflow releases the branch it was started on: the default branch, or a lis
 | --- | --- | --- |
 | `tool-ref` | required | The nuget-package-release tag, the same as the tag of the workflow. |
 | `version` | the version file | A version to release, which may be a [prerelease](configuration.md#prereleases), a channel such as `next`, or [a build of one](configuration.md#choose-the-version-of-a-build-first) such as `1.2.0-next.4`. A [tag-only release](configuration.md#tag-only-releases) needs a version, unless it is semantic. |
+| `commit` | the newest commit | The full SHA of an [earlier commit](#release-an-earlier-commit) of the branch to release. It needs a [tag-only release](configuration.md#tag-only-releases) or a [channel](configuration.md#prerelease-channels). |
 | `config` | `npr.json` | The settings file, relative to the repository root. |
 | `dotnet-version` | `11.0.x` | The .NET SDK versions to set up, or empty to use the SDK of the runner or image. |
 | `nuget-user` | none | The nuget.org account of the trusted publishing policy. |
@@ -97,6 +98,42 @@ A release runs [`npr preflight`](command-line.md#preflight) as its own step firs
 
 It runs [`npr preflight`](command-line.md#preflight) and then `npr prepare`, so your validation and hooks run, but no `success-command` or `failure-command`. It keeps the packages and release assets as the release artifact. The job uses the `release` environment, so required reviewers approve dry runs too, unless releases [use another environment](#require-approval-for-a-release). The `verification` output is empty. In 0.2.0, a dry run only runs the preflight.
 
+## Release an Earlier Commit
+
+The `commit` input releases an earlier commit of the branch, such as the one that a [dry run](#dry-run) checked, after the branch moved. This needs 0.4.0, which is not released yet. Pass it from your workflow. The example leaves out `permissions`, so keep the ones that your workflow already grants.
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release
+        required: true
+        type: string
+      commit:
+        description: Full SHA of an earlier commit to release, or empty for the newest
+        default: ''
+        type: string
+
+jobs:
+  release:
+    uses: dblock/nuget-package-release/.github/workflows/release.yml@v0.4.0
+    with:
+      tool-ref: v0.4.0
+      nuget-user: example
+      version: ${{ inputs.version }}
+      commit: ${{ inputs.commit }}
+```
+
+- Give the full SHA, 40 lowercase characters, of a commit in the history of the branch that you dispatch. For any other value, the release stops before it runs anything of your project. No `failure-command` runs then either.
+- The release must be [tag-only](configuration.md#tag-only-releases) or a [channel](configuration.md#prerelease-channels) build. Any other release starts at the head of its branch, so it refuses the input. A dry run makes the same checks.
+- A channel refuses a commit older than the [newest build](configuration.md#how-a-channel-numbers-builds) of its branch.
+- To finish a failed release, give the commit that it released. A version that was already released from another commit is refused. If `branch-updates` had another value at that commit, run without `commit`.
+- The workflow files come from the head of the branch. `npr.json` and the project come from the commit.
+- Only a `workflow_dispatch` run accepts the input. A `workflow_run` already builds the commit that was tested.
+- Jobs and steps that you add before the release run before this check. Check out the same commit there, at the root of the checkout, and check that it is in the history of the branch before you run its code. In a subdirectory, the files of the commit could pose as the repository.
+- [Attestations](#attest-build-provenance) name the head of the branch, not the released commit. The tag is on the released commit, or on the release commit that npr adds on top of it.
+
 ## Require Approval for a Release
 
 Required reviewers on `release` hold every run, including dry runs and [channel builds](configuration.md#prerelease-channels). The `environment` input chooses another environment. This needs 0.4.0, which is not released yet. In this calling workflow, every run waits except a dry run. The example leaves out `permissions`, so keep the ones that your workflow already grants.
@@ -168,11 +205,13 @@ Each run keeps the packages, the [release assets](configuration.md#release-asset
 
 If a release fails, read its log and run it again. It reuses packages that nuget.org already has, and does not publish twice.
 
+If the branch moved after a tag-only release failed, set [`commit`](#release-an-earlier-commit) to the commit that the failed run released, and give the same version.
+
 ## Attest Build Provenance
 
 Set `attestations: build-provenance` to create a GitHub [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for each `.nupkg`, `.snupkg`, release asset, the asset inventory, and [container image](configuration.md#container-images), before publishing. If attesting fails, nothing is published. Grant `attestations: write` and `id-token: write`.
 
-Provenance says which workflow run signed a file. It does not say how another job built a file that the release only downloaded.
+Provenance says which workflow run signed a file. It does not say how another job built a file that the release only downloaded. It names the head of the dispatched branch as the source, also when the release is of an [earlier commit](#release-an-earlier-commit).
 
 An image is attested by the digest that its tag has in the registry. Prereleases and channels publish no image, so they attest none. Attestations are stored on GitHub, not in the registry. Images need 0.4.0, which is not released yet. With a custom [`runner`](hooks.md), the runner needs 0.4.0 too, or its images are not attested.
 
@@ -329,7 +368,8 @@ With this `npr.json`, the release job downloads both artifacts into `artifacts/n
 - Give the files of different artifacts different paths, or the release fails.
 - Upload with `overwrite: true`, because two artifacts with one name fail the release.
 - Artifacts drop executable permissions, so set them again in `package-command` if needed.
-- The earlier jobs build the dispatched commit, not the release commit, so their files must not depend on the version or the changelog. npr cannot prove which source they came from.
+- With the [`commit`](#release-an-earlier-commit) input, the earlier jobs must check out that commit too, after checking that it is in the history of the branch.
+- The earlier jobs build the source commit, not the release commit, so their files must not depend on the version or the changelog. npr cannot prove which source they came from.
 
 ## Action
 
@@ -337,4 +377,5 @@ To run the release inside your own job, check out with `fetch-depth: 0`, then us
 
 - `command`: `release` (default), `prepare`, `preflight`, `release-preflight`, or `dry-run` (from 0.3.0). `release-preflight` is the preflight as a step before `release`, so a problem runs the failure callbacks.
 - `root`: the checkout path, `.` by default.
+- `commit`: the same as for the workflow, but your job must check out the commit, with `ref: ${{ inputs.commit }}` and `fetch-depth: 0`. The action checks it before it runs anything of your project.
 - `nuget-api-key` and `github-token`, which defaults to the workflow's token.

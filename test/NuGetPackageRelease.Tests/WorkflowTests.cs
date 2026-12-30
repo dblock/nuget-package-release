@@ -17,6 +17,22 @@ public sealed class WorkflowTests
         Assert.Contains("\n    environment: ${{ inputs.environment || 'release' }}\n", workflow, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ChecksOutTheCommitAndPassesItToEveryRunOfTheAction()
+    {
+        var input = workflow.Split("\n      commit:\n")[1].Split("\n      config:\n")[0];
+        var steps = workflow.Split("\n      - name: ").Skip(1).ToList();
+        var runs = steps.Where(step => step.Contains("\n        uses: ./tool\n", StringComparison.Ordinal)).ToList();
+
+        Assert.Contains("\n        default: ''\n", input, StringComparison.Ordinal);
+        Assert.EndsWith("\n          ref: ${{ inputs.commit || github.event.workflow_run.head_sha || '' }}", Assert.Single(steps, step => step.Contains("path: repository\n", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Equal(2, runs.Count);
+        Assert.All(runs, step => Assert.Contains("\n          commit: ${{ inputs.commit }}\n", step, StringComparison.Ordinal));
+
+        // The action checks the commit, so no step may run after it failed.
+        Assert.DoesNotMatch(@"if: .*(always|failure|cancelled)\(\)", workflow);
+    }
+
     private static string RepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

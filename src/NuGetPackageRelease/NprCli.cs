@@ -26,6 +26,9 @@ public static class NprCli
     /// </summary>
     public const string RunnerVariable = "NPR_RUNNER";
 
+    // The commit input of the action, which a runner that npr started needs too.
+    private const string CommitVariable = "NPR_COMMIT";
+
     // The kinds of attestation that --attestations takes.
     private const string BuildProvenance = "build-provenance";
     private const string SbomKind = "sbom";
@@ -242,6 +245,11 @@ public static class NprCli
                 throw new ReleaseException($"A workflow_run can only release a prerelease channel. Set the version to a channel of {Configuration.FileName}, such as next, or to a build of one, such as 1.2.0-next.4. Start any other release by hand, with workflow_dispatch.");
             }
 
+            if (args[0] != "verify" && Present(host.Environment(CommitVariable)) is not null)
+            {
+                RequireEarlierCommit(config, channel, host);
+            }
+
             if (args[0] == "preflight")
             {
                 return Preflight(root, config, version, channel, attestations, false, output, error, host);
@@ -275,6 +283,20 @@ public static class NprCli
     /// The informational version of npr, without source revision metadata.
     /// </summary>
     public static string Version => typeof(NprCli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
+    // The action has checked that the commit is checked out and in the history of the dispatched branch.
+    private static void RequireEarlierCommit(Configuration config, string? channel, NprHost host)
+    {
+        if (channel is null && config.BranchUpdates != BranchUpdates.None)
+        {
+            throw new ReleaseException("The commit input needs a prerelease channel, or \"branch-updates\" set to \"none\". Any other release starts at the head of its branch.");
+        }
+
+        if (SourceBranch(host.Environment("GITHUB_ACTIONS") == "true", host) is null)
+        {
+            throw new ReleaseException("The commit input needs a GitHub Actions run that was dispatched on a branch.");
+        }
+    }
 
     private static int Dispatch(IReadOnlyList<string> runner, string command, string root, Dictionary<string, string> values, TextWriter output, TextWriter error, NprHost host)
     {
@@ -311,6 +333,7 @@ public static class NprCli
             Version = version,
             PrereleaseChannel = channel,
             SourceBranch = channel is null ? null : SourceBranch(actions, host),
+            DetachedBranch = Present(host.Environment(CommitVariable)) is null ? null : SourceBranch(actions, host),
             Publisher = nuget,
             ApiKey = () => NuGetCredentials.ApiKey(host.Environment, http, nuget, Mask(actions, error)),
             Host = publishes ? github : null,
@@ -413,6 +436,7 @@ public static class NprCli
             Version = version,
             PrereleaseChannel = channel,
             SourceBranch = channel is null ? null : SourceBranch(actions, host),
+            DetachedBranch = Present(host.Environment(CommitVariable)) is null ? null : SourceBranch(actions, host),
             Publisher = nuget,
             ApiKey = () => throw new ReleaseException("A preflight never publishes."),
             CredentialsCheck = () => NuGetCredentials.Check(host.Environment, host.Http, nuget, Mask(actions, error)),

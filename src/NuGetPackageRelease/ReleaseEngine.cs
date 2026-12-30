@@ -345,6 +345,12 @@ public sealed record ReleaseOptions
     public string? SourceBranch { get; init; }
 
     /// <summary>
+    /// The branch that a detached HEAD is released for, as if it were checked out, or null.
+    /// It must be a release branch. A release that pushes to its branch still needs HEAD at the tip of the branch. A version that was already released from another commit is refused.
+    /// </summary>
+    public string? DetachedBranch { get; init; }
+
+    /// <summary>
     /// The nuget.org client, which publishes the packages.
     /// </summary>
     public required NuGetClient Publisher { get; init; }
@@ -1448,7 +1454,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
     {
         var defaultBranch = options.DefaultBranch ?? Config.DefaultBranch ?? git.RemoteDefaultBranch(remote)
             ?? throw new ReleaseException($"Could not find the default branch of {remote}. Set \"default-branch\" in {Configuration.FileName}.");
-        var branch = git.CurrentBranch();
+        var branch = git.CurrentBranch() ?? options.DetachedBranch;
         if (Config.Branches is { } branches)
         {
             // The names are exact, and the list replaces the default branch.
@@ -1573,7 +1579,8 @@ public sealed class ReleaseEngine(ReleaseOptions options)
         if ((remoteTag ?? localTag) is { } commit)
         {
             var made = IsReleaseFrom(commit, source, remoteTip, released);
-            if (!made && remoteTag is not null && options.Version is not null && head == source && git.SourceOf(commit, released) is var earlier && git.IsAncestor(earlier, remoteTip) && IsReleaseFrom(commit, earlier, remoteTip, released))
+            // A named commit is never replaced with another one.
+            if (!made && options.DetachedBranch is null && remoteTag is not null && options.Version is not null && head == source && git.SourceOf(commit, released) is var earlier && git.IsAncestor(earlier, remoteTip) && IsReleaseFrom(commit, earlier, remoteTip, released))
             {
                 // The branch moved on since the release that this version names.
                 options.Progress($"{tag} was already released from {earlier}, so this run finishes it.");
@@ -1786,7 +1793,7 @@ public sealed class ReleaseEngine(ReleaseOptions options)
             ? [.. listed.OrderByDescending(name => name == defaultBranch)]
             : [defaultBranch];
         var described = Config.Branches is { } names ? $"the branches {string.Join(", ", names)}" : $"the default branch {defaultBranch}";
-        var current = git.CurrentBranch();
+        var current = git.CurrentBranch() ?? options.DetachedBranch;
         if (current is not null && !branches.Contains(current, StringComparer.Ordinal))
         {
             throw new ReleaseException($"Channel prereleases run on {described}, not on {current}.");

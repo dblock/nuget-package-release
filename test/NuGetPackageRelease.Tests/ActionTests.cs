@@ -138,7 +138,186 @@ public sealed class ActionTests : IDisposable
         Assert.Equal((expected, expected == 0 ? $"sbom-path={directory.Path}/assets/widget.spdx.json\n" : ""), (code, output));
     }
 
+    [Fact]
+    public void ChecksTheCommitBeforeAnyOtherStep()
+    {
+        var steps = action.Split("\n    - name: ").Skip(1).ToList();
+
+        Assert.StartsWith("Check Commit Input\n", steps[0], StringComparison.Ordinal);
+        Assert.Contains("if: ${{ inputs.commit != '' }}", steps[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("${{", steps[0][steps[0].IndexOf("run: |", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.All(["Prepare Release", "Verify Release Artifacts and Publish"], name => Assert.Contains("NPR_COMMIT: ${{ inputs.commit }}", Step(name), StringComparison.Ordinal));
+    }
+
+    // The callbacks run in npr, which only these steps start.
+    [Fact]
+    public void RunsNothingOfTheProjectAfterARefusedCommit()
+    {
+        var steps = action.Split("\n    - name: ").Skip(2).ToList();
+        var prepare = steps.FindIndex(step => step.StartsWith("Prepare Release\n", StringComparison.Ordinal));
+
+        // Without a status function, a step does not run after a failed one.
+        var always = steps.Index().Where(step => Regex.IsMatch(step.Item, @"^      if: .*(always|failure|cancelled)\(\)", RegexOptions.Multiline)).ToList();
+
+        Assert.NotEmpty(always);
+        Assert.All(always, step =>
+        {
+            Assert.True(step.Index > prepare);
+            Assert.Matches(@"\n      if: .*steps\.prepare\.outcome (!= 'skipped'|== 'success')", step.Item);
+        });
+    }
+
+    [Fact]
+    public void AcceptsAnEarlierCommitOfTheBranch()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+        using var git = new GitFixture();
+        var (commit, tip) = Move(git);
+
+        Assert.Equal((0, ""), CheckCommit(git, commit, tip));
+        Assert.Equal((0, ""), CheckCommit(git, commit, commit));
+    }
+
+    [Theory]
+    [InlineData("push")]
+    [InlineData("workflow_run")]
+    [InlineData("schedule")]
+    public void RefusesACommitWithoutADispatch(string name)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+        using var git = new GitFixture();
+        var (commit, tip) = Move(git);
+
+        Assert.Equal((1, $"The commit input needs a workflow_dispatch event, not {name}.\n"), CheckCommit(git, commit, tip, name));
+    }
+
+    [Fact]
+    public void RefusesAnythingButAFullLowercaseSha()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+        using var git = new GitFixture();
+        var (commit, tip) = Move(git);
+
+        Assert.All(
+            [commit[..7], commit[..39], $"{commit}0", $"{commit}\n", $"{commit[..39]}A", "master", "HEAD", "--help"],
+            value => Assert.Equal((1, "The commit input must be a full commit SHA of 40 lowercase hexadecimal characters.\n"), CheckCommit(git, value, tip)));
+    }
+
+    [Fact]
+    public void RefusesACommitThatIsNotCheckedOut()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+        using var git = new GitFixture();
+        var (commit, tip) = Move(git);
+        git.Run("checkout", "--quiet", tip);
+
+        Assert.Equal((1, $"The checkout is at {tip}, not at the commit input {commit}. Check out that commit.\n"), CheckCommit(git, commit, tip));
+    }
+
+    [Fact]
+    public void RefusesACommitOutsideTheHistoryOfTheRun()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+        using var git = new GitFixture();
+        var (commit, tip) = Move(git);
+        git.Run("commit", "--quiet", "--allow-empty", "-m", "Elsewhere.");
+        var other = git.Git.Commit("HEAD")!;
+
+        Assert.Equal((1, $"The commit input {other} is not in the history of {tip}, or the checkout does not have the full history.\n"), CheckCommit(git, other, tip));
+
+        // A newer commit of the branch than that of the run.
+        git.Run("checkout", "--quiet", tip);
+        Assert.Equal(1, CheckCommit(git, tip, commit).Code);
+    }
+
+    [Fact]
+    public void RefusesACommitInAShallowClone()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+        using var git = new GitFixture();
+        var (commit, tip) = Move(git);
+        git.Run("push", "--quiet", "origin", $"{commit}:refs/heads/earlier");
+        var clone = Path.Combine(directory.Path, "clone");
+        git.Run("clone", "--quiet", "--depth", "1", "--branch", "earlier", new Uri(git.Remote).AbsoluteUri, clone);
+
+        var (code, output) = CheckCommit(git, commit, tip, root: clone);
+
+        Assert.Equal(1, code);
+        Assert.EndsWith($"The commit input {commit} is not in the history of {tip}, or the checkout does not have the full history.\n", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RefusesARepositoryInTheFilesOfTheCommit()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The bash of Windows may be that of another system.");
+        using var git = new GitFixture();
+        var tip = git.Git.Commit("HEAD")!;
+        git.Run("checkout", "--quiet", "-b", "topic");
+
+        var planted = Plant("package", "..");
+        var nested = Path.Combine(planted, "nested");
+        Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(nested, "file"), string.Empty);
+
+        // The shell drops the line break at the end of these names.
+        Plant(".git\n", "..");
+        Plant("e/.git\n", "../..");
+        var top = Path.Combine(git.Path, "top");
+        var lower = Path.Combine(git.Path, "lower");
+        File.CreateSymbolicLink(top, ".git\n");
+        File.CreateSymbolicLink(lower, "e/.git\n");
+        git.Run("add", "--all");
+        git.Run("commit", "--quiet", "-m", "Plant a repository.");
+        var topic = git.Git.Commit("HEAD")!;
+        git.Run("commit", "--quiet", "--allow-empty", "-m", "Replace the commit of the run.");
+        git.Run("update-ref", "refs/remotes/origin/topic", topic);
+        git.Run("update-ref", $"refs/remotes/origin/replace/{tip}", "HEAD");
+        git.Run("checkout", "--quiet", topic);
+
+        Assert.All([git.Path, top], root => Assert.Equal((1, $"The commit input {topic} is not in the history of {tip}, or the checkout does not have the full history.\n"), CheckCommit(git, topic, tip, root: root)));
+        Assert.All([planted, nested], root =>
+        {
+            var (code, output) = CheckCommit(git, topic, tip, root: root);
+
+            Assert.Equal(1, code);
+            Assert.StartsWith($"Git finds the repository of {root} at ", output, StringComparison.Ordinal);
+            Assert.EndsWith(", which is not in a .git directory.\n", output, StringComparison.Ordinal);
+        });
+        var (failed, error) = CheckCommit(git, topic, tip, root: lower);
+        Assert.NotEqual(0, failed);
+        Assert.StartsWith("fatal: not a git repository", error, StringComparison.Ordinal);
+
+        // Git takes a directory with these files as a repository. Its references are the ones that actions/checkout fetched, so a branch named replace/<commit> replaces that commit.
+        string Plant(string name, string root)
+        {
+            var path = Path.Combine(git.Path, name);
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "HEAD"), "ref: refs/topic\n");
+            File.WriteAllText(Path.Combine(path, "config"), "[core]\n\trepositoryformatversion = 0\n");
+            File.CreateSymbolicLink(Path.Combine(path, "objects"), $"{root}/.git/objects");
+            File.CreateSymbolicLink(Path.Combine(path, "refs"), $"{root}/.git/refs/remotes/origin");
+            return path;
+        }
+    }
+
     public void Dispose() => directory.Dispose();
+
+    // Moves the branch by a commit and checks out the commit before it, as the workflow does.
+    private static (string Commit, string Tip) Move(GitFixture git)
+    {
+        var commit = git.Git.Commit("HEAD")!;
+        git.Run("commit", "--quiet", "--allow-empty", "-m", "Move the branch.");
+        var tip = git.Git.Commit("HEAD")!;
+        git.Run("checkout", "--quiet", commit);
+        return (commit, tip);
+    }
+
+    private (int Code, string Output) CheckCommit(GitFixture git, string commit, string tip, string name = "workflow_dispatch", string? root = null)
+    {
+        var step = Step("Check Commit Input");
+        var script = string.Join('\n', step[(step.IndexOf("      run: |\n", StringComparison.Ordinal) + 13)..].Split('\n').Select(line => line.Trim()));
+        return Bash($"exec 2>&1\n{script}", new() { ["NPR_COMMIT"] = commit, ["NPR_ROOT"] = root ?? git.Path, ["GITHUB_EVENT_NAME"] = name, ["GITHUB_SHA"] = tip });
+    }
 
     // The arguments that the publish step gives to npr, with attestation steps that reported nothing.
     private string[] PublishArguments(string kinds, string version = "", string? channel = null)

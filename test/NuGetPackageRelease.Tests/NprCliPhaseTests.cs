@@ -103,7 +103,7 @@ public sealed class NprCliPhaseTests : IDisposable
         fixture.Environment["GITHUB_RUN_ATTEMPT"] = "3";
     }
 
-    private static byte[] Zip(string artifacts)
+    internal static byte[] Zip(string artifacts)
     {
         using var stream = new MemoryStream();
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))

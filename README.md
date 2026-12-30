@@ -91,7 +91,7 @@ The workflow above uses v0.2.0. Some features [need a later version](docs/github
 
 - [Trusted Publishing](#3-enable-trusted-publishing) publishes to nuget.org without a stored API key. The first release [creates a new package](docs/limitations.md).
 - [Changelogs](docs/configuration.md#changelog) in Keep a Changelog or Intridea format become the notes of the release. The [release notes that GitHub generates](docs/configuration.md#github-release-notes) can be used instead.
-- [Dry Runs](docs/github-actions.md#dry-run) check a release and build its packages without publishing them.
+- [Dry Runs](docs/github-actions.md#dry-run) check a release and build its packages without publishing them. From 0.4.0, a tag-only release or a channel build can [release the commit](docs/github-actions.md#release-an-earlier-commit) that a dry run checked.
 - [Release Approval](docs/github-actions.md#require-approval-for-a-release) waits for a reviewer. From 0.4.0, it can hold releases but not dry runs.
 - [Preflight](docs/command-line.md#preflight) checks what a release needs, without changing anything.
 - [Validation](docs/configuration.md#validation) tests the files of the release before anything is committed or published.

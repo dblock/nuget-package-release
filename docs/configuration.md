@@ -164,8 +164,8 @@ Give the version of every release, with `npr release --release-version 1.2.0` or
 - The version file and [references](#version-references) are committed on top of the commit that you release, and only the tag points to that commit. When nothing changes, the tag points to the commit that you release.
 - The branch keeps its version and changelog, and `next-version` is `disabled`. The version there can be a placeholder, such as `0.0.0`.
 - A [channel build](#prerelease-channels) uses the version in the version file when it is higher than the highest stable release of the branch. Otherwise it uses the next patch after that release. Before the first stable release, it uses the version in the version file.
-- The branch may move before or during the release. The commit that you release only has to be in its history.
-- To finish a failed release, release the same version again, also after the branch moved or released a higher version. A semantic release without a version finishes the highest stable release of that commit.
+- The branch may move before or during the release. The commit that you release only has to be in its history. From GitHub Actions, the [`commit`](github-actions.md#release-an-earlier-commit) input releases such a commit.
+- To finish a failed release, release the same version again, also after the branch moved or released a higher version. With the `commit` input, give the same commit too. If `branch-updates` had another value at that commit, run without `commit`. A semantic release without a version finishes the highest stable release of that commit.
 - Several versions can be released from one commit, such as `1.2.0-rc.1` and then `1.2.0`. In a local checkout, run `git reset --keep` with the source commit between them, because a release leaves the checkout at its own commit.
 
 The release commit has a `Branch-Updates: none` trailer. It tells npr which branch the release belongs to, also after you change the setting.
@@ -604,6 +604,6 @@ Run a command after a release succeeds or fails:
 - Commands run in the repository root, once per release. `npr prepare`, `npr preflight`, and dry runs run none.
 - If the success command fails, the release is still complete, but npr exits with 1 without a JSON result. A rerun runs the callbacks again.
 - If the failure command fails, npr reports it and keeps the release's error.
-- A failure before the release starts runs no callback, such as an invalid `npr.json` or command line, a runner that does not start, or a failed setup step in the workflow.
+- A failure before the release starts runs no callback, such as an invalid `npr.json` or command line, a runner that does not start, a refused [`commit`](github-actions.md#release-an-earlier-commit) input, or a failed setup step in the workflow.
 
 For C# code, use [hooks](hooks.md).

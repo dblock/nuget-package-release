@@ -26,6 +26,7 @@
 - [#89](https://github.com/dblock/nuget-package-release/pull/89): Release an exact version of a declared channel, such as `1.2.0-next.4`, as a build of that channel. It was an ordinary prerelease, which pushed to the branch and published to nuget.org - [@dblock](https://github.com/dblock).
 - [#91](https://github.com/dblock/nuget-package-release/pull/91): Refuse a release that `workflow_run` started without a channel, with an empty or stable version or an ordinary prerelease. An earlier job that passed on an empty version made a stable release - [@dblock](https://github.com/dblock).
 - [#93](https://github.com/dblock/nuget-package-release/pull/93): Choose the GitHub environment of the release job with the `environment` input, for example to [require approval](docs/github-actions.md#require-approval-for-a-release) for releases but not for dry runs - [@dblock](https://github.com/dblock).
+- [#94](https://github.com/dblock/nuget-package-release/pull/94): Release an earlier commit of the branch, such as the one that a dry run checked, with the [`commit`](docs/github-actions.md#release-an-earlier-commit) input. It needs a tag-only release or a channel - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

@@ -17,6 +17,9 @@ inputs:
   version:
     description: Optional explicit release version, which may be a prerelease such as 1.2.0-rc.1, or a channel of npr.json such as next, or a build of one such as 1.2.0-next.4; a tag-only release needs one, unless it is semantic
     default: ''
+  commit:
+    description: Optional full SHA of an earlier commit of the dispatched branch to release, which root must have checked out with its full history; needs a channel or branch-updates none
+    default: ''
   dotnet-version:
     description: .NET SDK versions to set up, or empty to use the SDK on the runner
     default: 11.0.x
@@ -57,6 +60,38 @@ outputs:
 runs:
   using: composite
   steps:
+    # The .NET CLI reads files of the project, so this comes before any step that runs it.
+    - name: Check Commit Input
+      if: ${{ inputs.commit != '' }}
+      shell: bash
+      env:
+        NPR_COMMIT: ${{ inputs.commit }}
+        NPR_ROOT: ${{ inputs.root }}
+      run: |
+        if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+          echo "The commit input needs a workflow_dispatch event, not $GITHUB_EVENT_NAME." >&2
+          exit 1
+        fi
+        if [[ ! "$NPR_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "The commit input must be a full commit SHA of 40 lowercase hexadecimal characters." >&2
+          exit 1
+        fi
+        # The files of the commit can hold a repository of their own, but never in a directory named .git. The checks read the directory that this one accepts.
+        directory="$(git -C "$NPR_ROOT" rev-parse --absolute-git-dir)"
+        if [[ "$directory/" != */.git/* ]]; then
+          echo "Git finds the repository of $NPR_ROOT at $directory, which is not in a .git directory." >&2
+          exit 1
+        fi
+        head="$(git --git-dir="$directory" rev-parse HEAD)"
+        if [[ "$head" != "$NPR_COMMIT" ]]; then
+          echo "The checkout is at $head, not at the commit input $NPR_COMMIT. Check out that commit." >&2
+          exit 1
+        fi
+        # Fails in a shallow clone too, which does not have the commit of the run.
+        if ! git --git-dir="$directory" merge-base --is-ancestor "$NPR_COMMIT" "$GITHUB_SHA"; then
+          echo "The commit input $NPR_COMMIT is not in the history of $GITHUB_SHA, or the checkout does not have the full history." >&2
+          exit 1
+        fi
     - name: Check Attestations Input
       id: attestations
       shell: bash
@@ -94,6 +129,7 @@ runs:
         NPR_ROOT: ${{ inputs.root }}
         NPR_CONFIG: ${{ inputs.config }}
         NPR_VERSION: ${{ inputs.version }}
+        NPR_COMMIT: ${{ inputs.commit }}
         NPR_ATTESTATIONS: ${{ steps.attestations.outputs.kinds }}
         NPR_ARTIFACTS: ${{ runner.temp }}/npr-release
         NUGET_USER: ${{ inputs.nuget-user }}
@@ -187,6 +223,7 @@ runs:
         NPR_SBOM_ATTESTATION_ID: ${{ steps.attest-sbom.outputs.attestation-id }}
         NPR_SBOM_ATTESTATION_URL: ${{ steps.attest-sbom.outputs.attestation-url }}
         NPR_VERSION: ${{ inputs.version }}
+        NPR_COMMIT: ${{ inputs.commit }}
         NUGET_USER: ${{ inputs.nuget-user }}
         NUGET_API_KEY: ${{ inputs.nuget-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
